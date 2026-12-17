@@ -1,0 +1,43 @@
+@if (error(); as message) {
+  <p class="error" role="alert">{{ message }}</p>
+}
+@if (groups(); as list) {
+  @if (list.length) {
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr><th>Group</th><th>Net</th><th class="right">Vias</th><th>Created</th><th></th></tr>
+        </thead>
+        <tbody>
+          @for (group of list; track group.id) {
+            <tr class="clickable" [class.selected]="selected() === group.id" (click)="select(group)">
+              <td>
+                <button class="name" type="button" [attr.aria-pressed]="selected() === group.id">{{ group.name }}</button>
+              </td>
+              <td>{{ group.net }}</td>
+              <td class="right">{{ group.vias }}</td>
+              <td>{{ date(group) }}</td>
+              <td class="right actions" (click)="$event.stopPropagation()">
+                @if (confirming() === group.id) {
+                  <button class="btn small" type="button" (click)="confirming.set('')">Keep</button>
+                  <button class="btn small danger" type="button" [disabled]="busy()" (click)="remove(group)">
+                    Delete {{ group.vias }} vias
+                  </button>
+                } @else {
+                  <button class="btn small" type="button" (click)="confirming.set(group.id)">Delete</button>
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <div class="empty">
+      <h2>No groups on this board</h2>
+      <p class="hint">Place vias and they will be grouped here.</p>
+    </div>
+  }
+} @else if (!error()) {
+  <p class="empty hint" role="status">Reading the groups...</p>
+}

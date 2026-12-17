@@ -1,0 +1,186 @@
+"""What the tools that place vias share: the run itself and the groups it leaves on the board."""
+import time
+from typing import Callable
+
+from .board_reader import BoardReader
+from .board_writer import BoardWriter, WriteError
+from .design_rules import project_file, read_design_rules
+from .footprints import read_groups
+from .geometry import XY, mm_to_nm
+from .placement import ProgressCallback, fit_default_via_to_board
+from .snapshot import BoardSnapshot
+from .types import DesignRules, ViaGroupInfo
+
+
+class GroupNotFoundError(RuntimeError):
+    """The group was deleted or changed in the editor since it was listed."""
+
+
+def read_board_rules(board) -> DesignRules:
+    project = board.get_project()
+    if not project.path or not project.name:
+        return read_design_rules("")
+    return read_design_rules(project_file(project.path, project.name))
+
+
+class ViaManager:
+    """State of a via tool while the window is open.
+
+    KiCad stays usable with the window open: the user can edit, undo, change the
+    selection or switch boards. So the board is fetched again for every operation
+    and nothing read from it is kept between operations. The preview is the exception.
+    """
+
+    LABEL = ""         # Name of the undo steps in KiCad.
+    GROUP_PREFIX = ""  # Groups are named '<prefix>_<timestamp>'.
+    READS_ZONES = True
+
+    def __init__(self, get_board: Callable, options):
+        """get_board returns the board open now; normally it is KiCad.get_board."""
+        self._get_board = get_board
+        self.options = options
+        self._highlighted = False
+        self._preview: BoardSnapshot | None = None
+        self._preview_unknown: set[str] = set()
+        fit_default_via_to_board(options.via, read_board_rules(get_board()))
+
+    def plan(self, snapshot: BoardSnapshot, progress: ProgressCallback | None):
+        """Returns an object with the positions and the result to fill in."""
+        raise NotImplementedError
+
+    def draw_targets(self, snapshot: BoardSnapshot) -> dict:
+        """What the vias go around: 'route', 'arrows', 'zones' and the 'focus' bounds, in mm."""
+        raise NotImplementedError
+
+    def read_preview(self, reload: bool) -> tuple[BoardSnapshot, bool]:
+        """The board to draw, and whether it was read now.
+
+        It is kept because every change of an option asks for a new plan, and reading a
+        large board takes seconds. apply() never uses it.
+        """
+        board = self._get_board()
+        reader = BoardReader(board)
+        if self._preview is not None and not reload:
+            reader.read_selection(self._preview)
+            if reader.unknown_selection <= self._preview_unknown:
+                return self._preview, False
+        self._preview = reader.read(read_board_rules(board), with_zones=self.READS_ZONES)
+        self._preview_unknown = reader.unknown_selection
+        return self._preview, True
+
+    def list_net_names(self) -> list[str]:
+        return sorted(n.name for n in self._get_board().get_nets() if n.name)
+
+    def apply(self, progress: ProgressCallback | None = None):
+        self.options.validate()
+        board = self._get_board()
+        rules = read_board_rules(board)
+        if progress:
+            progress("Reading the board...")
+        snapshot = BoardReader(board).read(rules, with_zones=self.READS_ZONES)
+        plan = self.plan(snapshot, progress)
+        result = plan.result
+        if progress and not progress("Adding vias...", can_cancel=False):
+            result.cancelled = True
+        if result.cancelled:
+            # Nothing is written until the plan is complete, so cancelling leaves the board as it was.
+            result.placed = 0
+            return result
+        if not plan.positions:
+            return result
+
+        writer = BoardWriter(board, self.LABEL)
+        self._write(writer, board, snapshot, plan.positions, result)
+        if self.options.refill_zones:
+            self._refill(writer, result, progress)
+        return result
+
+    def _write(self, writer: BoardWriter, board, snapshot: BoardSnapshot, positions: list[XY], result) -> None:
+        net = next(n for n in board.get_nets() if n.name == self.options.net_name)
+        via_ids = writer.place_vias(
+            positions,
+            net,
+            mm_to_nm(self.options.via.copper_diameter_mm),
+            mm_to_nm(self.options.via.drill_diameter_mm),
+        )
+        self._highlighted = False
+        try:
+            writer.group_items(self.unique_group_name({g.name for g in snapshot.groups}), via_ids)
+        except WriteError as e:
+            # The vias are already on the board and work without the group.
+            result.group_error = str(e)
+
+    @staticmethod
+    def _refill(writer: BoardWriter, result, progress: ProgressCallback | None) -> None:
+        if progress:
+            progress("Refilling zones...", can_cancel=False)
+        try:
+            writer.refill_zones()
+            result.refilled = True
+        except Exception as e:
+            # The vias are already placed; the user can still refill with B.
+            result.refill_error = str(e) or type(e).__name__
+
+    # --- groups ----------------------------------------------------------------
+
+    def is_own_group(self, name: str) -> bool:
+        return name == self.GROUP_PREFIX or name.startswith(self.GROUP_PREFIX + "_")
+
+    def parse_group_timestamp(self, name: str) -> int:
+        """Trailing timestamp of '<prefix>_<ts>', or 0 if absent."""
+        suffix = name.removeprefix(self.GROUP_PREFIX + "_")
+        return int(suffix) if suffix != name and suffix.isdecimal() else 0
+
+    def unique_group_name(self, existing: set[str], now: float | None = None) -> str:
+        stamp = int(time.time() if now is None else now)
+        while f"{self.GROUP_PREFIX}_{stamp}" in existing:
+            stamp += 1
+        return f"{self.GROUP_PREFIX}_{stamp}"
+
+    def list_groups(self) -> list[ViaGroupInfo]:
+        board = self._get_board()
+        via_nets = {v.proto.id.value: v.proto.net.name for v in board.get_vias()}
+        infos = []
+        for group in read_groups(board):
+            name = group.name
+            if not self.is_own_group(name):
+                continue
+            via_ids = [i.value for i in group.items if i.value in via_nets]
+            infos.append(ViaGroupInfo(
+                group_id=group.id.value,
+                name=name,
+                net_name=via_nets[via_ids[0]] if via_ids else "",
+                via_ids=via_ids,
+                created_timestamp=self.parse_group_timestamp(name),
+            ))
+        infos.sort(key=lambda i: i.created_timestamp, reverse=True)
+        return infos
+
+    def _current(self, group_id: str) -> ViaGroupInfo:
+        for info in self.list_groups():
+            if info.group_id == group_id:
+                return info
+        raise GroupNotFoundError("That group is no longer on the board.")
+
+    def highlight_group(self, group_id: str) -> None:
+        """Selects the group's vias in the editor, so they are easy to see."""
+        BoardWriter(self._get_board(), self.LABEL).select_only(self._current(group_id).via_ids)
+        self._highlighted = True
+
+    def clear_highlight(self) -> None:
+        if self._highlighted:
+            self._get_board().clear_selection()
+            self._highlighted = False
+
+    def delete_group(self, group_id: str) -> int:
+        """Deletes the group and its vias in one commit. Returns the vias deleted.
+
+        Other items the user added to the group stay on the board: deleting the
+        group just ungroups them.
+        """
+        current = self._current(group_id)
+        board = self._get_board()
+        board.clear_selection()
+        self._highlighted = False
+        BoardWriter(board, self.LABEL).delete_items(current.via_ids + [current.group_id])
+        return current.via_count

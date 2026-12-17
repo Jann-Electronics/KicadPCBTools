@@ -1,0 +1,100 @@
+:host { position: relative; display: block; min-width: 0; min-height: 0; overflow: hidden; background: var(--kc-bg); }
+.canvas { position: absolute; inset: 0; touch-action: none; user-select: none; outline-offset: -2px; }
+.canvas * { vector-effect: non-scaling-stroke; }
+.canvas.drawing { cursor: crosshair; }
+.canvas.panning { cursor: grabbing; }
+
+.grid { fill: none; stroke: rgb(255 255 255 / 9%); stroke-width: 1px; }
+.grid.major { stroke: rgb(255 255 255 / 13%); }
+.backdrop { pointer-events: none; }
+.origin { fill: none; stroke: var(--gold); stroke-width: 1.5px; pointer-events: none; }
+.art { color: var(--kc-silk); pointer-events: none; }
+
+.placed { fill: transparent; stroke: transparent; stroke-width: 1.5px; }
+.canvas:not(.drawing) .placed { cursor: pointer; }
+.canvas:not(.drawing) .placed:hover { fill: rgb(43 149 255 / 16%); stroke: #7cc0ff; }
+.canvas.drawing .placed { pointer-events: none; }
+
+.shape { fill: transparent; stroke: transparent; stroke-width: 8px; pointer-events: all; }
+.shape.line { pointer-events: stroke; fill: none; stroke-width: 12px; }
+.canvas:not(.drawing) .shape { cursor: move; }
+.canvas:not(.drawing) .shape:hover { stroke: rgb(43 149 255 / 45%); stroke-width: 3px; }
+.mark { fill: none; stroke-width: 1.5px; pointer-events: none; }
+.mark.crowded { stroke: #ff8a5c; stroke-dasharray: 5 3; }
+.mark.selected { stroke: #2b95ff; stroke-width: 2px; }
+.mark.selected.crowded { stroke: #ff6a2b; }
+
+.handle { fill: var(--kc-bg); stroke: #7cc0ff; stroke-width: 1.5px; }
+.canvas:not(.drawing) .handle { cursor: crosshair; }
+.handle:hover, .handle.chosen { fill: #2b95ff; }
+circle.handle { opacity: 0.75; }
+circle.handle:hover { opacity: 1; }
+.canvas.drawing .handle { pointer-events: none; }
+
+.group-box { fill: none; stroke: #7cc0ff; stroke-width: 1px; stroke-dasharray: 4 4; pointer-events: none; }
+.marquee { fill: rgb(43 149 255 / 14%); stroke: #7cc0ff; stroke-width: 1px; pointer-events: none; }
+.marquee.touching { stroke-dasharray: 5 3; }
+.chosen-side { fill: none; stroke: #7cc0ff; stroke-width: 5px; stroke-linecap: round; pointer-events: none; }
+.new-point { fill: #2b95ff; stroke: #fff; stroke-width: 1.5px; pointer-events: none; }
+
+.guide { fill: none; stroke: #5cc4ae; stroke-width: 1px; stroke-dasharray: 4 4; pointer-events: none; }
+.aligned { fill: none; stroke: #5cc4ae; stroke-width: 2px; pointer-events: none; }
+.draft { fill: rgb(242 237 161 / 18%); stroke: var(--kc-silk); stroke-width: 1.5px; pointer-events: none; }
+.cursor { fill: none; stroke: var(--kc-silk); stroke-width: 1.5px; pointer-events: none; }
+
+.dimension { position: absolute; z-index: 1; transform: translate(-50%, -50%); font-size: 12.5px; }
+.dimension > * {
+  display: block;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: #0c2036;
+  color: #e3ebf5;
+  white-space: nowrap;
+}
+.dimension button { border-color: #52677f; cursor: text; }
+.dimension button:hover { background: #1b3552; }
+.dimension input { width: 8ch; border-color: #52677f; text-align: center; }
+
+.corner { position: absolute; bottom: 10px; left: 14px; z-index: 2; display: grid; justify-items: start; gap: 8px; max-width: calc(100% - 28px); pointer-events: none; }
+.corner .canvas-note { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.corner .canvas-note:empty { display: none; }
+.corner .canvas-note span:first-child[role] { color: #e3ebf5; }
+
+.turn-stem { fill: none; stroke: #7cc0ff; stroke-width: 1px; stroke-dasharray: 3 3; pointer-events: none; }
+circle.handle.turn, circle.handle.round { opacity: 1; }
+circle.handle.round { stroke: var(--gold); }
+circle.handle.round:hover { fill: var(--gold); }
+.canvas:not(.drawing) .handle.turn { cursor: grab; }
+
+.draft-sizes { position: absolute; z-index: 1; display: flex; gap: 4px; pointer-events: none; }
+.draft-sizes label {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px 1px 2px;
+  border: 1px solid #52677f;
+  border-radius: 4px;
+  background: #0c2036;
+  color: #a9bace;
+  font-size: 12.5px;
+}
+.draft-sizes label.typed { border-color: #7cc0ff; }
+.draft-sizes label:focus-within { outline: 2px solid #2b95ff; }
+.draft-sizes input { width: 7ch; padding: 0 2px; border: 0; outline: none; background: none; color: #e3ebf5; font-size: inherit; text-align: right; }
+.draft-sizes input::placeholder { color: inherit; opacity: 1; }
+
+.writer {
+  position: absolute;
+  z-index: 2;
+  min-width: 3ch;
+  padding: 0.1em 0;
+  border: 0;
+  border-radius: 2px;
+  outline: 2px solid #2b95ff;
+  background: var(--kc-silk);
+  color: var(--kc-bg);
+  line-height: 1;
+  text-align: center;
+}
+.writer.plain { background: var(--kc-bg); color: var(--kc-silk); }

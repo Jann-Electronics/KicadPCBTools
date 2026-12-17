@@ -1,0 +1,31 @@
+:host { position: relative; display: block; min-width: 0; min-height: 0; overflow: hidden; background: var(--kc-bg); }
+.canvas { position: absolute; inset: 0; touch-action: none; cursor: grab; }
+.canvas:active { cursor: grabbing; }
+.board { transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+.front { color: var(--kc-front); }
+.back { color: var(--kc-back); }
+.inner { color: #5c6f86; }
+.track { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; opacity: 0.55; }
+rect { fill: currentColor; opacity: 0.75; }
+.edge { fill: none; stroke: var(--kc-edge); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+
+.side { cursor: pointer; outline: none; }
+.side path { fill: none; vector-effect: non-scaling-stroke; }
+.side .hit { stroke: transparent; stroke-width: 18px; }
+.side .line { stroke: var(--kc-edge); stroke-width: 2px; stroke-linecap: round; }
+.side:hover .line { stroke: #7cc0ff; stroke-width: 4px; }
+.side.on .line { stroke: #2b95ff; stroke-width: 5px; }
+.side:focus-visible .line { stroke: #fff; stroke-width: 6px; }
+
+.now { fill: none; stroke: var(--kc-edge); stroke-width: 1px; stroke-dasharray: 4 5; vector-effect: non-scaling-stroke; opacity: 0.7; }
+
+.anchor { cursor: move; }
+.anchor path { fill: none; stroke-linecap: round; }
+.anchor .grip { fill: transparent; }
+.anchor .halo { stroke: var(--kc-bg); stroke-width: 5px; }
+.anchor .cross { stroke: #5cc4ae; stroke-width: 2px; }
+.anchor text { fill: #fff; stroke: var(--kc-bg); stroke-width: 4px; paint-order: stroke; font-size: 13px; font-weight: 560; }
+.middle { fill: none; stroke: #5cc4ae; stroke-width: 1.5px; vector-effect: non-scaling-stroke; pointer-events: none; }
+:host(.picking) .canvas { cursor: crosshair; }
+:host(.picking) :is(.board, .anchor) { pointer-events: none; }

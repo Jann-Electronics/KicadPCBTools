@@ -1,0 +1,24 @@
+:host { display: block; min-height: 0; overflow: auto; }
+
+/* The last column, empty, takes the spare space so the others are as wide as they say. */
+.table { table-layout: fixed; }
+.table .rest { padding: 0; }
+.table td { overflow: hidden; text-overflow: ellipsis; }
+.table th { overflow: hidden; padding: 5px 12px 5px 4px; }
+.measure { position: absolute; visibility: hidden; font-weight: 600; }
+
+.header {
+  width: 100%;
+  padding: 4px 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+.header:hover { border-color: var(--line-strong); }
+.header:focus { background: var(--field); }
+
+app-resizer { right: 0; }
+app-resizer::after { right: 0; }

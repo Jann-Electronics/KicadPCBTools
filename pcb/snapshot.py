@@ -1,0 +1,92 @@
+"""The board as plain data, read once per run.
+
+board_reader.py fills these from KiCad; the placement code only reads them. Keeping
+KiCad out of the placement code lets it be tested on any Python.
+Clearances are already resolved per item: local override, then the footprint's,
+then the net class. All lengths are in nm.
+"""
+from dataclasses import dataclass, field
+
+from shapely.geometry.base import BaseGeometry
+
+from .geometry import XY
+from .types import DesignRules
+
+
+@dataclass
+class ZoneData:
+    id: str
+    net: str
+    layers: list[int]  # Copper layers, front to back.
+    outline: BaseGeometry
+    fills: dict[int, BaseGeometry]  # Layer -> filled area; missing or empty if not filled.
+    clearance: int
+    thermal_gap: int
+    selected: bool = False
+
+    @property
+    def first_layer(self) -> int:
+        return self.layers[0]
+
+    @property
+    def is_filled(self) -> bool:
+        return any(not fill.is_empty for fill in self.fills.values())
+
+
+@dataclass
+class PadData:
+    copper: BaseGeometry  # Every copper layer of the pad, merged; empty for a bare hole.
+    position: XY
+    hole_radius: int  # 0 for pads without a hole.
+    clearance: int
+    net: str = ""
+    layers: list[int] = field(default_factory=list)  # Copper layers; only to draw it.
+
+
+@dataclass
+class TrackData:
+    start: XY
+    end: XY
+    width: int
+    clearance: int
+    net: str = ""
+    mid: XY | None = None  # Set for arcs.
+    id: str = ""
+    selected: bool = False
+    layer: int = 0  # Only to draw it.
+
+
+@dataclass
+class ViaData:
+    id: str
+    position: XY
+    diameter: int
+    drill: int
+    net: str
+    clearance: int
+
+
+@dataclass
+class GroupData:
+    id: str
+    name: str
+    item_ids: list[str]
+
+
+@dataclass
+class BoardSnapshot:
+    rules: DesignRules
+    net_names: list[str] = field(default_factory=list)
+    net_clearance: dict[str, int] = field(default_factory=dict)  # Net class clearance per net.
+    zones: list[ZoneData] = field(default_factory=list)  # Copper pours only, no rule areas.
+    pads: list[PadData] = field(default_factory=list)
+    tracks: list[TrackData] = field(default_factory=list)
+    vias: list[ViaData] = field(default_factory=list)
+    via_keepouts: list[BaseGeometry] = field(default_factory=list)
+    edges: list[BaseGeometry] = field(default_factory=list)  # Edge.Cuts lines.
+    copper_graphics: list[BaseGeometry] = field(default_factory=list)
+    groups: list[GroupData] = field(default_factory=list)
+
+    @property
+    def selected_tracks(self) -> list[TrackData]:
+        return [t for t in self.tracks if t.selected]

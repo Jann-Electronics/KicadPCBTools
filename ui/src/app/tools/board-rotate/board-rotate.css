@@ -1,0 +1,28 @@
+.warn { color: var(--warn); }
+.now { font-weight: 560; }
+.buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.views { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.views li { display: flex; align-items: center; gap: 6px; min-height: 34px; }
+.views li > p { flex: 1; overflow-wrap: anywhere; }
+.use {
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.use:hover { background: var(--accent-soft); }
+.use.on { border-color: var(--accent); background: var(--accent-soft); }
+.use span { min-width: 0; overflow-wrap: anywhere; }
+.use .num { flex: none; }
+.save { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+
+.notes { display: grid; gap: 6px; margin: 0; padding-left: 18px; font-size: 13px; }

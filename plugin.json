@@ -1,0 +1,25 @@
+{
+    "$schema": "https://go.kicad.org/api/schemas/v1",
+    "identifier": "com.jorgedev.pcb-tools",
+    "name": "PCB Tools",
+    "description": "Via stitching, route shielding, board rotation, zone and pad corner rounding, impedance profiles, reference visibility, silkscreen labels and project export in one window.",
+    "runtime": {
+        "type": "python",
+        "min_version": "3.10"
+    },
+    "actions": [
+        {
+            "identifier": "pcb-tools",
+            "name": "PCB Tools",
+            "description": "Open the PCB tools.",
+            "show-button": true,
+            "scopes": [
+                "pcb"
+            ],
+            "entrypoint": "pcb_tools.py",
+            "icons-light": [
+                "resources/icon.png"
+            ]
+        }
+    ]
+}

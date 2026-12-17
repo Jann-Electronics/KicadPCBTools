@@ -1,0 +1,87 @@
+<app-split>
+  <div options>
+    <ng-content />
+    @if (file() === 'bom') {
+      <app-bom-columns [fields]="bom().fields" (fieldChange)="setField($event)">
+        <div class="row wide">
+          <label for="group">Group by</label>
+          <select id="group" class="select" (change)="setGrouping($any($event.target).selectedIndex)">
+            @for (name of bom().groupings; track $index) {
+              <option [selected]="$index === bom().grouping">{{ name }}</option>
+            }
+          </select>
+        </div>
+      </app-bom-columns>
+    } @else {
+      <section class="group">
+        <h2>Components</h2>
+        <label class="check">
+          <input type="checkbox" [checked]="pnp().options.include_top_components" (change)="setOption('include_top_components', $any($event.target).checked)" />
+          Top side
+        </label>
+        <label class="check">
+          <input type="checkbox" [checked]="pnp().options.include_bottom_components" (change)="setOption('include_bottom_components', $any($event.target).checked)" />
+          Bottom side
+        </label>
+        <label class="check">
+          <input type="checkbox" [checked]="pnp().options.smd_only" (change)="setOption('smd_only', $any($event.target).checked)" />
+          SMD only, leave out through-hole
+        </label>
+        <label class="check">
+          <input type="checkbox" [checked]="pnp().options.exclude_dnp" (change)="setOption('exclude_dnp', $any($event.target).checked)" />
+          Leave out DNP (do not place)
+        </label>
+      </section>
+
+      <section class="group">
+        <h2>Coordinates</h2>
+        <div class="row wide">
+          <label for="origin">Origin</label>
+          <select id="origin" class="select" (change)="setOption('selected_origin', $any($event.target).selectedIndex)">
+            @for (name of pnp().origins; track $index) {
+              <option [selected]="$index === pnp().options.selected_origin">{{ name }}</option>
+            }
+          </select>
+        </div>
+        <div class="row wide">
+          <span>Units</span>
+          <app-segmented
+            label="Coordinate units"
+            [options]="units"
+            [value]="pnp().options.coordinate_units"
+            (valueChange)="setOption('coordinate_units', $event)"
+          />
+        </div>
+        <div class="row wide">
+          <span>Rotation</span>
+          <app-segmented
+            label="Rotation format"
+            [options]="rotations"
+            [value]="pnp().options.rotation_format"
+            (valueChange)="setOption('rotation_format', $event)"
+          />
+        </div>
+        <label class="check">
+          <input type="checkbox" [checked]="pnp().options.invert_x" (change)="setOption('invert_x', $any($event.target).checked)" />
+          Invert X axis
+        </label>
+        <label class="check">
+          <input type="checkbox" [checked]="pnp().options.invert_y" (change)="setOption('invert_y', $any($event.target).checked)" />
+          Invert Y axis, so Y grows downwards
+        </label>
+      </section>
+    }
+  </div>
+
+  <app-preview-table
+    preview
+    [headers]="table().headers"
+    [rows]="table().rows"
+    [keys]="columnKeys()"
+    (rename)="renameColumn($event.column, $event.input)"
+  >
+    @if (!table().rows.length) {
+      <p class="none hint">{{ emptyMessage() }}</p>
+    }
+  </app-preview-table>
+</app-split>

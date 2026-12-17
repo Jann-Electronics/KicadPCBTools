@@ -1,0 +1,44 @@
+from pcb.geometry import mm_to_nm
+from pcb.outline import bounds_mm
+from pcb.placement import ProgressCallback
+from pcb.scene import line_path, track_line, track_paths
+from pcb.snapshot import BoardSnapshot
+from pcb.via_manager import ViaManager
+
+from .placement import Plan, plan_vias, route_chains
+from .route import PathPiece
+from .types import ShieldingOptions
+
+MIN_ARROW_NM = mm_to_nm(0.25)
+
+
+class RouteShieldingManager(ViaManager):
+    LABEL = "Route Shielding"
+    GROUP_PREFIX = "RouteShielding"
+    READS_ZONES = False  # Copper zones do not block: they are refilled around the vias.
+
+    def __init__(self, get_board):
+        super().__init__(get_board, ShieldingOptions())
+
+    def plan(self, snapshot: BoardSnapshot, progress: ProgressCallback | None) -> Plan:
+        return plan_vias(snapshot, self.options, progress)
+
+    def draw_targets(self, snapshot: BoardSnapshot) -> dict:
+        tracks = snapshot.selected_tracks
+        chains = route_chains(tracks)
+        return {
+            "route": track_paths(tracks),
+            "arrows": "".join(_arrow(chain) for chain in chains),
+            "zones": [],
+            "focus": bounds_mm([track_line(t) for t in tracks]),
+        }
+
+
+def _arrow(chain: list[PathPiece]) -> str:
+    """Which way the route runs: left and right depend on it."""
+    piece = max(chain, key=lambda p: p.length)
+    size = max(piece.half_width_nm, MIN_ARROW_NM)
+    back = max(piece.length / 2 - size, 0)
+    points = [piece.offset_point(back, size, True), piece.offset_point(piece.length / 2, 0, True),
+              piece.offset_point(back, size, False)]
+    return line_path([p for p in points if p is not None])

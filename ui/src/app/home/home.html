@@ -1,0 +1,41 @@
+<header>
+  <div>
+    @if (board.error(); as error) {
+      <h1>No board</h1>
+      <p class="hint" role="status">{{ error.message }}</p>
+    } @else if (board.info()) {
+      <h1>{{ board.name() }}</h1>
+      <p class="hint">{{ details() || 'Reading the board...' }}</p>
+    } @else {
+      <h1>PCB Tools</h1>
+      <p class="hint">Connecting to KiCad...</p>
+    }
+  </div>
+  <label class="theme">
+    Theme
+    <select class="select" (change)="setTheme($event)">
+      <option value="kicad" [selected]="theme.mode() === 'kicad'">Same as KiCad</option>
+      <option value="light" [selected]="theme.mode() === 'light'">Light</option>
+      <option value="dark" [selected]="theme.mode() === 'dark'">Dark</option>
+    </select>
+  </label>
+</header>
+
+<nav class="panel" aria-label="Tools">
+  <span class="hole"></span><span class="hole"></span><span class="hole"></span><span class="hole"></span>
+  <div class="boards">
+    @for (tool of tools; track tool.id) {
+      <a class="board" [routerLink]="tool.id">
+        <span class="art" aria-hidden="true"><ng-container [ngComponentOutlet]="tool.art" /></span>
+        <span class="name">{{ tool.name }}</span>
+        <span class="description">{{ tool.description }}</span>
+      </a>
+    }
+  </div>
+</nav>
+
+@if (board.info(); as info) {
+  <footer class="hint">
+    <p>Connected to KiCad {{ info.kicad }}</p>
+  </footer>
+}

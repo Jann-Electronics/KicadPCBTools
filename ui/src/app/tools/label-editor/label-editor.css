@@ -1,0 +1,49 @@
+.preview { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+
+.found { font-weight: 560; overflow-wrap: anywhere; }
+.found .hint { display: block; font-weight: 400; }
+.buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.warn { color: var(--warn); }
+
+.texts { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.texts .input.on { border-color: var(--accent); }
+
+.templates { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.templates li { display: flex; align-items: center; gap: 6px; min-height: 48px; }
+.templates li > p { flex: 1; overflow-wrap: anywhere; }
+.use {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.use:hover:not(:disabled) { background: var(--accent-soft); }
+.use span { min-width: 0; overflow-wrap: anywhere; }
+.use svg { flex: none; width: 76px; height: 40px; padding: 4px; border-radius: 4px; background: var(--kc-bg); color: var(--kc-silk); }
+.save { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+
+.labels { display: grid; gap: 4px; max-height: 260px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.labels button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.labels button:hover:not(:disabled) { background: var(--accent-soft); }
+.labels button:focus-visible { outline-offset: -2px; }
+.labels button > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

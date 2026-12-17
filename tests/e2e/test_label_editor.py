@@ -1,0 +1,132 @@
+"""Label Editor against a real KiCad."""
+import math
+import os
+import re
+import time
+
+from host.session import Host
+from pcb.footprints import read_footprints, read_selected_footprints
+from tools.label_editor.tool import LabelEditorTool
+
+from .isolated_kicad import SHORT, KiCadTestCase, drc, undo
+
+LETTERING = {"text": "CAN", "font": "Arial", "size": 1.8, "bold": True}
+ITEMS = [{"id": "t", "kind": "text", "x": 0, "y": 0, **LETTERING, "angle": 0, "look": "cut", "margin": 0.25}]
+# Longer on the right than on the left, to notice a rotation or a mirror.
+POINTS = [[-4, -1.5], [4, -1.5], [6, 0], [4, 1.5], [-4, 1.5]]
+STEPS = [
+    {"kind": "area", "add": True, "points": POINTS},
+    {"kind": "text", "add": False, "x": 0, "y": 0, "angle": 0, **LETTERING},
+]
+
+
+class LabelEditor(KiCadTestCase):
+    SCRIPT = "pads"
+    BOARD = "pads"
+
+    def setUp(self):
+        self.board = self.kicad.get_board()
+        self.board.clear_selection()
+        self.tool = LabelEditorTool(Host(connect=lambda timeout_ms: self.kicad))
+
+    def part(self, uid):
+        return next((p for p in self.tool.drawing()["parts"] if p["id"] == uid), None)
+
+    def act(self, action):
+        self.kicad.run_action(f"pcbnew.InteractiveEdit.{action}")
+        time.sleep(0.5)
+
+    def test_it_is_one_piece_and_one_undo(self):
+        before = len(read_footprints(self.board))
+        result = self.tool.place(STEPS, ITEMS, [20, 24], False, "")
+        self.assertFalse(result["updated"])
+        self.assertEqual([fp.id.value for fp in read_selected_footprints(self.board)], [result["id"]])
+        part = self.part(result["id"])
+        self.assertEqual([round(v, 3) for v in part["silkBounds"]], [16, 22.5, 26, 25.5])
+        self.assertEqual(part["label"]["items"], ITEMS)
+        self.assertEqual((part["label"]["x"], part["label"]["y"]), (21, 24))
+        undo(self.kicad)
+        self.assertEqual(len(read_footprints(self.board)), before)
+
+    def test_turning_and_flipping_it_in_kicad_is_seen(self):
+        uid = self.tool.place(STEPS, ITEMS, [20, 24], False, "")["id"]
+        self.assertEqual(self.assert_tip_matches(uid), (False, 0))
+        for _ in range(3):
+            self.act("rotateCcw")
+        back, angle = self.assert_tip_matches(uid)
+        self.assertEqual((back, angle in (90, 270)), (False, True))
+        self.act("flip")
+        self.assertTrue(self.assert_tip_matches(uid)[0])
+        self.act("rotateCcw")
+        self.assert_tip_matches(uid)
+        for _ in range(6):
+            undo(self.kicad)
+
+    def assert_tip_matches(self, uid) -> tuple[bool, float]:
+        """The tip of the shape is where the read angle and side say."""
+        part = self.part(uid)
+        read = part["label"]
+        angle = math.radians(read["angle"])
+        x = read["x"] + 5 * math.cos(angle)
+        y = read["y"] - 5 * math.sin(angle)
+        drawn = part["silk"]["back" if read["back"] else "front"][0]["d"]
+        points = [tuple(map(float, p.split())) for p in re.split("[MLZ]", drawn) if p]
+        wanted = (-x if read["back"] else x), y
+        self.assertLess(min(math.dist(wanted, p) for p in points), 0.002, read)
+        return read["back"], read["angle"]
+
+    def test_a_label_flipped_by_kicad_matches_one_made_for_the_back(self):
+        uid = self.tool.place(STEPS, ITEMS, [20, 24], False, "")["id"]
+        self.act("flip")
+        flipped = self.part(uid)
+        made = self.part(self.tool.place(STEPS, ITEMS, [-22, 24], True, "")["id"])
+        self.assertEqual((made["label"]["angle"], made["back"]), (0, True))
+        width = [p["silkBounds"][2] - p["silkBounds"][0] for p in (flipped, made)]
+        self.assertAlmostEqual(*width, places=3)
+        if flipped["label"]["angle"] == 0:
+            self.assertEqual([round(v, 3) for v in flipped["silkBounds"]], [round(v, 3) for v in made["silkBounds"]])
+        for _ in range(3):
+            undo(self.kicad)
+
+    def test_updating_keeps_the_label_and_one_undo_returns_the_old_one(self):
+        uid = self.tool.place(STEPS, ITEMS, [20, 24], False, "")["id"]
+        wide = [{**STEPS[0], "points": [[x * 1.5, y] for x, y in POINTS]}, STEPS[1]]
+        self.board.clear_selection()
+        result = self.tool.place(wide, ITEMS, [20, 24], False, uid, select=False)
+        self.assertEqual(self.tool.selection(), [])
+        self.assertEqual(result, {"id": uid, "updated": True})
+        self.assertEqual(round(self.part(uid)["silkBounds"][2], 3), 29)
+        undo(self.kicad)
+        self.assertEqual(round(self.part(uid)["silkBounds"][2], 3), 26)
+        undo(self.kicad)
+
+    def test_deleting_it_leaves_nothing_and_one_undo_returns_it(self):
+        before = len(read_footprints(self.board))
+        uid = self.tool.place(STEPS, ITEMS, [20, 24], False, "")["id"]
+        self.tool.remove(uid)
+        self.assertEqual(len(read_footprints(self.board)), before)
+        self.tool.remove(uid)  # Already gone: nothing to do.
+        undo(self.kicad)
+        self.assertEqual(self.part(uid)["label"]["items"], ITEMS)
+        undo(self.kicad)
+
+    def test_the_file_keeps_the_design_and_the_drc_finds_nothing_new(self):
+        before = drc(self.board, "labels_before")
+        self.tool.place(STEPS, ITEMS, [20, 24], False, "")
+        self.assertEqual(drc(self.board, "labels_after") - before, {})
+        with open(os.path.join(SHORT, "drc", "labels_after", "labels_after.kicad_pcb"), encoding="utf-8") as file:
+            saved = file.read()
+        block = saved[saved.index('(footprint "Label"'):]
+        self.assertIn('(property "PCB Tools label" "{\\"version\\": 1', block)
+        self.assertRegex(block, r"\(attr [^)]*board_only[^)]*exclude_from_pos_files[^)]*exclude_from_bom")
+        self.assertEqual(len(re.findall(r"\(fp_poly", block)), 1 + 1)  # The body and the inside of the A.
+        undo(self.kicad)
+
+    def test_text_is_centred_on_its_capitals(self):
+        big, stroke, empty = self.tool.measure([
+            LETTERING, {**LETTERING, "text": "Agp", "font": ""}, {**LETTERING, "text": ""}])
+        x0, y0, x1, y1 = big["bounds"]
+        self.assertAlmostEqual(x0, -x1)
+        self.assertAlmostEqual(y1, big["cap"] / 2, delta=0.06)
+        self.assertGreater(stroke["bounds"][3], stroke["cap"] / 2 + 0.1)
+        self.assertEqual((empty["path"], empty["bounds"]), ("", None))

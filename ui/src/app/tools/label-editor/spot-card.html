@@ -1,0 +1,77 @@
+@let chosen = edit.spot();
+<header>
+  <h3>{{ edit.name() }}</h3>
+  <button type="button" aria-label="Previous corner or side" title="Previous" (click)="edit.step(-1)"><app-glyph path="M14 6l-6 6 6 6" /></button>
+  <button type="button" aria-label="Next corner or side" title="Next" (click)="edit.step(1)"><app-glyph path="M10 6l6 6-6 6" /></button>
+</header>
+
+@if (chosen.kind === 'corner') {
+  @if (edit.corner(); as corner) {
+    <app-segmented class="shapes" label="Shape of the corner" [options]="shapes" [value]="corner.shape" (valueChange)="edit.setShape($event)" />
+    @if (corner.shape !== 'square') {
+      @for (key of [chosen.index + corner.shape]; track key) {
+        <app-number-field
+          [label]="corner.shape === 'cut' ? 'Distance' : 'Radius'"
+          [step]="0.1"
+          [min]="0.01"
+          [error]="corner.size > edit.limit() ? 'Only ' + edit.limit() + ' mm fits in this corner.' : ''"
+          [value]="corner.size"
+          (valueChange)="$event >= 0.01 && edit.setCorner({ size: $event })"
+        />
+      }
+      @if (corner.shape === 'cut') {
+        <app-typed-field
+          label="Chamfer angle"
+          unit="°"
+          [step]="5"
+          [min]="5"
+          [max]="85"
+          [value]="corner.angle"
+          (typed)="edit.setCorner({ angle: $event })"
+        />
+      }
+    }
+  }
+  @if (edit.angle(); as angle) {
+    <app-typed-field
+      label="Corner angle"
+      unit="°"
+      [step]="5"
+      [min]="1"
+      [max]="edit.item().kind === 'line' ? 180 : 359"
+      [value]="angle"
+      (typed)="edit.setAngle($event)"
+    />
+  }
+  @if (!edit.followed()) {
+    <div class="pair">
+      <app-typed-field class="short" label="X" unit="" [step]="editor.step()" [value]="edit.point()[0]" (typed)="edit.setPosition(0, $event)" />
+      <app-typed-field class="short" label="Y" unit="" [step]="editor.step()" [value]="edit.point()[1]" (typed)="edit.setPosition(1, $event)" />
+    </div>
+  }
+  @if (!edit.matches() || edit.canRemove()) {
+    <div class="actions">
+      @if (!edit.matches()) {
+        <button class="btn small" type="button" (click)="edit.useOnAll()">Use on all corners</button>
+      }
+      @if (edit.canRemove()) {
+        <button class="btn small danger" type="button" [attr.aria-label]="'Delete ' + edit.name()" (click)="editor.removePointHere()">
+          Delete
+        </button>
+      }
+    </div>
+  }
+} @else {
+  @if (edit.isFittedLength()) {
+    <p class="hint">Its length follows a text.</p>
+  } @else {
+    <app-typed-field label="Length" [step]="editor.step()" [min]="smallest" [value]="edit.length()" (typed)="edit.setLength($event)" />
+  }
+  <app-typed-field label="Angle" unit="°" [step]="5" [min]="-360" [max]="360" [value]="edit.tilt()" (typed)="edit.setTilt($event)" />
+  @if (edit.length() > 2 * smallest) {
+    <app-typed-field label="New point at" [step]="editor.step()" [min]="0" [value]="edit.at()" (typed)="edit.setAt($event)" />
+    <div class="actions">
+      <button class="btn small" type="button" title="Or double-click the side" (click)="editor.addPointHere()">Add point</button>
+    </div>
+  }
+}

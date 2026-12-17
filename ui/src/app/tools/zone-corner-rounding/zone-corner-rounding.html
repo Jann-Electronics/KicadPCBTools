@@ -1,0 +1,170 @@
+<app-tool-page toolId="zone-corner-rounding" [loader]="loader">
+  <div views class="zone">
+    @if (zone(); as name) {
+      <p>{{ name }}, {{ corners().length }} corners, {{ alreadyRounded() }} already rounded</p>
+      <button class="btn small" type="button" [disabled]="busy()" (click)="load()">Load selected zone</button>
+    }
+  </div>
+
+  @if (!zone()) {
+    <div class="empty">
+      <h2>No zone loaded</h2>
+      <p class="hint">Select a copper zone in KiCad and it loads here.</p>
+      <button class="btn" type="button" [disabled]="busy()" (click)="load()">Load selected zone</button>
+    </div>
+  } @else {
+    <div class="layout">
+      <div class="side" (input)="job.dismiss()" (change)="job.dismiss()">
+        <section class="group settings">
+          @if (waiting(); as other) {
+            <div class="notice" role="status">
+              <p>
+                {{ other.changed ? 'This zone changed in KiCad.' : 'Another zone is selected in KiCad: ' + other.zone + '.' }}
+                Loading it discards the radii you have not applied.
+              </p>
+              <button class="btn small" type="button" [disabled]="busy()" (click)="load()">Load it</button>
+            </div>
+          }
+          <div class="with-button">
+            <app-number-field label="Radius for all" [step]="0.5" [(value)]="globalRadius" />
+            <button class="btn small" type="button" [disabled]="!(globalRadius() > 0)" (click)="applyToAll()">Set all</button>
+          </div>
+          <details>
+            <summary>Arc precision</summary>
+            <div class="group">
+              <app-number-field label="Maximum error" unit="µm" [step]="1" [(value)]="maxError" [error]="maxErrorError()" />
+              <p class="hint">A larger error uses fewer points per arc.</p>
+              <app-number-field label="Overlap fit" unit="%" [step]="5" [(value)]="overlapFit" [error]="overlapError()" />
+              <p class="hint">How much of the largest radius to use when two arcs meet on one edge.</p>
+            </div>
+          </details>
+        </section>
+
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label="Round every corner"
+                    [checked]="enabledCount() === corners().length"
+                    [indeterminate]="enabledCount() > 0 && enabledCount() < corners().length"
+                    (change)="setAll($any($event.target).checked)"
+                  />
+                </th>
+                <th class="right">X (mm)</th>
+                <th class="right">Y (mm)</th>
+                <th class="right">Angle</th>
+                <th class="right">Radius (mm)</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (corner of corners(); track $index) {
+                <tr class="clickable" [class.selected]="selected() === $index" (click)="selected.set($index)">
+                  <td>
+                    <input
+                      type="checkbox"
+                      [attr.aria-label]="'Round corner ' + ($index + 1)"
+                      [checked]="corner.enabled"
+                      (change)="setEnabled($index, $any($event.target).checked)"
+                    />
+                  </td>
+                  <td class="right">{{ corner.x.toFixed(2) }}</td>
+                  <td class="right">{{ corner.y.toFixed(2) }}</td>
+                  <td class="right">{{ corner.angle.toFixed(0) }}°</td>
+                  <td class="right">
+                    <input
+                      class="input radius"
+                      inputmode="decimal"
+                      [attr.aria-label]="'Radius of corner ' + ($index + 1) + ' in mm'"
+                      [value]="corner.radius"
+                      (focus)="selected.set($index)"
+                      (change)="setRadius($index, $event)"
+                    />
+                  </td>
+                  <td [class.reduced]="corner.status !== 'OK'">{{ corner.enabled ? corner.status : '' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="preview">
+        <svg
+          class="canvas"
+          role="img"
+          aria-label="Zone outline before and after rounding"
+          [attr.viewBox]="zoom.viewBox()"
+          (wheel)="zoom.wheel($event)"
+          (pointerdown)="zoom.startPan($event)"
+          (pointermove)="zoom.pan($event)"
+          (pointerup)="zoom.endPan()"
+          (pointercancel)="zoom.endPan()"
+        >
+          <path [attr.d]="outlinePath()" fill="var(--kc-front)" fill-opacity="0.55" stroke="var(--kc-front)" class="line" />
+          <path [attr.d]="sharpPath()" fill="none" stroke="#a9bbd0" class="line dashed" />
+          @for (corner of corners(); track $index) {
+            <g
+              class="corner"
+              (pointerdown)="$event.stopPropagation(); selected.set($index)"
+              (dblclick)="toggleFromCanvas($index)"
+            >
+              <circle [attr.cx]="corner.x" [attr.cy]="corner.y" [attr.r]="dot() * 2.6" fill="transparent" />
+              @if (selected() === $index) {
+                <circle
+                  [attr.cx]="corner.x"
+                  [attr.cy]="corner.y"
+                  [attr.r]="dot() * 2.1"
+                  fill="none"
+                  stroke="var(--kc-silk)"
+                  class="line"
+                />
+              }
+              <circle
+                [attr.cx]="corner.x"
+                [attr.cy]="corner.y"
+                [attr.r]="dot()"
+                [attr.fill]="corner.enabled ? 'var(--kc-hole)' : '#7f93ab'"
+              />
+            </g>
+          }
+        </svg>
+        <app-zoom-controls [view]="zoom" />
+        <p class="canvas-note">{{ previewError() || 'Double-click a corner to round it or leave it sharp.' }}</p>
+      </div>
+    </div>
+  }
+
+  <ng-container actions>
+    @if (confirming(); as question) {
+      <p class="question" role="alert">{{ question.message }}</p>
+      <button class="btn" type="button" (click)="confirming.set(null)">Leave the zone as it is</button>
+      <button class="btn danger" type="button" (click)="write(question.command, true)">Change the zone</button>
+    } @else {
+      <app-job-status [job]="job">
+        @if (zone()) {
+          <p class="num">{{ enabledCount() }} of {{ corners().length }} corners will be rounded.</p>
+        }
+      </app-job-status>
+      @if (zone()) {
+        @if (canRestore()) {
+          <button class="btn" type="button" [disabled]="busy()" (click)="restore()">Restore rounding</button>
+        }
+        <button
+          class="btn"
+          type="button"
+          [disabled]="!alreadyRounded() || !valid() || busy()"
+          (click)="write('remove_rounding')"
+        >
+          Remove rounding
+        </button>
+        <button class="btn primary" type="button" [disabled]="!valid() || busy()" (click)="write('apply')">
+          Apply to zone
+        </button>
+      }
+    }
+  </ng-container>
+</app-tool-page>

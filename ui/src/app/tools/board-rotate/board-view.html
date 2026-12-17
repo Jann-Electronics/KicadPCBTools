@@ -1,0 +1,75 @@
+@let mm = scale();
+<svg
+  class="canvas"
+  role="group"
+  aria-label="The board as it will end up. Choose a side to level it."
+  [attr.viewBox]="zoom().viewBox()"
+  (wheel)="zoom().wheel($event)"
+  (pointerdown)="press($event)"
+  (pointermove)="move($event)"
+  (pointerup)="release()"
+  (pointercancel)="zoom().endPan(); picking.set(false)"
+>
+  @if (turned()) {
+    <path class="now" [attr.d]="board().outline" />
+  }
+  <!-- Each read creates the group again: otherwise a turn that is already done would be animated. -->
+  @for (board of [board()]; track board) {
+    <g class="board" [style.transform]="transform()" [style.transform-origin]="origin()">
+      @for (track of tracks(); track $index) {
+        <path class="track" [class]="track.side" [attr.d]="track.d" [attr.stroke-width]="track.width" />
+      }
+      @for (pad of board.pads; track $index) {
+        <rect
+          [class]="pad.front ? 'front' : 'back'"
+          [attr.x]="pad.x - pad.width / 2"
+          [attr.y]="pad.y - pad.height / 2"
+          [attr.width]="pad.width"
+          [attr.height]="pad.height"
+          [attr.rx]="pad.radius"
+          [attr.transform]="pad.angle ? 'rotate(' + pad.angle + ' ' + pad.x + ' ' + pad.y + ')' : null"
+        />
+      }
+      <path class="edge" [attr.d]="board.outline" />
+      @for (item of board.sides; track $index) {
+        @let d = 'M' + item.from[0] + ' ' + item.from[1] + 'L' + item.to[0] + ' ' + item.to[1];
+        <g
+          class="side"
+          role="button"
+          tabindex="0"
+          [class.on]="item === side()"
+          [attr.aria-pressed]="item === side()"
+          [attr.aria-label]="'Side ' + ($index + 1) + ', ' + round(item.length) + ' mm'"
+          (pointerdown)="$event.stopPropagation()"
+          (click)="sideChosen.emit(item)"
+          (keydown.enter)="sideChosen.emit(item)"
+          (keydown.space)="$event.preventDefault(); sideChosen.emit(item)"
+        >
+          <path class="hit" [attr.d]="d" />
+          <path class="line" [attr.d]="d" />
+        </g>
+      }
+    </g>
+  }
+  @if (picking()) {
+    @for (part of board().components; track part.id) {
+      <path class="middle" [attr.d]="'M' + (part.x - 4 * mm) + ' ' + part.y + 'h' + 8 * mm + 'M' + part.x + ' ' + (part.y - 4 * mm) + 'v' + 8 * mm" />
+    }
+  }
+  @if (marker(); as mark) {
+    <g
+      class="anchor"
+      [attr.transform]="'translate(' + mark.point[0] + ' ' + mark.point[1] + ') scale(' + mm + ')'"
+      (pointerdown)="grab($event)"
+    >
+      <title>Drag to change the point the board turns around</title>
+      <circle class="grip" r="16" />
+      <path class="halo" d="M-14 0H14M0-14V14M8 0A8 8 0 1 1-8 0A8 8 0 1 1 8 0" />
+      <path class="cross" d="M-14 0H14M0-14V14M8 0A8 8 0 1 1-8 0A8 8 0 1 1 8 0" />
+      @if (picking()) {
+        <text x="18" y="-10">{{ mark.name }}</text>
+      }
+    </g>
+  }
+</svg>
+<app-zoom-controls [view]="zoom()" />

@@ -1,0 +1,147 @@
+"""What every tool that places vias needs to decide if a position is valid.
+
+Works on a BoardSnapshot and never talks to KiCad.
+"""
+from dataclasses import dataclass
+from typing import Callable
+
+from .geometry import MAX_CHORD_ERROR_NM, flatten_arc, mm_to_nm, nm_to_mm
+from .obstacles import ArcObstacle, CircleObstacle, ObstacleIndex, SegmentObstacle, ShapeObstacle
+from .snapshot import BoardSnapshot
+from .types import DesignRules, ViaSpec
+
+
+# Candidates examined between two progress calls.
+PROGRESS_EVERY = 500
+
+# Receives a status message, and can_cancel=False once stopping is no longer possible.
+# Returns False to stop.
+ProgressCallback = Callable[..., bool]
+
+
+@dataclass(frozen=True)
+class ViaRules:
+    """New via geometry and the design rules that apply to it, in nm."""
+    radius: int
+    drill_radius: int
+    clearance: int
+    edge_clearance: int
+    hole_to_hole: int
+    hole_clearance: int
+
+    def required_from_copper(self, half_width: int, item_clearance: int) -> int:
+        """Centre-to-centerline distance to copper of the given half width."""
+        return max(
+            self.radius + half_width + item_clearance,
+            self.drill_radius + half_width + self.hole_clearance,
+        )
+
+    def required_from_hole(self, hole_radius: int) -> int:
+        """Centre-to-centre distance to a hole of the given radius."""
+        return max(
+            self.radius + hole_radius + self.hole_clearance,
+            self.drill_radius + hole_radius + self.hole_to_hole,
+        )
+
+    @property
+    def via_to_via(self) -> int:
+        return max(self.required_from_copper(self.radius, self.clearance), self.required_from_hole(self.drill_radius))
+
+
+def fit_default_via_to_board(via: ViaSpec, rules: DesignRules) -> None:
+    via.drill_diameter_mm = max(via.drill_diameter_mm, nm_to_mm(rules.min_through_drill))
+    via.copper_diameter_mm = max(
+        via.copper_diameter_mm,
+        nm_to_mm(rules.min_via_diameter),
+        via.drill_diameter_mm + 2 * nm_to_mm(rules.min_via_annular_width),
+    )
+
+
+def check_board_minimums(via: ViaSpec, rules: DesignRules) -> None:
+    copper = mm_to_nm(via.copper_diameter_mm)
+    drill = mm_to_nm(via.drill_diameter_mm)
+    checks = (
+        ("Via copper diameter", copper, rules.min_via_diameter),
+        ("Via drill diameter", drill, rules.min_through_drill),
+        ("Via annular ring", (copper - drill) // 2, rules.min_via_annular_width),
+    )
+    for label, value, minimum in checks:
+        if value < minimum:
+            raise ValueError(
+                f"{label} is {nm_to_mm(value):g} mm, below the board minimum of "
+                f"{nm_to_mm(minimum):g} mm (Board Setup > Constraints)."
+            )
+
+
+def via_rules(snapshot: BoardSnapshot, via: ViaSpec, net_name: str) -> ViaRules:
+    clearance = mm_to_nm(via.clearance_mm)
+    rules = snapshot.rules
+    return ViaRules(
+        radius=mm_to_nm(via.copper_diameter_mm) // 2,
+        drill_radius=mm_to_nm(via.drill_diameter_mm) // 2,
+        clearance=max(clearance, snapshot.net_clearance.get(net_name, 0), rules.min_clearance),
+        edge_clearance=max(clearance, rules.copper_edge_clearance),
+        hole_to_hole=max(clearance, rules.hole_to_hole),
+        hole_clearance=max(clearance, rules.hole_clearance),
+    )
+
+
+def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "") -> ObstacleIndex:
+    """Everything a new via must keep away from.
+
+    Copper of own_net needs no clearance: its tracks do not block, and its pads
+    only must not be touched. Without own_net, every net blocks the same.
+    Zones never block: a refill opens the zones of other nets around the vias.
+    """
+    def same_net(net: str) -> bool:
+        return bool(net) and net == own_net
+
+    index = ObstacleIndex()
+    for pad in snapshot.pads:
+        if same_net(pad.net):
+            copper_required = rules.radius
+            hole_required = rules.drill_radius + pad.hole_radius + rules.hole_to_hole
+        else:
+            copper_required = rules.required_from_copper(0, max(rules.clearance, pad.clearance))
+            hole_required = rules.required_from_hole(pad.hole_radius)
+        hole = CircleObstacle(*pad.position, hole_required) if pad.hole_radius > 0 else None
+        if not pad.copper.is_empty:
+            index.add(ShapeObstacle(pad.copper, copper_required, hole))
+        elif hole is not None:
+            index.add(hole)
+
+    # Vias of any net: two holes must not be stacked.
+    for via in snapshot.vias:
+        clearance = max(rules.clearance, via.clearance)
+        required = max(
+            rules.required_from_copper(via.diameter // 2, clearance),
+            rules.required_from_hole(via.drill // 2),
+        )
+        index.add(CircleObstacle(*via.position, required))
+
+    for track in snapshot.tracks:
+        if same_net(track.net):
+            continue
+        required = rules.required_from_copper(track.width // 2, max(rules.clearance, track.clearance))
+        if track.mid is None:
+            index.add(SegmentObstacle(*track.start, *track.end, required))
+        else:
+            points = flatten_arc(track.start, track.mid, track.end)
+            xs = [p[0] for p in points]
+            ys = [p[1] for p in points]
+            # The chords cut inside the curve by at most MAX_CHORD_ERROR_NM.
+            e = MAX_CHORD_ERROR_NM + 1
+            box = (min(xs) - e, min(ys) - e, max(xs) + e, max(ys) + e)
+            index.add(ArcObstacle(track.start, track.mid, track.end, box, required))
+
+    for keepout in snapshot.via_keepouts:
+        index.add(ShapeObstacle(keepout, rules.radius))
+
+    edge_required = rules.radius + rules.edge_clearance
+    for edge in snapshot.edges:
+        index.add(ShapeObstacle(edge, edge_required))
+
+    graphic_required = rules.required_from_copper(0, rules.clearance)
+    for graphic in snapshot.copper_graphics:
+        index.add(ShapeObstacle(graphic, graphic_required))
+    return index

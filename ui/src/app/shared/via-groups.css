@@ -1,0 +1,7 @@
+:host { display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; padding: 8px 10px; }
+:host:has(> .error) { grid-template-rows: auto minmax(0, 1fr); }
+:host > .error { padding: 4px 10px 8px; }
+td { height: 44px; }
+.name { padding: 0; border: 0; background: none; font-weight: 560; cursor: pointer; }
+.actions .btn + .btn { margin-left: 6px; }
+.empty { place-self: center; display: grid; gap: 4px; text-align: center; }

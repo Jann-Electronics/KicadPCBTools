@@ -1,0 +1,45 @@
+<table #table class="table">
+  <colgroup>
+    @for (width of widths(); track $index) {
+      <col [style.width.px]="width" />
+    }
+    <col />
+  </colgroup>
+  <thead>
+    <tr>
+      @for (header of headers(); track keys()[$index]) {
+        <th>
+          <span class="measure" aria-hidden="true">{{ header }}</span>
+          <input
+            class="header"
+            [title]="'Rename ' + header"
+            [attr.aria-label]="'Rename column ' + header"
+            [value]="header"
+            (change)="rename.emit({ column: $index, input: $any($event.target) })"
+          />
+          <app-resizer
+            title="Drag to resize. Double-click to fit the text."
+            [label]="'Width of column ' + header"
+            [min]="min"
+            [max]="max"
+            [value]="widths()[$index]"
+            (valueChange)="resize($index, $event)"
+            (fit)="fit($index)"
+          />
+        </th>
+      }
+      <th class="rest" aria-hidden="true"></th>
+    </tr>
+  </thead>
+  <tbody (mouseover)="hint($event)">
+    @for (row of rows(); track $index) {
+      <tr>
+        @for (cell of row; track $index) {
+          <td><span>{{ cell }}</span></td>
+        }
+        <td class="rest" aria-hidden="true"></td>
+      </tr>
+    }
+  </tbody>
+</table>
+<ng-content />

@@ -1,0 +1,76 @@
+# Developers
+
+PCB Tools runs in its own process and talks to KiCad through the IPC API. The window is a web page made with Angular, shown with pywebview; the logic is in Python.
+
+## Layout
+
+- `pcb_tools.py`: entry point. Opens the pywebview window with `web/index.html`.
+- `plugin.json`: the KiCad plugin manifest. `requirements.txt`: the Python packages KiCad installs for the plugin.
+- `host/`: connection, errors, settings and `bridge.py`, the only door between the interface and Python.
+- `pcb/`: what the tools share: reading the board, rules, obstacles, commits and via groups.
+- `tools/`: one folder per tool. `via_tool.py` has the commands shared by the two tools that place vias.
+- `ui/`: the Angular source. `web/`: its build, which is what the plugin loads. It is committed because KiCad does not run npm.
+- `tests/`: Python tests, the development bridge and the end-to-end tests in `tests/e2e/`.
+- `docs/`: this file, the decisions, a page per tool and the README images.
+
+The root folder has no `__init__.py`: KiCad's SWIG plugin loader would import it.
+
+## Run from source
+
+Clone the repository into the KiCad plugins folder (`Documents\KiCad\10.0\plugins` on Windows), turn on the API in Preferences > Plugins and restart KiCad. KiCad creates a Python environment for the plugin and installs `requirements.txt` in it. On Windows its Python is:
+
+```
+%LOCALAPPDATA%\KiCad\10.0\python-environments\com.jorgedev.pcb-tools\Scripts\python.exe
+```
+
+Changes to `.py` files and to `web/` show when the window is opened again. Changes to `plugin.json` and `requirements.txt` need a KiCad restart.
+
+## Change the interface
+
+It needs Node. Build `ui/` into `web/`:
+
+```
+cd ui
+npm install
+npm run build
+```
+
+To work on it in a browser, with a board open in KiCad, run each command in its own terminal, with the plugin's Python:
+
+```
+python -m tests.dev_bridge
+npm --prefix ui start
+```
+
+`tests/dev_bridge.py` serves the same commands as the window on `127.0.0.1:4311`, and `ng serve` forwards `/bridge` to it. It only accepts JSON from this machine.
+
+Interface text is in English, in sentence case. Each component style has a budget of 4 kB.
+
+## Add a tool
+
+In Python:
+
+1. Create `tools/<name>/tool.py` with a class that inherits from `host.tool.Tool` and has an `id`.
+2. Mark with `@command` what the interface can ask for. If the method takes `progress`, it can report its steps and be cancelled.
+3. Mark with `@poll` the quick reads that repeat on their own, such as the selection.
+4. Add the class to `TOOLS` in `tools/__init__.py`.
+
+In Angular:
+
+1. Create `ui/src/app/tools/<id>/` with the screen, inside `<app-tool-page>`, and the drawing for the home page.
+2. Call the commands with `Bridge.call(id, command, arguments)`.
+3. Add the entry to `TOOLS` in `ui/src/app/core/tools.ts`, with the same `id`.
+4. Build.
+
+## Tests
+
+```
+python -m unittest discover -s tests -t .
+npm --prefix ui test -- --watch=false
+```
+
+The tests in `tests/e2e` are skipped unless `PCB_TOOLS_E2E=1` is set. They start a separate KiCad with its own settings, build their boards with the scripts in `tests/e2e/boards/`, and close KiCad at the end. Some also check the result with the `kicad-cli` DRC.
+
+## Commits
+
+Commit messages follow Conventional Commits, in English.

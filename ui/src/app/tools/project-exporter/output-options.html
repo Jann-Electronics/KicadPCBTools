@@ -1,0 +1,66 @@
+@for (section of sections(); track section.title) {
+  <section class="group">
+    <h2>{{ section.title }}</h2>
+    @for (field of section.fields; track field.name) {
+      @switch (field.type) {
+        @case ('check') {
+          <label class="check">
+            <input type="checkbox" [checked]="target().options[field.name]" (change)="set(field, $any($event.target).checked)" />
+            {{ field.label }}
+          </label>
+        }
+        @case ('choice') {
+          <div class="row wide">
+            <span>{{ field.label }}</span>
+            <app-segmented [label]="field.label" [options]="field.choices" [value]="text(field)" (valueChange)="set(field, $event)" />
+            @if (field.hint) {
+              <p class="hint">{{ field.hint }}</p>
+            }
+          </div>
+        }
+        @case ('several') {
+          <div class="several" role="group" [attr.aria-label]="field.label">
+            @for (choice of field.choices; track choice.value) {
+              <label class="check">
+                <input
+                  type="checkbox"
+                  [checked]="list(field).includes(choice.value)"
+                  (change)="toggle(field, choice.value, $any($event.target).checked)"
+                />
+                {{ choice.label }}
+              </label>
+            }
+          </div>
+        }
+        @case ('text') {
+          <div class="row wide">
+            <label [for]="'option-' + field.name">{{ field.label }}</label>
+            <input [id]="'option-' + field.name" class="input" [value]="text(field)" (input)="set(field, $any($event.target).value)" />
+            <p class="hint">{{ field.hint }}</p>
+          </div>
+        }
+        @case ('file') {
+          <div class="row wide">
+            <label [for]="'option-' + field.name">{{ field.label }}</label>
+            <div class="folder">
+              <input
+                [id]="'option-' + field.name"
+                class="input"
+                [placeholder]="field.empty"
+                [value]="text(field)"
+                (input)="set(field, $any($event.target).value)"
+              />
+              <button class="btn small" type="button" (click)="pick.emit({ name: field.name, kind: field.pick })">Browse</button>
+            </div>
+          </div>
+        }
+        @case ('layers') {
+          <app-layer-chips [label]="field.label" [layers]="layers()" [value]="list(field)" (valueChange)="set(field, $event)" />
+        }
+        @case ('pages') {
+          <app-page-list [layers]="layers()" [pages]="pages(field)" (pagesChange)="set(field, $event)" />
+        }
+      }
+    }
+  </section>
+}

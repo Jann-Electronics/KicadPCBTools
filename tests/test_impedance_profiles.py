@@ -1,0 +1,268 @@
+"""Saved profiles and net class changes, against a fake KiCad."""
+import json
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+from kipy.board import BoardStackup
+from kipy.board_types import ArcTrack, Track
+from kipy.geometry import Vector2
+from kipy.project_types import NetClass
+from kipy.proto.board import board_pb2
+from kipy.proto.board.board_types_pb2 import BoardLayer
+from kipy.proto.common.commands.editor_commands_pb2 import AddToSelection, CreateItems, ItemStatusCode, UpdateItems
+from kipy.proto.common.types import DocumentSpecifier
+from kipy.proto.common.types.project_settings_pb2 import NetClass as NetClassProto, NetClassType
+
+from host.errors import UserError
+from tools.impedance_profiles.storage import FILENAME
+from tools.impedance_profiles.tool import ImpedanceProfilesTool
+
+PROFILE = {
+    "id": "p1", "name": "USB 90 Ω", "type": "pair", "coplanar": True, "target": 90, "tolerance": 10.0,
+    "layer": "BL_F_Cu", "netClass": "", "setClearance": False,
+    "lines": {"BL_F_Cu": {"used": True, "above": "", "below": "BL_B_Cu", "width": 0.173, "gap": 0.127,
+                          "ground": 0.102, "etch": 0, "mask": True, "c1": 0.03, "c2": None, "flipped": False}},
+}
+
+
+def net_class(name: str, priority: int, **sizes) -> NetClassProto:
+    proto = NetClassProto(name=name, priority=priority, type=NetClassType.NCT_EXPLICIT)
+    for field, value in sizes.items():
+        getattr(proto.board, field).value_nm = value
+    return proto
+
+
+def track(net: str, width: float, layer=BoardLayer.BL_F_Cu, length: float = 10, y: float = 0) -> Track:
+    item = Track()
+    item.proto.net.name = net
+    item.width, item.layer = round(width * 1e6), layer
+    item.start, item.end = Vector2.from_xy_mm(0, y), Vector2.from_xy_mm(length, y)
+    return item
+
+
+def change(width, to_width, gap=None, to_gap=None, layer="BL_F_Cu") -> dict:
+    return {"layer": layer, "width": width, "gap": gap, "toWidth": to_width, "toGap": to_gap}
+
+
+def stackup() -> BoardStackup:
+    proto = board_pb2.BoardStackup()
+    add = proto.layers.add
+    add(enabled=True, type=board_pb2.BSLT_SILKSCREEN, layer=BoardLayer.BL_F_SilkS)
+    mask = add(enabled=True, type=board_pb2.BSLT_SOLDERMASK, layer=BoardLayer.BL_F_Mask, user_name="F.Mask")
+    mask.soldermask.epsilon_r = 3.5
+    mask.soldermask.thickness.value_nm = 15240
+    add(enabled=True, type=board_pb2.BSLT_COPPER, layer=BoardLayer.BL_F_Cu, user_name="Top").thickness.value_nm = 35000
+    dielectric = add(enabled=True, type=board_pb2.BSLT_DIELECTRIC).dielectric
+    dielectric.type = board_pb2.BSDT_PREPREG
+    for thickness in (100000, 110400):
+        dielectric.layer.add(epsilon_r=4.4, material_name="7628").thickness.value_nm = thickness
+    add(enabled=True, type=board_pb2.BSLT_COPPER, layer=BoardLayer.BL_B_Cu, user_name="B.Cu").thickness.value_nm = 35000
+    return BoardStackup(proto)
+
+
+class FakeKiCad:
+    """Merges the net classes field by field, as KiCad does. Priority always overrides."""
+
+    def __init__(self, folder: str):
+        self.classes = {c.name: c for c in (
+            net_class("Default", 2147483647, track_width=200000, diff_pair_gap=250000, clearance=200000),
+            net_class("USB", 3, diff_pair_track_width=200000, clearance=150000),
+        )}
+        self._client = SimpleNamespace(send=self._send)
+        project = SimpleNamespace(path=folder, get_net_classes=lambda: [NetClass(c) for c in self.classes.values()])
+        self.tracks = []
+        self.selected = []
+        self.nets = {}  # Net to its net classes, as KiCad returns them.
+        self.board = SimpleNamespace(
+            get_project=lambda: project, get_stackup=stackup, get_tracks=lambda: self.tracks, document=DocumentSpecifier(),
+            get_pads=lambda: [], get_vias=lambda: [], clear_selection=lambda: self.selected.clear(),
+            get_netclass_for_nets=lambda nets: {n.name: self._effective(self.nets.get(n.name, ["Default"])) for n in nets},
+            client=SimpleNamespace(send=self._send_to_board))
+
+    def _effective(self, names):
+        if len(names) == 1:
+            return NetClass(self.classes[names[0]])
+        return NetClass(NetClassProto(name=",".join(names), type=NetClassType.NCT_IMPLICIT, constituents=names))
+
+    def _send_to_board(self, command, response_type):
+        reply = response_type()
+        if isinstance(command, UpdateItems):
+            changed = {}
+            for packed in command.items:
+                reply.updated_items.add().status.code = ItemStatusCode.ISC_OK
+                new = Track()
+                packed.Unpack(new.proto)
+                changed[new.id.value] = new
+            self.tracks = [changed.get(t.id.value, t) for t in self.tracks]
+        if isinstance(command, AddToSelection):
+            self.selected += [i.value for i in command.items]
+        if isinstance(command, CreateItems):
+            for packed in command.items:
+                reply.created_items.add().status.code = ItemStatusCode.ISC_OK
+                self.tracks.append(Track())
+                packed.Unpack(self.tracks[-1].proto)
+        return reply
+
+    def _send(self, request, _response):
+        for changed in request.net_classes:
+            current = self.classes.setdefault(changed.name, NetClassProto(type=NetClassType.NCT_EXPLICIT))
+            current.MergeFrom(changed)
+            current.priority = changed.priority
+
+
+class ImpedanceProfiles(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        self.path = os.path.join(self.folder, FILENAME)
+        self.kicad = FakeKiCad(self.folder)
+        self.tool = ImpedanceProfilesTool(SimpleNamespace(
+            kicad=self.kicad, get_board=lambda: self.kicad.board, get_poll_board=lambda: self.kicad.board))
+
+    def apply(self, name, create, values, tracks=()) -> dict:
+        return self.tool.apply(self.folder, name, create, values, "pairWidth", list(tracks))
+
+    def classes(self) -> dict:
+        return {c["name"]: c for c in self.tool.state()["classes"]}
+
+    def test_the_stackup_has_every_dielectric_sheet(self):
+        layers = self.tool.state()["stackup"]
+        self.assertEqual([(l["kind"], l["name"], l["thickness"], l["er"]) for l in layers], [
+            ("mask", "F.Mask", 0.01524, 3.5), ("copper", "Top", 0.035, None),
+            ("prepreg", "Prepreg", 0.1, 4.4), ("prepreg", "Prepreg", 0.1104, 4.4), ("copper", "B.Cu", 0.035, None)])
+        self.assertEqual(layers[1]["id"], "BL_F_Cu")
+        self.assertEqual(len({l["id"] for l in layers}), len(layers))
+
+    def test_classes_say_what_they_inherit(self):
+        self.assertEqual([c["name"] for c in self.tool.state()["classes"]], ["USB", "Default"])
+        self.assertEqual(self.classes()["USB"]["pairWidth"], 0.2)
+        self.assertIsNone(self.classes()["USB"]["pairGap"])
+
+    def test_applying_touches_only_the_given_values(self):
+        classes = self.apply("USB", False, {"pairWidth": 0.1725, "pairGap": 0.127})["classes"]
+        usb = next(c for c in classes if c["name"] == "USB")
+        self.assertEqual((usb["pairWidth"], usb["pairGap"], usb["clearance"], usb["priority"]), (0.1725, 0.127, 0.15, 3))
+
+    def test_a_new_class_goes_after_the_others(self):
+        self.apply(" ETH ", True, {"trackWidth": 0.3})
+        self.assertEqual((self.classes()["ETH"]["priority"], self.classes()["ETH"]["trackWidth"]), (4, 0.3))
+
+    def test_what_is_refused(self):
+        for args in ((self.folder, "USB", True, {"pairGap": 0.1}), (self.folder, "Gone", False, {"pairGap": 0.1}),
+                     (self.folder, "A,B", True, {"pairGap": 0.1}), (self.folder, " ", True, {"pairGap": 0.1}),
+                     (self.folder, "USB", False, {"pairGap": 0}), (self.folder, "USB", False, {}),
+                     ("other", "USB", False, {"pairGap": 0.1})):
+            with self.subTest(args), self.assertRaises(UserError):
+                self.tool.apply(*args, "pairWidth", [])
+        self.assertEqual(set(self.classes()), {"USB", "Default"})
+
+    def test_a_value_kicad_did_not_take_is_reported(self):
+        self.kicad._client.send = lambda *_args: None
+        with self.assertRaises(UserError):
+            self.apply("USB", False, {"pairGap": 0.1})
+
+    def route(self, *tracks):
+        for number, item in enumerate(tracks):
+            item.proto.id.value = str(number)
+        self.kicad.tracks = list(tracks)
+
+    def test_the_tracks_of_a_class_by_layer_and_width(self):
+        self.kicad.nets = {"D+": ["USB"], "D-": ["USB"]}
+        arc = ArcTrack()
+        arc.proto.net.name, arc.width, arc.layer = "D+", 200000, BoardLayer.BL_B_Cu
+        arc.start, arc.mid, arc.end = (Vector2.from_xy_mm(*p) for p in ((1, 0), (0, 1), (-1, 0)))
+        self.route(track("D+", 0.2), track("D-", 0.2, length=5), track("D-", 0.15, length=1), arc, track("GND", 0.2))
+        self.assertEqual(self.tool.tracks("USB", "pairWidth"), [
+            {"layer": "BL_F_Cu", "width": 0.15, "gap": None, "count": 1, "length": 1},
+            {"layer": "BL_F_Cu", "width": 0.2, "gap": None, "count": 2, "length": 15},
+            {"layer": "BL_B_Cu", "width": 0.2, "gap": None, "count": 1, "length": 3.14}])
+        self.assertEqual([t["count"] for t in self.tool.tracks("Default", "pairWidth")], [1])
+
+    def test_a_net_with_several_classes_belongs_to_the_one_that_sets_its_width(self):
+        self.kicad.classes["Slow"] = net_class("Slow", 1, clearance=100000)
+        self.kicad.nets = {"A": ["Slow", "USB", "Default"]}
+        self.route(track("A", 0.2))
+        self.assertEqual(len(self.tool.tracks("USB", "pairWidth")), 1)
+        # Writing a width to it would make Slow win: it has a better priority.
+        self.assertEqual(len(self.tool.tracks("Slow", "pairWidth")), 1)
+        self.kicad.classes["Slow"].board.diff_pair_track_width.value_nm = 100000
+        self.assertEqual(self.tool.tracks("USB", "pairWidth"), [])
+
+    def test_only_the_chosen_widths_of_the_class_change(self):
+        self.kicad.nets = {"D+": ["USB"]}
+        self.route(track("D+", 0.2), track("D+", 0.15), track("D+", 0.2, BoardLayer.BL_B_Cu), track("GND", 0.2))
+        changes = [change(0.2, 0.1725), change(0.2, 0.18, layer="BL_B_Cu")]
+        self.assertEqual(self.apply("USB", False, {"pairWidth": 0.1725}, changes)["resized"], 2)
+        self.assertEqual([t.width for t in self.kicad.tracks], [172500, 150000, 180000, 200000])
+
+    def test_the_tracks_of_a_class_are_selected_in_kicad(self):
+        self.kicad.nets = {"D+": ["USB"], "D-": ["USB"]}
+        self.route(track("D+", 0.2), track("D-", 0.2, y=0.33), track("D-", 0.2, y=3, length=2), track("GND", 0.2))
+        pair = {"layer": "BL_F_Cu", "width": 0.2, "gap": 0.13}
+        for group, expected in ((None, ["0", "1", "2"]), (pair, ["0", "1"]), ({**pair, "gap": None}, ["2"]), ({**pair, "width": 0.3}, [])):
+            with self.subTest(group):
+                self.assertEqual(self.tool.select("USB", "pairWidth", group), len(expected))
+                self.assertEqual(self.kicad.selected, expected)
+
+    def test_a_pair_shows_its_own_gap_and_takes_the_new_one(self):
+        self.kicad.nets = {"D+": ["USB"], "D-": ["USB"]}
+        self.route(track("D+", 0.2), track("D-", 0.2, y=0.33), track("D-", 0.2, y=3, length=2))
+        self.assertEqual([(g["gap"], g["count"]) for g in self.tool.tracks("USB", "pairWidth")], [(0.13, 2), (None, 1)])
+        self.assertEqual([(g["gap"], g["count"]) for g in self.tool.tracks("USB", "trackWidth")], [(None, 3)])
+        done = self.apply("USB", False, {"pairWidth": 0.224, "pairGap": 0.15}, [change(0.2, 0.224, 0.13, 0.15)])
+        self.assertEqual((done["resized"], done["stuck"]), (2, 0))
+        # The four ends stay in place, each with a short segment.
+        self.assertEqual([(g["width"], g["gap"], g["count"]) for g in self.tool.tracks("USB", "pairWidth")],
+                         [(0.224, 0.15, 2), (0.2, None, 1), (0.224, None, 4)])
+        self.assertEqual([t.start.y for t in self.kicad.tracks[:3]], [-22000, 352000, 3000000])
+
+    def test_a_pair_that_cannot_move_keeps_its_width(self):
+        self.kicad.nets = {"D+": ["USB"], "D-": ["USB"]}
+        self.route(track("D+", 0.2, length=0.03), track("D-", 0.2, length=0.03, y=0.33))
+        done = self.apply("USB", False, {"pairWidth": 0.224}, [change(0.2, 0.224, 0.13, 0.15)])
+        self.assertEqual((done["resized"], done["stuck"]), (0, 2))
+        self.assertEqual([t.width for t in self.kicad.tracks], [200000, 200000])
+
+    def test_profiles_come_back_as_saved(self):
+        self.assertEqual(self.tool.open()["profiles"], [])
+        self.tool.save(self.folder, [PROFILE])
+        self.assertEqual(self.tool.open()["profiles"], [PROFILE])
+        following = {**PROFILE, "lines": {"BL_F_Cu": {**PROFILE["lines"]["BL_F_Cu"], "ground": None}}}
+        self.tool.save(self.folder, [following])
+        self.assertEqual(self.tool.open()["profiles"], [following])
+        self.assertEqual(os.listdir(self.folder), [FILENAME])
+
+    def test_a_profile_without_mask_thickness_uses_the_one_of_the_board(self):
+        line = {k: v for k, v in PROFILE["lines"]["BL_F_Cu"].items() if k not in ("c1", "c2")}
+        self.tool.save(self.folder, [{**PROFILE, "lines": {"BL_F_Cu": line}}])
+        self.assertEqual(self.tool.open()["profiles"][0]["lines"]["BL_F_Cu"], {**line, "c1": None, "c2": None})
+
+    def test_a_damaged_file_is_not_overwritten(self):
+        line = {**PROFILE["lines"]["BL_F_Cu"], "width": "0.2"}
+        for content in ("{", "[]", json.dumps({"version": 2, "profiles": []}), '{"version": 1, "profiles": [3]}',
+                        json.dumps({"version": 1, "profiles": [{**PROFILE, "lines": {"BL_F_Cu": line}}]}),
+                        json.dumps({"version": 1, "profiles": [{**PROFILE, "target": float("nan")}]})):
+            with self.subTest(content):
+                with open(self.path, "w", encoding="utf-8") as file:
+                    file.write(content)
+                with self.assertRaises(UserError):
+                    self.tool.open()
+                with open(self.path, encoding="utf-8") as file:
+                    self.assertEqual(file.read(), content)
+
+    def test_invalid_profiles_are_not_saved(self):
+        self.tool.save(self.folder, [PROFILE])
+        with self.assertRaises(ValueError):
+            self.tool.save(self.folder, [{**PROFILE, "target": None}])
+        self.assertEqual(self.tool.open()["profiles"], [PROFILE])
+
+    def test_a_folder_that_is_gone(self):
+        with self.assertRaises(UserError):
+            self.tool.save(os.path.join(self.folder, "gone"), [PROFILE])
+
+
+if __name__ == "__main__":
+    unittest.main()

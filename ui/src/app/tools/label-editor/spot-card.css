@@ -1,0 +1,30 @@
+:host {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: 8px;
+  width: 244px;
+  padding: 10px 12px 12px;
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+header { display: flex; align-items: center; gap: 2px; }
+h3 { flex: 1; margin: 0; font-size: 14px; font-weight: 640; }
+header button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  cursor: pointer;
+}
+header button:hover { background: var(--accent-soft); }
+.shapes { font-size: 13px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pair app-typed-field { min-width: 0; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }

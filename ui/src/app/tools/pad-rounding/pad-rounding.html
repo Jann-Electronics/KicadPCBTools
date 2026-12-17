@@ -1,0 +1,119 @@
+<app-tool-page toolId="pad-rounding" [loader]="loader">
+  <app-split>
+    <div options (input)="job.dismiss()" (change)="job.dismiss()">
+      <section class="group">
+        <h2>Corners</h2>
+        <app-number-field label="Corner size" unit="%" [step]="1" [(value)]="percent" [error]="percentError()" />
+        <p class="hint">
+          Percent of the shorter side: 50% gives round ends and 0% makes pads square again. It is half of the roundness
+          in Eagle.
+        </p>
+        <label class="check">
+          <input type="checkbox" [checked]="limited()" (change)="limited.set(checkedOf($event))" />
+          <span>Limit the radius of large pads</span>
+        </label>
+        @if (limited()) {
+          <app-number-field label="Largest radius" [(value)]="maxRadius" [error]="maxRadiusError()" />
+        }
+      </section>
+
+      <fieldset class="group">
+        <legend>Pads</legend>
+        <label class="check">
+          <input type="checkbox" [checked]="smd()" (change)="smd.set(checkedOf($event))" />
+          <span class="num">Rectangular SMD pads ({{ counts().smd }})</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" [checked]="through()" (change)="through.set(checkedOf($event))" />
+          <span class="num">Rectangular through-hole pads, usually pin 1 ({{ counts().through }})</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" [checked]="rounded()" (change)="rounded.set(checkedOf($event))" />
+          <span class="num">Also pads that are already rounded ({{ counts().rounded }})</span>
+        </label>
+        @if (percent() === 0 && !rounded()) {
+          <p class="hint warn">Only rounded pads can become square. Include them to use 0%.</p>
+        }
+      </fieldset>
+
+      <app-scope-picker class="group" noun="Pads" [scope]="scope" [total]="pads().length">
+        <p class="hint">Selecting a component selects its pads.</p>
+      </app-scope-picker>
+    </div>
+
+    <div preview class="preview">
+      <svg
+        class="canvas"
+        role="img"
+        aria-label="The board with the result"
+        [attr.viewBox]="zoom.viewBox()"
+        (wheel)="zoom.wheel($event)"
+        (pointerdown)="zoom.startPan($event)"
+        (pointermove)="zoom.pan($event)"
+        (pointerup)="zoom.endPan()"
+        (pointercancel)="zoom.endPan()"
+      >
+        <path class="edge" [attr.d]="outline()" />
+        <g class="pads" [class.back]="side() === 'back'">
+          @for (item of drawn(); track item.pad.id) {
+            @let pad = item.pad;
+            <g [attr.transform]="'translate(' + pad.x + ' ' + pad.y + ') rotate(' + pad.angle + ')'">
+              <rect
+                class="pad"
+                [class.changed]="item.radius !== null"
+                [attr.x]="-pad.width / 2"
+                [attr.y]="-pad.height / 2"
+                [attr.width]="pad.width"
+                [attr.height]="pad.height"
+                [attr.rx]="item.radius ?? pad.radius"
+              />
+              @if (closeUp() && item.radius !== null) {
+                <rect
+                  class="before"
+                  [attr.x]="-pad.width / 2"
+                  [attr.y]="-pad.height / 2"
+                  [attr.width]="pad.width"
+                  [attr.height]="pad.height"
+                  [attr.rx]="pad.radius"
+                />
+              }
+              @if (item.selected) {
+                <rect
+                  class="selected"
+                  [attr.x]="-pad.width / 2 - 0.1"
+                  [attr.y]="-pad.height / 2 - 0.1"
+                  [attr.width]="pad.width + 0.2"
+                  [attr.height]="pad.height + 0.2"
+                />
+              }
+            </g>
+          }
+        </g>
+      </svg>
+      @if (hasBack()) {
+        <app-segmented class="side" label="Side shown" [options]="sides" [(value)]="side" />
+      }
+      <app-zoom-controls [view]="zoom" />
+      <p class="canvas-note">
+        Result of applying: bright pads change, dim ones stay.
+        {{ closeUp() ? 'The dashed line is the shape now.' : 'Zoom in to compare the corners.' }}
+      </p>
+    </div>
+  </app-split>
+
+  <ng-container actions>
+    <app-job-status [job]="job">
+      @if (scope.value() === 'selection' && !scope.selectedCount()) {
+        <p>Select components or pads in KiCad.</p>
+      } @else if (!changes()) {
+        <p>{{ valid() ? 'No pad changes with these options.' : 'Check the values on the left.' }}</p>
+      } @else {
+        <p class="num">{{ changes() }} {{ changes() === 1 ? 'pad' : 'pads' }} will change.</p>
+      }
+    </app-job-status>
+    <button class="btn" type="button" [disabled]="busy()" (click)="reload()">Reload board</button>
+    <button class="btn primary" type="button" [disabled]="!changes() || busy()" (click)="apply()">
+      {{ percent() === 0 ? 'Make pads square' : 'Round pads' }}
+    </button>
+  </ng-container>
+</app-tool-page>

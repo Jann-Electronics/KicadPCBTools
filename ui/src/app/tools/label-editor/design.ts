@@ -1,0 +1,623 @@
+import { Point } from '../../core/geometry';
+
+export type CornerShape = 'square' | 'cut' | 'round';
+export type Fill = 'solid' | 'hatch' | 'outline' | 'cut';
+export type Look = 'boxed' | 'cut' | 'plain';
+
+export interface Corner {
+  shape: CornerShape;
+  /** What the cut removes from the previous side, or the radius. */
+  size: number;
+  /** Angle of the cut with the previous side, in degrees. */
+  angle: number;
+}
+
+interface Grouped {
+  id: string;
+  /** Items with the same value are chosen and moved together. */
+  group?: string;
+  /** How much it turned since it was drawn, in counterclockwise degrees. A text uses its own angle. */
+  turned?: number;
+}
+
+/** Everything in mm from the design 0 point, with Y pointing down. The order is the drawing order. */
+export interface Rect extends Grouped {
+  kind: 'rect';
+  /** Center. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** From the top left, clockwise. */
+  corners: Corner[];
+  fill: Fill;
+  stroke: number;
+  /** Fits the length of a text and leaves this margin on each side. */
+  fit: { text: string; margin: number } | null;
+}
+
+export interface Poly extends Grouped {
+  kind: 'poly';
+  points: Point[];
+  corners: Corner[];
+  fill: Fill;
+  stroke: number;
+}
+
+export interface Line extends Grouped {
+  kind: 'line';
+  points: Point[];
+  width: number;
+}
+
+export interface Text extends Grouped {
+  kind: 'text';
+  x: number;
+  y: number;
+  text: string;
+  /** With '', the KiCad font. */
+  font: string;
+  size: number;
+  bold: boolean;
+  /** In degrees, counterclockwise. */
+  angle: number;
+  look: Look;
+  /** Around the letters when they have a box. */
+  margin: number;
+}
+
+export type Item = Rect | Poly | Line | Text;
+export type Outline = Exclude<Item, Text>;
+export type Box = readonly [number, number, number, number];
+
+/** What KiCad says about a text. */
+export interface Metric {
+  path: string;
+  bounds: Box | null;
+  cap: number;
+}
+
+export type Wording = Pick<Text, 'id' | 'text' | 'font' | 'size' | 'bold'>;
+export type MetricOf = (text: Wording) => Metric;
+
+const RADIANS = Math.PI / 180;
+const ARC_ERROR_MM = 0.005;
+const SQUARE: Corner = { shape: 'square', size: 1, angle: 45 };
+
+export const DEFAULT_STROKE = 0.15;
+export const SMALLEST_MM = 0.1;
+export const SMALLEST_TEXT_MM = 0.3;
+
+let nextId = 0;
+
+export function newId(): string {
+  return `${Date.now().toString(36)}-${nextId++}`;
+}
+
+export function rect(values: Partial<Rect>): Rect {
+  return {
+    kind: 'rect',
+    id: newId(),
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+    corners: Array(4).fill(SQUARE),
+    fill: 'solid',
+    stroke: DEFAULT_STROKE,
+    fit: null,
+    ...values,
+  };
+}
+
+export function poly(points: Point[]): Poly {
+  return { kind: 'poly', id: newId(), points, corners: points.map(() => SQUARE), fill: 'solid', stroke: DEFAULT_STROKE };
+}
+
+export function line(points: Point[]): Line {
+  return { kind: 'line', id: newId(), points, width: 0.3 };
+}
+
+export function text(values: Partial<Text>): Text {
+  return {
+    kind: 'text',
+    id: newId(),
+    x: 0,
+    y: 0,
+    text: 'TEXT',
+    font: '',
+    size: 1.8,
+    bold: true,
+    angle: 0,
+    look: 'boxed',
+    margin: 0.25,
+    ...values,
+  };
+}
+
+export function round(value: number): number {
+  // Adding 0 removes the sign of -0.
+  return Math.round(value * 1e4) / 1e4 + 0;
+}
+
+/** Points of an item: the corners of a shape or the center of a text. */
+export function pointsOf(item: Item): Point[] {
+  switch (item.kind) {
+    case 'rect': {
+      const [w, h] = [item.width / 2, item.height / 2];
+      return [
+        [item.x - w, item.y - h],
+        [item.x + w, item.y - h],
+        [item.x + w, item.y + h],
+        [item.x - w, item.y + h],
+      ];
+    }
+    case 'text':
+      return [[item.x, item.y]];
+    default:
+      return item.points;
+  }
+}
+
+/** Outline with its corners cut or rounded. Arcs are made of straight segments. */
+export function outline(points: readonly Point[], corners: readonly Corner[]): Point[] {
+  const count = points.length;
+  return points.flatMap((p, i): Point[] => {
+    const corner = corners[i];
+    if (corner.shape === 'square' || !(corner.size > 0)) return [p];
+    const before = towards(p, points[(i + count - 1) % count]);
+    const after = towards(p, points[(i + 1) % count]);
+    if (!before.length || !after.length) return [p];
+    const at = (way: Way, distance: number): Point => [p[0] + way.x * distance, p[1] + way.y * distance];
+    // Two neighbouring corners share the side.
+    if (corner.shape === 'cut') {
+      return [
+        at(before, Math.min(corner.size, before.length / 2)),
+        at(after, Math.min(corner.size * Math.tan(corner.angle * RADIANS), after.length / 2)),
+      ];
+    }
+    const cosine = Math.max(-1, Math.min(1, before.x * after.x + before.y * after.y));
+    const half = Math.acos(cosine) / 2;
+    if (half < 1e-3 || half > Math.PI / 2 - 1e-3) return [p];
+    const reach = Math.min(corner.size / Math.tan(half), before.length / 2, after.length / 2);
+    const radius = reach * Math.tan(half);
+    const start = at(before, reach);
+    const end = at(after, reach);
+    const toCentre = radius / Math.sin(half) / Math.hypot(before.x + after.x, before.y + after.y);
+    const centre: Point = [p[0] + (before.x + after.x) * toCentre, p[1] + (before.y + after.y) * toCentre];
+    const from = Math.atan2(start[1] - centre[1], start[0] - centre[0]);
+    let sweep = Math.atan2(end[1] - centre[1], end[0] - centre[0]) - from;
+    if (sweep > Math.PI) sweep -= 2 * Math.PI;
+    if (sweep < -Math.PI) sweep += 2 * Math.PI;
+    const chord = 2 * Math.acos(Math.max(0, 1 - ARC_ERROR_MM / radius));
+    const steps = Math.max(1, Math.ceil(Math.abs(sweep) / chord));
+    return Array.from({ length: steps + 1 }, (_, n): Point => {
+      const angle = from + (sweep * n) / steps;
+      return [centre[0] + radius * Math.cos(angle), centre[1] + radius * Math.sin(angle)];
+    });
+  });
+}
+
+interface Way {
+  x: number;
+  y: number;
+  length: number;
+}
+
+function towards(from: Point, to: Point): Way {
+  const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  return length ? { x: (to[0] - from[0]) / length, y: (to[1] - from[1]) / length, length } : { x: 0, y: 0, length: 0 };
+}
+
+/** Turns counterclockwise around a point, as seen on screen. */
+export function turn([x, y]: Point, angle: number, [cx, cy]: Point = [0, 0]): Point {
+  const cos = Math.cos(angle * RADIANS);
+  const sin = Math.sin(angle * RADIANS);
+  return [round(cx + (x - cx) * cos + (y - cy) * sin), round(cy - (x - cx) * sin + (y - cy) * cos)];
+}
+
+/** From 0 to 360. */
+function fullTurn(angle: number): number {
+  return round(((round(angle) % 360) + 360) % 360);
+}
+
+export function rotate(source: Item, angle: number, centre: Point = [0, 0]): Item {
+  const item = source.kind === 'text' ? source : { ...source, turned: fullTurn((source.turned ?? 0) + angle) || undefined };
+  const quarter = ((Math.round(angle / 90) % 4) + 4) % 4;
+  const straight = Math.abs(angle - Math.round(angle / 90) * 90) < 1e-6;
+  switch (item.kind) {
+    case 'text': {
+      const [x, y] = turn([item.x, item.y], angle, centre);
+      return { ...item, x, y, angle: fullTurn(item.angle + angle) };
+    }
+    case 'rect': {
+      if (!straight) return rotate(asPoly(source as Rect), angle, centre);
+      const [x, y] = turn([item.x, item.y], angle, centre);
+      const [width, height] = quarter % 2 ? [item.height, item.width] : [item.width, item.height];
+      return { ...item, x, y, width, height, corners: item.corners.map((_, i) => item.corners[(i + quarter) % 4]) };
+    }
+    default:
+      return { ...item, points: item.points.map((p) => turn(p, angle, centre)) };
+  }
+}
+
+/** Turns several items as one piece, around the center of what they cover. */
+export function rotateAll(items: readonly Item[], ids: readonly string[], angle: number, metricOf: MetricOf): Item[] {
+  const [x0, y0, x1, y1] = boundsOfAll(items.filter((item) => ids.includes(item.id)), metricOf) ?? [0, 0, 0, 0];
+  const centre = middle([x0, y0], [x1, y1]);
+  return items.map((item) => {
+    if (!ids.includes(item.id)) return item;
+    const turned = rotate(item, angle, centre);
+    // If its text does not turn with it, it can no longer follow its length.
+    return turned.kind === 'rect' && turned.fit && !ids.includes(turned.fit.text) ? { ...turned, fit: null } : turned;
+  });
+}
+
+/** 'x' swaps left and right and 'y' swaps top and bottom, around that coordinate. Texts stay readable. */
+export function mirror(source: Item, axis: 'x' | 'y', at = 0): Item {
+  const over = ([x, y]: Point): Point => (axis === 'x' ? [round(2 * at - x), y] : [x, round(2 * at - y)]);
+  if (source.kind === 'text') {
+    const [x, y] = over([source.x, source.y]);
+    // A vertical one reads equally well both ways: it keeps its own.
+    return { ...source, x, y, angle: source.angle % 180 === 90 ? source.angle : fullTurn(-source.angle) };
+  }
+  const item = { ...source, turned: fullTurn(-(source.turned ?? 0)) || undefined };
+  if (item.kind !== 'rect') return { ...item, points: item.points.map(over) };
+  const [x, y] = over([item.x, item.y]);
+  const order = axis === 'x' ? [1, 0, 3, 2] : [3, 2, 1, 0];
+  return { ...item, x, y, corners: order.map((i) => swapSides(item.corners[i])) };
+}
+
+/** The same cut, counted from the other side of the corner. */
+function swapSides(corner: Corner): Corner {
+  if (corner.shape !== 'cut') return corner;
+  return { ...corner, size: round(corner.size * Math.tan(corner.angle * RADIANS)), angle: round(90 - corner.angle) };
+}
+
+/** Mirrors several items as one piece, around the center of what they cover. */
+export function mirrorAll(items: readonly Item[], ids: readonly string[], axis: 'x' | 'y', metricOf: MetricOf): Item[] {
+  const [x0, y0, x1, y1] = boundsOfAll(items.filter((item) => ids.includes(item.id)), metricOf) ?? [0, 0, 0, 0];
+  const at = axis === 'x' ? (x0 + x1) / 2 : (y0 + y1) / 2;
+  return items.map((item) => (ids.includes(item.id) ? mirror(item, axis, at) : item));
+}
+
+export function move(item: Item, dx: number, dy: number): Item {
+  if ('points' in item) return { ...item, points: item.points.map(([x, y]): Point => [round(x + dx), round(y + dy)]) };
+  return { ...item, x: round(item.x + dx), y: round(item.y + dy) };
+}
+
+/** Text box, with its margin and already turned. */
+export function textBox(item: Text, { bounds, cap }: Metric, margin = item.margin): Point[] {
+  const [x0, y0, x1, y1] = bounds ?? [0, 0, 0, 0];
+  // The tail of a Q does not grow the box; the tail of a g does.
+  const top = Math.min(-cap / 2 - margin, y0 - margin / 2);
+  const bottom = Math.max(cap / 2 + margin, y1 + margin / 2);
+  const corners: Point[] = [
+    [x0 - margin, top],
+    [x1 + margin, top],
+    [x1 + margin, bottom],
+    [x0 - margin, bottom],
+  ];
+  return corners.map(([x, y]) => turn([item.x + x, item.y + y], item.angle, [item.x, item.y]));
+}
+
+/** The same letters at another height. */
+export function scaleMetric({ path, bounds, cap }: Metric, factor: number): Metric {
+  return {
+    path: path.replace(/-?\d+(\.\d+)?(e-?\d+)?/g, (n) => String(+(Number(n) * factor).toFixed(4))),
+    bounds: bounds && [bounds[0] * factor, bounds[1] * factor, bounds[2] * factor, bounds[3] * factor],
+    cap: cap * factor,
+  };
+}
+
+/**
+ * The text with the height that brings a corner of its box, or the middle of a side, to `to`.
+ * The opposite part stays in place, and the letters are not distorted.
+ */
+export function resizeText(item: Text, metric: Metric, index: number, isMiddle: boolean, to: Point, step: number): Text {
+  const bare = { ...metric, path: '' };
+  const ends = (factor: number): [Point, Point] => {
+    const box = textBox({ ...item, x: 0, y: 0 }, scaleMetric(bare, factor));
+    const at = (i: number) => (isMiddle ? middle(box[i % 4], box[(i + 1) % 4]) : box[i % 4]);
+    return [at(index + 2), at(index)];
+  };
+  const [from, grip] = ends(1);
+  const length = sideLength(from, grip);
+  if (!length) return item;
+  const way: Point = [(grip[0] - from[0]) / length, (grip[1] - from[1]) / length];
+  const along = ([a, b]: [Point, Point]) => (b[0] - a[0]) * way[0] + (b[1] - a[1]) * way[1];
+  const fixed: Point = [item.x + from[0], item.y + from[1]];
+  // The margin does not grow with the letters.
+  const margins = along(ends(0));
+  const factor = (along([fixed, to]) - margins) / (length - margins);
+  const size = round(Math.max(SMALLEST_TEXT_MM, Math.round((item.size * factor) / step) * step));
+  const [moved] = ends(size / item.size);
+  return { ...item, size, x: round(fixed[0] - moved[0]), y: round(fixed[1] - moved[1]) };
+}
+
+export function boxOf(points: readonly Point[]): Box {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+export function boundsOf(item: Item, metricOf: MetricOf): Box {
+  return boxOf(item.kind === 'text' ? textBox(item, metricOf(item)) : pointsOf(item));
+}
+
+export function boundsOfAll(items: readonly Item[], metricOf: MetricOf): Box | null {
+  if (!items.length) return null;
+  return boxOf(
+    items.flatMap((item): Point[] => {
+      const [x0, y0, x1, y1] = boundsOf(item, metricOf);
+      return [[x0, y0], [x1, y1]];
+    }),
+  );
+}
+
+/** The rectangles that fit a text, with the size they get now. */
+export function resolve(items: readonly Item[], metricOf: MetricOf): Item[] {
+  return items.map((item) => {
+    if (item.kind !== 'rect' || !item.fit) return item;
+    const inside = items.find((other): other is Text => other.kind === 'text' && other.id === item.fit!.text);
+    const bounds = inside && metricOf(inside).bounds;
+    if (!bounds) return item;
+    const length = round(bounds[2] - bounds[0] + 2 * item.fit.margin);
+    return isUpright(inside) ? { ...item, height: length } : { ...item, width: length };
+  });
+}
+
+export function isUpright(item: Text): boolean {
+  return Math.abs(Math.sin(item.angle * RADIANS)) > Math.SQRT1_2;
+}
+
+function contains(outer: Box, inner: Box): boolean {
+  const slack = 1e-6;
+  return outer[0] <= inner[0] + slack && outer[1] <= inner[1] + slack && outer[2] >= inner[2] - slack && outer[3] >= inner[3] - slack;
+}
+
+function overlap(a: Box, b: Box): boolean {
+  return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+}
+
+/** The smallest inked shape that holds the text. */
+export function holderOf(item: Text, items: readonly Item[]): Rect | Poly | null {
+  const at: Box = [item.x, item.y, item.x, item.y];
+  const area = (shape: Item) => {
+    const [x0, y0, x1, y1] = boxOf(pointsOf(shape));
+    return (x1 - x0) * (y1 - y0);
+  };
+  return items
+    .filter((other): other is Rect | Poly => (other.kind === 'rect' || other.kind === 'poly') && other.fill !== 'cut')
+    .filter((other) => contains(boxOf(pointsOf(other)), at))
+    .reduce<Rect | Poly | null>((best, other) => (!best || area(other) < area(best) ? other : best), null);
+}
+
+/** Texts that go outside their shape or collide with a cut or with another text. */
+export function crowded(items: readonly Item[], metricOf: MetricOf): Set<string> {
+  const texts = items.filter((item): item is Text => item.kind === 'text' && !!item.text.trim());
+  const letters = new Map(texts.map((item) => [item.id, textBox(item, metricOf(item), 0)]));
+  const cuts = items.filter((item) => (item.kind === 'rect' || item.kind === 'poly') && item.fill === 'cut');
+  const bad = texts.filter((item) => {
+    // With the text upright, the boxes do not take the spare space of a tilted one.
+    const tilt = item.angle % 90;
+    const level = (points: readonly Point[]) => boxOf(tilt ? points.map((p) => turn(p, -tilt)) : points);
+    const own = level(letters.get(item.id)!);
+    const holder = holderOf(item, items);
+    if (holder && !contains(level(pointsOf(holder)), own)) return true;
+    const isOver = (other: Item) => {
+      const box = level(pointsOf(other));
+      return overlap(own, box) && !contains(box, own);
+    };
+    return cuts.some(isOver) || texts.some((other) => other !== item && overlap(own, level(letters.get(other.id)!)));
+  });
+  return new Set(bad.map((item) => item.id));
+}
+
+export function sideLength(a: Point, b: Point): number {
+  return Math.hypot(b[0] - a[0], b[1] - a[1]);
+}
+
+/** From 0 to 360, counterclockwise: 0 is to the right and 90 is up. */
+export function sideAngle(a: Point, b: Point): number {
+  return (Math.atan2(a[1] - b[1], b[0] - a[0]) / RADIANS + 360) % 360;
+}
+
+export function pointAt([x, y]: Point, length: number, angle: number): Point {
+  return [round(x + length * Math.cos(angle * RADIANS)), round(y - length * Math.sin(angle * RADIANS))];
+}
+
+/** The side with another length: moves its second point and leaves the rest where they are. */
+export function withSide(points: readonly Point[], side: number, length: number, angle?: number): Point[] {
+  const end = (side + 1) % points.length;
+  const moved = pointAt(points[side], length, angle ?? sideAngle(points[side], points[end]));
+  return points.map((p, i) => (i === end ? moved : p));
+}
+
+export function middle(a: Point, b: Point): Point {
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+}
+
+export function spanning(a: Point, b: Point): Rect {
+  const [x, y] = middle(a, b);
+  return rect({ x: round(x), y: round(y), width: round(Math.abs(a[0] - b[0])), height: round(Math.abs(a[1] - b[1])) });
+}
+
+export function asPoly(item: Rect): Poly {
+  const { id, group, turned, corners, fill, stroke } = item;
+  return { kind: 'poly', id, group, turned, corners, fill, stroke, points: pointsOf(item) };
+}
+
+export function isClosed(item: Outline): boolean {
+  return item.kind !== 'line';
+}
+
+/** Tilt of a side no matter which way it was drawn: from 0 to 180. */
+export function sideTilt(a: Point, b: Point): number {
+  return round(sideAngle(a, b)) % 180;
+}
+
+/** The side with another tilt: moves its second point the shortest way. */
+export function withTilt(points: readonly Point[], side: number, tilt: number): Point[] {
+  const [a, b] = [points[side], points[(side + 1) % points.length]];
+  const isBackwards = Math.cos((tilt - sideAngle(a, b)) * RADIANS) < -1e-9;
+  return withSide(points, side, sideLength(a, b), isBackwards ? tilt + 180 : tilt);
+}
+
+/** 1 if the inner angle is measured counterclockwise from the previous side, -1 if the other way. */
+function insideTurn(points: readonly Point[], index: number, closed: boolean): 1 | -1 {
+  const count = points.length;
+  if (!closed) {
+    const [p, before, after] = [points[index], points[index - 1], points[index + 1]];
+    return (sideAngle(p, after) - sideAngle(p, before) + 360) % 360 > 180 ? -1 : 1;
+  }
+  const area = points.reduce((sum, [x, y], i) => {
+    const [nextX, nextY] = points[(i + 1) % count];
+    return sum + x * nextY - nextX * y;
+  }, 0);
+  return area < 0 ? -1 : 1;
+}
+
+/** Inner angle of a corner, or null at the ends of a line. */
+export function cornerAngle(points: readonly Point[], index: number, closed: boolean): number | null {
+  const count = points.length;
+  if (!closed && (index === 0 || index === count - 1)) return null;
+  const before = sideAngle(points[index], points[(index + count - 1) % count]);
+  const after = sideAngle(points[index], points[(index + 1) % count]);
+  return round(((after - before) * insideTurn(points, index, closed) + 360) % 360);
+}
+
+/** The corner with another angle: turns the next side, without changing its length. */
+export function withCornerAngle(points: readonly Point[], index: number, angle: number, closed: boolean): Point[] {
+  const count = points.length;
+  const before = sideAngle(points[index], points[(index + count - 1) % count]);
+  const length = sideLength(points[index], points[(index + 1) % count]);
+  return withSide(points, index, length, before + angle * insideTurn(points, index, closed));
+}
+
+/** The largest cut or radius that fits in a corner, with half a side for each one. */
+export function cornerLimit(points: readonly Point[], index: number, { shape, angle }: Corner): number {
+  const count = points.length;
+  const before = towards(points[index], points[(index + count - 1) % count]);
+  const after = towards(points[index], points[(index + 1) % count]);
+  if (shape === 'cut') return Math.min(before.length / 2, after.length / 2 / Math.tan(angle * RADIANS));
+  const cosine = Math.max(-1, Math.min(1, before.x * after.x + before.y * after.y));
+  return (Math.min(before.length, after.length) / 2) * Math.tan(Math.acos(cosine) / 2);
+}
+
+/** Which way a corner is rounded, and half its angle. null if there is no corner. */
+export function cornerWay(points: readonly Point[], index: number): { x: number; y: number; half: number } | null {
+  const count = points.length;
+  const before = towards(points[index], points[(index + count - 1) % count]);
+  const after = towards(points[index], points[(index + 1) % count]);
+  const [x, y] = [before.x + after.x, before.y + after.y];
+  const length = Math.hypot(x, y);
+  if (!before.length || !after.length || length < 1e-3) return null;
+  const cosine = Math.max(-1, Math.min(1, before.x * after.x + before.y * after.y));
+  return { x: x / length, y: y / length, half: Math.acos(cosine) / 2 };
+}
+
+/** How far the middle of the cut or arc goes into the shape, per mm of its size. */
+export function cornerDepth(half: number, shape: CornerShape): number {
+  return shape === 'cut' ? Math.cos(half) : 1 / Math.sin(half) - 1;
+}
+
+/** The shape with another radius or cut at those corners, up to what fits. A straight one gets rounded; with 0 it is straight again. */
+export function withCornerSize<T extends Rect | Poly>(item: T, indexes: readonly number[], size: number): T {
+  const points = pointsOf(item);
+  const corners = item.corners.map((corner, i): Corner => {
+    if (!indexes.includes(i)) return corner;
+    const shape = corner.shape === 'square' ? 'round' : corner.shape;
+    const fits = Math.floor(Math.min(size, cornerLimit(points, i, { ...corner, shape })) * 100 + 1e-6) / 100;
+    return fits >= 0.01 ? { ...corner, shape, size: fits } : { ...corner, shape: 'square' };
+  });
+  return { ...item, corners };
+}
+
+/** Where what is drawn with the typed dimensions ends: width and height, or length and angle. The missing ones come from the pointer. */
+export function constrain(from: Point, to: Point, isRect: boolean, [first, second]: readonly [number | null, number | null]): Point {
+  if (!isRect) return pointAt(from, first ?? sideLength(from, to), second ?? sideAngle(from, to));
+  const [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+  return [
+    round(from[0] + (dx < 0 ? -1 : 1) * (first ?? Math.abs(dx))),
+    round(from[1] + (dy < 0 ? -1 : 1) * (second ?? Math.abs(dy))),
+  ];
+}
+
+/** The shape with one more point on a side, `at` mm from where it starts. A rectangle becomes a polygon. */
+export function addPoint(item: Outline, side: number, at: number): Poly | Line {
+  const shape = item.kind === 'rect' ? asPoly(item) : item;
+  const start = shape.points[side];
+  return insertPoint(shape, side, pointAt(start, at, sideAngle(start, shape.points[(side + 1) % shape.points.length])));
+}
+
+export function insertPoint(item: Poly | Line, side: number, point: Point): Poly | Line {
+  const add = <T>(list: readonly T[], value: T) => [...list.slice(0, side + 1), value, ...list.slice(side + 1)];
+  const points = add(item.points, point);
+  if (item.kind === 'line') return { ...item, points };
+  return { ...item, points, corners: add<Corner>(item.corners, { ...item.corners[side], shape: 'square' }) };
+}
+
+export function canRemovePoint(item: Outline): boolean {
+  return pointsOf(item).length > (item.kind === 'line' ? 2 : 3);
+}
+
+export function removePoint(item: Outline, index: number): Poly | Line {
+  const shape = item.kind === 'rect' ? asPoly(item) : item;
+  const without = <T>(list: readonly T[]) => list.filter((_, i) => i !== index);
+  const points = without(shape.points);
+  return shape.kind === 'line' ? { ...shape, points } : { ...shape, points, corners: without(shape.corners) };
+}
+
+export function isInside(points: readonly Point[], [x0, y0, x1, y1]: Box): boolean {
+  return points.every(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+}
+
+/** Does the box touch the line, or the shape if it is closed? */
+export function touches(points: readonly Point[], closed: boolean, box: Box): boolean {
+  const ends = points.map((p, i) => [p, points[(i + 1) % points.length]] as const).slice(0, closed ? undefined : -1);
+  if (ends.some(([a, b]) => crosses(a, b, box))) return true;
+  // The whole box can be inside the shape.
+  const [x, y] = box;
+  const above = ends.filter(([a, b]) => a[1] > y !== b[1] > y && x < a[0] + ((y - a[1]) * (b[0] - a[0])) / (b[1] - a[1]));
+  return closed && above.length % 2 === 1;
+}
+
+/** Clips the segment with each edge of the box: if something is left, it crosses it. */
+function crosses(a: Point, b: Point, box: Box): boolean {
+  let [from, to] = [0, 1];
+  for (const axis of [0, 1] as const) {
+    const way = b[axis] - a[axis];
+    const [low, high] = [box[axis] - a[axis], box[axis + 2] - a[axis]];
+    if (!way) {
+      if (low > 0 || high < 0) return false;
+      continue;
+    }
+    from = Math.max(from, Math.min(low / way, high / way));
+    to = Math.min(to, Math.max(low / way, high / way));
+  }
+  return from <= to;
+}
+
+/** The items chosen together with this one: its group, or itself alone. */
+export function groupOf(id: string, items: readonly Item[]): string[] {
+  const group = items.find((item) => item.id === id)?.group;
+  return group ? items.filter((item) => item.group === group).map((item) => item.id) : [id];
+}
+
+/** Where a label ended up on the board, seen from its side. */
+export interface Pose {
+  x: number;
+  y: number;
+  angle: number;
+  back: boolean;
+}
+
+/** Brings the design to where KiCad left its label. `anchor` is the design point that is now at `pose`. */
+export function follow(items: readonly Item[], anchor: Point, pose: Pose): { items: Item[]; origin: Point } {
+  const [x, y] = turn(anchor, pose.angle);
+  return {
+    items: items.map((item) => (pose.angle ? rotate(item, pose.angle) : item)),
+    origin: [round(pose.x - x), round(pose.y - y)],
+  };
+}

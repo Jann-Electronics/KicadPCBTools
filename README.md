@@ -1,0 +1,109 @@
+# PCB Tools
+
+Ten tools for the KiCad 10 PCB editor, in one window. Select something in KiCad, open a tool, and see the result on your board before anything is written. Every change can be undone with Ctrl+Z in KiCad.
+
+![The home page lists the ten tools](docs/images/home.png)
+
+PCB Tools talks to KiCad through its IPC API, so it runs next to the editor: you can keep working in KiCad while the window is open.
+
+## Tools
+
+### Via Stitching
+
+Fills copper zones with stitching vias, on a rectangular or concentric grid. Vias that would be too close to other copper are skipped, and the preview shows every new via before it is placed. Placed vias are kept in a group, so you can remove them later in one step.
+
+![Via Stitching fills the GND zone with a 1 mm grid](docs/images/via-stitching.png)
+
+[More about Via Stitching](docs/tools/via-stitching.md)
+
+### Route Shielding
+
+Lines one or both sides of a track with vias of a net you choose, usually GND, following straight segments and arcs. Choose the gap to the track and the pitch along it.
+
+![Route Shielding places a row of vias on each side of a track](docs/images/route-shielding.png)
+
+[More about Route Shielding](docs/tools/route-shielding.md)
+
+### Board Rotate
+
+Turns the whole board so any side is level, then turns it back. It is meant for boards with hexagonal, triangular or other odd outlines, so you can route at 0 and 45 degrees along a slanted side. You choose the turning point, save named views, and the board always returns to the same place.
+
+![Board Rotate previews the board turned 30 degrees around its center](docs/images/board-rotate.png)
+
+[More about Board Rotate](docs/tools/board-rotate.md)
+
+### Zone Corner Rounding
+
+Rounds the corners of a copper zone, each with its own radius. Corners that cannot take the full radius are reduced and marked.
+
+![Zone Corner Rounding sets a 1 mm radius on every corner of a zone](docs/images/zone-corner-rounding.png)
+
+[More about Zone Corner Rounding](docs/tools/zone-corner-rounding.md)
+
+### Pad Rounding
+
+Turns rectangular pads into rounded rectangles, on the selected components or on the whole board. The preview shows which pads change.
+
+![Pad Rounding shows the rounded pads of the selected components](docs/images/pad-rounding.png)
+
+[More about Pad Rounding](docs/tools/pad-rounding.md)
+
+### Impedance Profiles
+
+Calculates the track width and gap for a target impedance, single-ended or differential, from the stackup of your board. A field solver draws the cross section. A profile can become a net class, and the routed tracks of that class can be resized to match.
+
+![Impedance Profiles shows a 90 ohm differential pair and its field](docs/images/impedance-profiles.png)
+
+[More about Impedance Profiles](docs/tools/impedance-profiles.md)
+
+### Toggle References
+
+Shows or hides the reference designators of the selected components, or of every component on the board.
+
+![Toggle References previews which references stay visible](docs/images/toggle-references.png)
+
+[More about Toggle References](docs/tools/toggle-references.md)
+
+### Label Editor
+
+Draws silkscreen labels with exact sizes: shapes, text and cut-out text. Select a connector and it starts from its pins, with one text for each net. Templates are saved in the project, and a label can be placed on the front or the back.
+
+![Label Editor builds a label from the pins of a 4-pin connector](docs/images/label-editor.png)
+
+[More about Label Editor](docs/tools/label-editor.md)
+
+### Detach Silkscreen
+
+Moves the default silkscreen of components onto the board as drawings you can edit, or deletes it.
+
+![Detach Silkscreen shows which drawings move to the board](docs/images/detach-silkscreen.png)
+
+[More about Detach Silkscreen](docs/tools/detach-silkscreen.md)
+
+### Project Exporter
+
+Exports the files of a project in one step: schematic and layer PDFs, 3D views, Gerbers and drills, ODB++, IPC-2581, DXF, BOM, Pick and Place, a 3D model, netlists and DRC or ERC reports. The list of outputs and their folders is saved in the project.
+
+![Project Exporter lists the outputs of the project and the pages of a layers PDF](docs/images/project-exporter.png)
+
+[More about Project Exporter](docs/tools/project-exporter.md)
+
+## Install
+
+You need KiCad 10.0 or later. On Windows you also need WebView2, which comes with Windows 11.
+
+1. Download this repository and copy its folder into the KiCad plugins folder. On Windows that is `Documents\KiCad\10.0\plugins`. The `ui/`, `tests/` and `docs/` folders are not needed to run it.
+2. In KiCad, turn on the API in Preferences > Plugins, then restart KiCad.
+3. Wait while KiCad installs the Python packages of the plugin. When it is done, the PCB Tools button appears in the toolbar of the PCB editor.
+
+## Status
+
+Version 1.0.0-rc.1. Tested with KiCad 10.0.9 on Windows 11. It has not been tested on Linux or macOS yet.
+
+## Development
+
+How it is built, how to change the interface, add a tool and run the tests: [docs/developers.md](docs/developers.md). The design decisions and known limits: [docs/decisions.md](docs/decisions.md).
+
+## Screenshots
+
+The screenshots use the RoyalBlue54L Feather demo board that comes with KiCad, under the CERN-OHL-P-2.0 license. The Route Shielding one uses a small test board.

@@ -1,0 +1,31 @@
+import { Component, computed, inject, input } from '@angular/core';
+import { RouterLink, RouterLinkActive } from '@angular/router';
+
+import { Board } from '../core/board';
+import { Loader } from '../core/loader';
+import { toolById, TOOLS } from '../core/tools';
+import { Glyph } from './glyph';
+import { Problem } from './problem';
+
+/** Common frame of the tools: sidebar, title, content and actions. */
+@Component({
+  selector: 'app-tool-page',
+  imports: [Glyph, Problem, RouterLink, RouterLinkActive],
+  templateUrl: './tool-page.html',
+  styleUrl: './tool-page.css',
+})
+export class ToolPage {
+  readonly toolId = input.required<string>();
+  readonly loader = input.required<Loader>();
+
+  protected readonly board = inject(Board);
+  protected readonly tool = computed(() => toolById(this.toolId()));
+  protected readonly tools = TOOLS;
+  protected readonly homeGlyph = 'M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z';
+  protected readonly problem = computed(() => this.board.error()?.message || this.loader().error());
+
+  protected async retry(): Promise<void> {
+    await this.board.refresh();
+    if (!this.board.error()) await this.loader().load();
+  }
+}

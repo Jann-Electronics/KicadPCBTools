@@ -1,0 +1,233 @@
+@let mm = scale();
+@let design = editor.design();
+<svg
+  class="canvas"
+  tabindex="0"
+  role="application"
+  aria-label="Label drawing. Choose a tool, then click or press Enter to place it."
+  [class.drawing]="editor.tool() !== 'select'"
+  [class.panning]="panning()"
+  [attr.viewBox]="zoom().viewBox()"
+  (wheel)="zoom().wheel($event); closeMenu()"
+  (pointerdown)="down($event)"
+  (pointermove)="hover($event)"
+  (pointerup)="up($event)"
+  (pointercancel)="up($event)"
+  (pointerleave)="cursor.set(null)"
+  (dblclick)="doubleClick()"
+  (contextmenu)="$event.preventDefault()"
+>
+  <g appBoardDrawing [board]="board()" [back]="design.back" [hidden]="hidden()" />
+  @for (label of labels(); track label.id) {
+    <rect
+      class="placed"
+      [attr.x]="label.x"
+      [attr.y]="label.y"
+      [attr.width]="label.width"
+      [attr.height]="label.height"
+      [attr.data-label]="label.id"
+    />
+  }
+  <g [attr.transform]="'translate(' + design.origin[0] + ' ' + design.origin[1] + ')'">
+    @if (grid().step; as step) {
+      <defs>
+        <pattern id="label-grid" patternUnits="userSpaceOnUse" [attr.width]="step" [attr.height]="step">
+          <path [attr.d]="'M' + step + ' 0H0V' + step" class="grid" />
+        </pattern>
+        <pattern id="label-grid-major" patternUnits="userSpaceOnUse" [attr.width]="step * 5" [attr.height]="step * 5">
+          <path [attr.d]="'M' + step * 5 + ' 0H0V' + step * 5" class="grid major" />
+        </pattern>
+      </defs>
+      @for (fill of ['url(#label-grid)', 'url(#label-grid-major)']; track fill) {
+        <rect
+          class="backdrop"
+          [attr.x]="grid().x"
+          [attr.y]="grid().y"
+          [attr.width]="grid().width"
+          [attr.height]="grid().height"
+          [attr.fill]="fill"
+        />
+      }
+    }
+    @if (shapes().length || design.reference) {
+      <path class="origin" [attr.d]="'M' + -8 * mm + ' 0H' + 8 * mm + 'M0 ' + -8 * mm + 'V' + 8 * mm" />
+    }
+
+    <g class="art" appLabelArt [steps]="editor.steps()" [metricOf]="metricOf" [bounds]="bounds()" />
+
+    @for (shape of shapes(); track shape.id) {
+      <path
+        class="shape"
+        [class.selected]="shape.selected"
+        [class.crowded]="shape.crowded"
+        [class.line]="shape.isLine || shape.isHollow"
+        [attr.d]="shape.d"
+        [attr.data-item]="shape.id"
+      />
+      @if (shape.selected || shape.crowded) {
+        <path class="mark" [class.selected]="shape.selected" [class.crowded]="shape.crowded" [attr.d]="shape.d" />
+      }
+    }
+
+    @for (box of groupBoxes(); track $index) {
+      <path class="group-box" [attr.d]="box" />
+    }
+    @if (marquee(); as marquee) {
+      <path class="marquee" [class.touching]="marquee.touching" [attr.d]="marquee.path" />
+    }
+
+    @if (guides() ?? (editor.tool() === 'select' ? null : cursor()); as guide) {
+      @if (guide.guideX !== null) {
+        <path class="guide" [attr.d]="'M' + guide.guideX + ' ' + grid().y + 'v' + grid().height" />
+      }
+      @if (guide.guideY !== null) {
+        <path class="guide" [attr.d]="'M' + grid().x + ' ' + guide.guideY + 'h' + grid().width" />
+      }
+      @for (mark of guide.marks; track $index) {
+        <circle class="aligned" [attr.cx]="mark[0]" [attr.cy]="mark[1]" [attr.r]="6 * mm" />
+      }
+    }
+
+    @if (chosen()?.side; as side) {
+      <path class="chosen-side" [attr.d]="side" />
+    }
+    @if (turner(); as turner) {
+      <path class="turn-stem" [attr.d]="'M' + turner.from[0] + ' ' + turner.from[1] + 'L' + turner.at[0] + ' ' + turner.at[1]" />
+      <circle class="handle turn" [attr.cx]="turner.at[0]" [attr.cy]="turner.at[1]" [attr.r]="7 * mm" data-handle="turn">
+        <title>Drag to turn</title>
+      </circle>
+    }
+    @if (handles(); as handles) {
+      @for (side of handles.middles; track side.index) {
+        <circle class="handle" [attr.cx]="side.at[0]" [attr.cy]="side.at[1]" [attr.r]="3.5 * mm" [attr.data-handle]="'m' + side.index" />
+      }
+      @for (point of handles.points; track $index) {
+        <rect
+          class="handle"
+          [class.chosen]="editor.spot()?.kind === 'corner' && editor.spot()?.index === $index"
+          [attr.x]="point[0] - 4.5 * mm"
+          [attr.y]="point[1] - 4.5 * mm"
+          [attr.width]="9 * mm"
+          [attr.height]="9 * mm"
+          [attr.data-handle]="'v' + $index"
+        />
+      }
+      @for (point of handles.rounds; track $index) {
+        @if (point) {
+          <circle class="handle round" [attr.cx]="point[0]" [attr.cy]="point[1]" [attr.r]="4.5 * mm" [attr.data-handle]="'r' + $index">
+            <title>Drag to round this corner. Hold Shift to round them all.</title>
+          </circle>
+        }
+      }
+    }
+
+    @if (chosen(); as chosen) {
+      @if (chosen.side) {
+        <circle class="new-point" [attr.cx]="chosen.at[0]" [attr.cy]="chosen.at[1]" [attr.r]="5 * mm" />
+      }
+    }
+
+    @if (editor.tool() !== 'select') {
+      <path class="draft" [attr.d]="draftPath()" />
+      @for (point of draft()?.points; track $index) {
+        <circle class="handle" [attr.cx]="point[0]" [attr.cy]="point[1]" [attr.r]="4 * mm" />
+      }
+      @if (cursor(); as cursor) {
+        <circle class="cursor" [attr.cx]="cursor.point[0]" [attr.cy]="cursor.point[1]" [attr.r]="4 * mm" />
+      }
+    }
+  </g>
+</svg>
+
+@for (dimension of dimensions(); track dimension.key) {
+  <div class="dimension num" [style.left.px]="dimension.left" [style.top.px]="dimension.top" (contextmenu)="openMenuHere($event)">
+    @if (editing() === dimension.key) {
+      <input
+        inputmode="decimal"
+        autocomplete="off"
+        [attr.aria-label]="dimension.name"
+        [value]="firstKey() || +dimension.value.toFixed(3)"
+        (keydown)="pressEdit($event, dimension)"
+        (blur)="endEdit(dimension, $event)"
+      />
+    } @else if (dimension.set) {
+      <button
+        type="button"
+        [attr.aria-label]="dimension.name + ': ' + dimension.label"
+        [title]="dimension.name"
+        (click)="beginEdit(dimension)"
+      >
+        {{ dimension.label }}
+      </button>
+    } @else {
+      <span>{{ dimension.label }}</span>
+    }
+  </div>
+}
+
+@if (draftSizes(); as sizes) {
+  <div class="draft-sizes" [style.left.px]="sizes.left" [style.top.px]="sizes.top">
+    @for (field of sizes.fields; track field.key) {
+      <label [class.typed]="field.typed">
+        <input
+          class="num"
+          inputmode="decimal"
+          autocomplete="off"
+          [attr.aria-label]="field.name"
+          [value]="field.typed"
+          [placeholder]="field.live"
+          (input)="setTyped($index, $any($event.target).value)"
+          (keydown)="pressSize($event, $index)"
+        />{{ field.unit }}
+      </label>
+    }
+  </div>
+}
+
+@if (writer(); as writer) {
+  <input
+    class="writer"
+    autocomplete="off"
+    spellcheck="false"
+    aria-label="Text"
+    [class.plain]="writer.item.look === 'plain'"
+    [style.left.px]="writer.left"
+    [style.top.px]="writer.top"
+    [style.font-size.px]="writer.size"
+    [style.font-family]="writer.item.font ? '&quot;' + writer.item.font + '&quot;' : null"
+    [style.font-weight]="writer.item.bold ? 700 : 400"
+    [style.width.ch]="writer.item.text.length + 3"
+    [style.transform]="'translate(-50%, -50%) rotate(' + -writer.item.angle + 'deg)'"
+    [value]="writer.item.text"
+    (input)="editor.set(writer.item.id, { text: $any($event.target).value })"
+    (keydown.enter)="stopWriting(true)"
+    (keydown.escape)="stopWriting(true)"
+    (blur)="stopWriting()"
+  />
+}
+
+@for (shown of menu() ? [menu()!] : []; track shown) {
+  <app-context-menu [label]="shown.label" [groups]="shown.groups" [at]="shown.at" [frame]="size()" (closed)="closeMenu()" />
+}
+
+@if (cardIsOpen() ? chosen() : null; as chosen) {
+  <app-spot-card
+    [anchor]="chosen.anchor"
+    [box]="chosen.box"
+    [frame]="size()"
+    (keydown.escape)="closeCard($event)"
+  />
+}
+
+<app-zoom-controls [view]="zoom()" />
+
+<div class="corner">
+  <p class="canvas-note">
+    @if (help()) {
+      <span role="status">{{ help() }}</span>
+    }
+    @if (cursor(); as cursor) {
+      <span class="num">X {{ cursor.point[0].toFixed(2) }} &nbsp;Y {{ cursor.point[1].toFixed(2) }} mm</span>
+    }
+  </p>
+</div>

@@ -1,0 +1,177 @@
+<app-tool-page toolId="label-editor" [loader]="loader">
+  <app-split>
+    <div options (input)="job.dismiss()">
+      <section class="group">
+        <h2>From KiCad</h2>
+        @if (selectedPart(); as part) {
+          @if (part.label && part.id === current()?.id) {
+            <p class="hint">The label you are editing is selected in KiCad.</p>
+          } @else if (part.label) {
+            <p class="found">Label {{ selectedLabelTexts() }}</p>
+            <div class="buttons">
+              <button class="btn small" type="button" [disabled]="busy()" (click)="edit(part)">Edit this label</button>
+            </div>
+          } @else if (row(); as row) {
+            <p class="found">
+              {{ part.reference }}, {{ row.pins.length }} {{ row.pins.length === 1 ? 'pin' : 'pins' }}
+              <span class="hint">{{ part.value }}</span>
+            </p>
+            <div class="row">
+              <span>Label goes</span>
+              <app-segmented label="Side of the connector" [options]="sides()" [(value)]="side" />
+            </div>
+            <div class="buttons">
+              <button class="btn small" type="button" [disabled]="busy()" (click)="start(part)">Start from its pins</button>
+              @if (editor.items().length && editor.design().reference !== part.reference) {
+                <button class="btn small" type="button" (click)="measureFrom(part)">Measure from {{ part.reference }}</button>
+              }
+            </div>
+          } @else {
+            <p class="hint">{{ part.reference }} has no pins on this side.</p>
+          }
+        } @else if (selectedCount() > 1) {
+          <p class="hint">Select only one component to start from it.</p>
+        } @else {
+          <p
+            class="hint"
+          >
+            Select a connector to start from its pins, or draw from scratch.
+          </p>
+        }
+      </section>
+
+      @if (!editor.items().length && labels().length) {
+        <section class="group">
+          <h2>Labels on this board</h2>
+          <ul class="labels">
+            @for (label of labels(); track label.part.id) {
+              <li>
+                <button type="button" [disabled]="busy()" (click)="edit(label.part)">
+                  <span>{{ label.texts || 'No text' }}</span>
+                  @if (label.part.back) {
+                    <span class="hint">Back</span>
+                  }
+                </button>
+              </li>
+            }
+          </ul>
+        </section>
+      }
+
+      @if (editor.texts().length) {
+        <section class="group">
+          <h2>Texts</h2>
+          <ul class="texts">
+            @for (text of editor.texts(); track text.id) {
+              <li>
+                <input
+                  class="input"
+                  autocomplete="off"
+                  spellcheck="false"
+                  [class.on]="editor.isSelected(text.id)"
+                  [attr.aria-label]="'Text ' + ($index + 1)"
+                  [attr.data-text]="text.id"
+                  [value]="text.text"
+                  (keydown.enter)="blur($event)"
+                  (keydown.escape)="blur($event)"
+                  (focus)="editor.select(text.id)"
+                  (input)="editor.set(text.id, { text: valueOf($event) })"
+                />
+                @if (editor.crowded().has(text.id)) {
+                  <p class="hint warn">It does not fit. Make it smaller or move it.</p>
+                }
+              </li>
+            }
+          </ul>
+        </section>
+      }
+
+      <app-item-properties class="group" />
+
+      <section class="group">
+        <h2>Templates</h2>
+        @if (thumbnails().length) {
+          <ul class="templates">
+            @for (entry of thumbnails(); track entry.template.id) {
+              <li>
+                @if (deleting() === entry.template.id) {
+                  <p>Delete {{ entry.template.name }}?</p>
+                  <button class="btn small" type="button" (click)="deleting.set('')">Keep it</button>
+                  <button class="btn small danger" type="button" (click)="deleteTemplate(entry.template)">Delete</button>
+                } @else {
+                  <button class="use" type="button" [disabled]="busy()" (click)="useTemplate(entry.template)">
+                    <svg [attr.viewBox]="entry.viewBox" aria-hidden="true">
+                      <g appLabelArt [steps]="entry.steps" [metricOf]="metricOf" [bounds]="entry.bounds" />
+                    </svg>
+                    <span>{{ entry.template.name }}</span>
+                  </button>
+                  <button
+                    class="btn small"
+                    type="button"
+                    [attr.aria-label]="'Delete ' + entry.template.name"
+                    (click)="deleting.set(entry.template.id)"
+                  >
+                    Delete
+                  </button>
+                }
+              </li>
+            }
+          </ul>
+        } @else if (folder()) {
+          <p class="hint">Save a design here to use it again in this project with other texts.</p>
+        }
+        @if (!folder()) {
+          <p class="hint warn">Save the board in KiCad to keep templates in its project.</p>
+        } @else if (editor.items().length) {
+          <form class="save" (submit)="saveTemplate($event)">
+            <input
+              class="input"
+              autocomplete="off"
+              aria-label="Name of the template"
+              placeholder="Name, for example 2-pin terminal"
+              [value]="templateName()"
+              (input)="templateName.set(valueOf($event))"
+            />
+            <button class="btn" type="submit" [disabled]="!templateName().trim()">{{ nameIsTaken() ? 'Replace' : 'Save' }}</button>
+          </form>
+        }
+        @if (saveError()) {
+          <p class="error" role="alert">{{ saveError() }}</p>
+        }
+      </section>
+    </div>
+
+    <div preview class="preview">
+      <app-label-toolbar />
+      <app-label-canvas [board]="board()" [zoom]="zoom" [hidden]="current()?.id ?? ''" (openLabel)="edit($event, false)" (removeLabel)="remove($event.id)" (pasteLabel)="paste($event)" />
+    </div>
+  </app-split>
+
+  <ng-container actions>
+    <app-job-status [job]="job">
+      @if (!editor.items().length) {
+        <p>Draw something, or start from a connector or a template.</p>
+      } @else if (editor.crowded().size) {
+        <p class="warn">Some texts do not fit: they are marked in orange.</p>
+      } @else if (current() && editor.pending()) {
+        <p>This label has changes. They are saved when you update it or go to another label.</p>
+      } @else if (current()) {
+        <p>You are editing a label that is already on the board.</p>
+      } @else {
+        <p>The label goes on the {{ editor.design().back ? 'back' : 'front' }} silkscreen as one piece.</p>
+      }
+    </app-job-status>
+    <button class="btn" type="button" [disabled]="busy()" (click)="reload()">Reload board</button>
+    <button
+      class="btn"
+      type="button"
+      [disabled]="busy() || !editor.items().length"
+      (click)="startOver()"
+    >
+      New
+    </button>
+    <button class="btn primary" type="button" [disabled]="busy() || !editor.items().length" (click)="place()">
+      {{ current() ? 'Update label' : 'Place label' }}
+    </button>
+  </ng-container>
+</app-tool-page>

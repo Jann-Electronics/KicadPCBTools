@@ -1,0 +1,32 @@
+<nav aria-label="Tools">
+  <a routerLink="/" class="home" aria-label="All tools" title="All tools"><app-glyph [path]="homeGlyph" /></a>
+  @for (item of tools; track item.id) {
+    <a
+      [routerLink]="['/', item.id]"
+      routerLinkActive="active"
+      ariaCurrentWhenActive="page"
+      [attr.aria-label]="item.name"
+      [title]="item.name"
+    >
+      <app-glyph [path]="item.glyph" />
+    </a>
+  }
+</nav>
+
+<main>
+  <header>
+    <div>
+      <h1>{{ tool().name }}</h1>
+      <p class="hint">{{ board.info() && (board.info()!.file || board.name()) }}</p>
+    </div>
+    <ng-content select="[views]" />
+  </header>
+  @if (problem(); as message) {
+    <div class="body"><app-problem [message]="message" (retry)="retry()" /></div>
+  } @else if (!loader().ready()) {
+    <div class="body"><p class="reading hint" role="status">Reading the board...</p></div>
+  } @else {
+    <div class="body"><ng-content /></div>
+    <footer><ng-content select="[actions]" /></footer>
+  }
+</main>

@@ -1,0 +1,225 @@
+<app-tool-page toolId="board-rotate" [loader]="loader">
+  <app-split>
+    <div options>
+      <section class="group">
+        <h2>Board</h2>
+        @if (!state().isClear) {
+          <p class="warn">Its angle is not clear.</p>
+        } @else if (isHome()) {
+          <p>At its home position.</p>
+        } @else {
+          <p class="now">Turned {{ label(state().angle) }} from home</p>
+          <p class="hint">Turn it back before you export Gerbers or Pick and Place files.</p>
+        }
+      </section>
+
+      <section class="group">
+        <h2>Turn</h2>
+        @if (side(); as s) {
+          <p class="num">The selected side, {{ size(s.length) }} mm long, goes to the:</p>
+          <app-segmented
+            label="Where the side goes"
+            [options]="facings"
+            [value]="facing()"
+            (valueChange)="face($event)"
+          />
+        } @else if (state().sides.length) {
+          <p class="hint">Click a side of the board in the preview to level it, or type an angle.</p>
+        } @else {
+          <p class="hint">This board has no straight sides on Edge.Cuts, so type an angle.</p>
+        }
+        <app-number-field
+          label="Angle from home"
+          unit="°"
+          [step]="15"
+          [min]="-360"
+          [max]="360"
+          [value]="target()"
+          (valueChange)="aim($event)"
+        />
+      </section>
+
+      @if (state().hasComponents) {
+        <section class="group">
+          <h2>Turning point</h2>
+          <div class="row wide">
+            <label for="anchor">Around</label>
+            <select id="anchor" class="select" (change)="turnAroundId(valueOf($event))">
+              @for (target of fixedTargets(); track target.id) {
+                <option [value]="target.id" [selected]="anchor().id === target.id">{{ target.name }}</option>
+              }
+              @if (!anchor().id) {
+                <option value="" selected>{{ anchor().name }}</option>
+              }
+              <optgroup label="Components">
+                @for (part of parts(); track part.id) {
+                  <option [value]="part.id" [selected]="anchor().component === part.id">{{ part.name }}</option>
+                }
+              </optgroup>
+            </select>
+          </div>
+          @if (anchor().component; as part) {
+            <div class="row wide">
+              <label for="anchor-pad">At its</label>
+              <select id="anchor-pad" class="select" (change)="turnAroundId(valueOf($event))">
+                <option [value]="part" [selected]="anchor().id === part">center</option>
+                @for (pad of padsOf(part); track pad.id) {
+                  <option [value]="pad.id" [selected]="anchor().id === pad.id">{{ padName(pad.number) }}</option>
+                }
+              </select>
+            </div>
+          }
+          @if (picking()) {
+            <p class="hint">Click a pad, a component, a corner or the middle of a side. Press Esc to cancel.</p>
+          } @else if (isHoming()) {
+            <p class="hint">Home puts the board back exactly where it was, so this point is not used.</p>
+          } @else {
+            <p class="hint num">
+              X {{ coordinate(anchor().point[0]) }}, Y {{ coordinate(anchor().point[1]) }} mm. You can also drag the cross
+              in the preview.
+            </p>
+          }
+          @if (!isHoming()) {
+            <div class="buttons">
+              <button class="btn small" type="button" [disabled]="busy()" (click)="picking.set(!picking())">
+                {{ picking() ? 'Cancel' : 'Pick on the board' }}
+              </button>
+            </div>
+          }
+        </section>
+      }
+
+      <section class="group">
+        <h2>Views</h2>
+        <ul class="views">
+          <li>
+            <button
+              class="use"
+              type="button"
+              [class.on]="isAimedAt(0)"
+              [attr.aria-pressed]="isAimedAt(0)"
+              (click)="aim(0)"
+            >
+              <span>Home</span><span class="num">0°</span>
+            </button>
+          </li>
+          @for (view of views(); track $index) {
+            <li>
+              @if (deleting() === view.name) {
+                <p>Delete {{ view.name }}?</p>
+                <button class="btn small" type="button" (click)="deleting.set('')">Keep it</button>
+                <button class="btn small danger" type="button" (click)="deleteView(view)">Delete</button>
+              } @else {
+                <button
+                  class="use"
+                  type="button"
+                  [class.on]="isAimedAt(view.angle)"
+                  [attr.aria-pressed]="isAimedAt(view.angle)"
+                  (click)="aim(view.angle)"
+                >
+                  <span>{{ view.name }}</span><span class="num">{{ label(view.angle) }}</span>
+                </button>
+                <button
+                  class="btn small"
+                  type="button"
+                  [attr.aria-label]="'Delete ' + view.name"
+                  (click)="deleting.set(view.name)"
+                >
+                  Delete
+                </button>
+              }
+            </li>
+          }
+        </ul>
+        @if (canSaveView()) {
+          <form class="save" (submit)="saveView($event)">
+            <input
+              class="input"
+              autocomplete="off"
+              aria-label="Name for this angle"
+              placeholder="Name this angle, like USB side"
+              [value]="viewName()"
+              (input)="viewName.set($any($event.target).value)"
+            />
+            <button class="btn" type="submit" [disabled]="!viewName().trim()">
+              {{ nameIsTaken() ? 'Replace' : 'Save' }}
+            </button>
+          </form>
+        }
+        @if (saveError()) {
+          <p class="error" role="alert">{{ saveError() }}</p>
+        }
+      </section>
+
+      @if (notes().length && !obstacle()) {
+        <section class="group">
+          <h2>What will not turn well</h2>
+          <ul class="notes">
+            @for (note of notes(); track note) {
+              <li>{{ note }}</li>
+            }
+          </ul>
+        </section>
+      }
+
+      @if (state().folder && state().hasComponents) {
+        <section class="group">
+          <h2>Home position</h2>
+          @if (settingHome()) {
+            <p>The board as it is now becomes 0°. The angles of the views will count from here.</p>
+            <div class="buttons">
+              <button class="btn small" type="button" (click)="settingHome.set(false)">Cancel</button>
+              <button class="btn small primary" type="button" [disabled]="busy()" (click)="setHome()">Set as home</button>
+            </div>
+          } @else {
+            <p class="hint">
+              Home is an angle and a place. The board comes back to the same spot, whatever points you turned it around.
+            </p>
+            <div class="buttons">
+              <button class="btn small" type="button" [disabled]="busy()" (click)="settingHome.set(true)">
+                Set current position as home
+              </button>
+            </div>
+          }
+        </section>
+      }
+    </div>
+
+    <app-board-view
+      preview
+      [board]="state()"
+      [zoom]="zoom"
+      [delta]="delta()"
+      [side]="side()"
+      [targets]="targets()"
+      [anchor]="isHoming() ? null : anchor()"
+      [(picking)]="picking"
+      (sideChosen)="pick($event)"
+      (anchorChosen)="turnAround($event)"
+    />
+  </app-split>
+
+  <ng-container actions>
+    <app-job-status [job]="job">
+      @if (obstacle(); as reason) {
+        <p class="warn">{{ reason }}</p>
+      } @else if (isPending()) {
+        <p class="num">The board will turn {{ size(delta()) }}° {{ delta() > 0 ? 'counterclockwise' : 'clockwise' }}.</p>
+      } @else {
+        <p>Choose a side, a view or an angle.</p>
+      }
+    </app-job-status>
+    <button class="btn" type="button" [disabled]="busy()" (click)="reload()">Reload board</button>
+    @if (!isHome()) {
+      <button class="btn" type="button" [disabled]="busy() || !!obstacle()" (click)="turn(0)">Back to home</button>
+    }
+    <button
+      class="btn primary"
+      type="button"
+      [disabled]="busy() || !!obstacle() || !isPending()"
+      (click)="turn()"
+    >
+      Turn board
+    </button>
+  </ng-container>
+</app-tool-page>

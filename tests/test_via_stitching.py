@@ -1,0 +1,299 @@
+"""Placement and geometry tests on hand-made snapshots. Need shapely, not KiCad.
+
+From the plugin folder:
+    python -m unittest tests.test_via_stitching
+"""
+import json
+import math
+import os
+import tempfile
+import unittest
+
+from shapely.geometry import LineString, Point, box
+
+from pcb.design_rules import read_design_rules, rules_from_mapping
+from pcb.geometry import MAX_CHORD_ERROR_NM, dist_point_arc, flatten_arc, make_polygon, mm_to_nm
+from pcb.obstacles import ShapeObstacle
+from pcb.placement import build_obstacles, check_board_minimums, fit_default_via_to_board, via_rules
+from pcb.snapshot import BoardSnapshot, PadData, TrackData, ViaData, ZoneData
+from pcb.types import ViaSpec
+from tools.via_stitching.placement import _DOES_NOT_FIT, _connected_layers, _target_fills, plan_vias, target_zones
+from tools.via_stitching.types import StitchingOptions
+
+F, IN1, B = 3, 4, 34  # BoardLayer values of F.Cu, In1.Cu and B.Cu.
+
+
+def nm(*mm):
+    return tuple(mm_to_nm(v) for v in mm)
+
+
+def rect(x0, y0, x1, y1):
+    return box(*nm(x0, y0, x1, y1))
+
+
+def zone(net="GND", layers=(F, B), area=(100, 100, 200, 160), fills=None, selected=False, gap=0.5):
+    outline = rect(*area)
+    if fills is None:
+        fills = {layer: outline for layer in layers}
+    return ZoneData(
+        id=f"z{id(outline)}", net=net, layers=list(layers), outline=outline, fills=fills,
+        clearance=mm_to_nm(0.2), thermal_gap=mm_to_nm(gap), selected=selected,
+    )
+
+
+def snapshot(*zones, **kwargs):
+    rules = kwargs.pop("rules", rules_from_mapping({
+        "min_clearance": 0, "min_via_diameter": 0.4, "min_through_hole_diameter": 0.2,
+        "min_via_annular_width": 0.1, "min_copper_edge_clearance": 0.5,
+        "min_hole_clearance": 0.25, "min_hole_to_hole": 0.25,
+    }))
+    s = BoardSnapshot(rules=rules, net_names=["GND", "SIG", "VCC"],
+                      net_clearance={"GND": mm_to_nm(0.2), "SIG": mm_to_nm(0.2), "VCC": mm_to_nm(0.2)})
+    s.zones = list(zones)
+    for key, value in kwargs.items():
+        setattr(s, key, value)
+    return s
+
+
+def options(copper=0.6, drill=0.3, grid=5.0, net="GND"):
+    o = StitchingOptions()
+    o.via.copper_diameter_mm = copper
+    o.via.drill_diameter_mm = drill
+    o.grid_mm = grid
+    o.net_name = net
+    return o
+
+
+def rejects(s, o, x, y):
+    return build_obstacles(s, via_rules(s, o.via, o.net_name)).collides(*nm(x, y))
+
+
+class Geometry(unittest.TestCase):
+
+    def test_arc_distance(self):
+        arc = (0, 0, 10, -10, 20, 0)  # Radius 10 around (10, 0), bulging towards -y.
+        self.assertAlmostEqual(dist_point_arc(10, -10, *arc), 0)
+        self.assertAlmostEqual(dist_point_arc(10, -15, *arc), 5)
+        self.assertAlmostEqual(dist_point_arc(10, 0, *arc), 10)
+        # The side of the circle the arc does not cover: nearest point is an endpoint.
+        self.assertAlmostEqual(dist_point_arc(10, 10, *arc), 200 ** 0.5)
+        self.assertAlmostEqual(dist_point_arc(10, 10, 20, 0, 10, -10, 0, 0), 200 ** 0.5)
+        self.assertAlmostEqual(dist_point_arc(5, 3, 0, 0, 5, 0, 10, 0), 3)
+
+    def test_flatten_arc_follows_the_side_of_mid(self):
+        r = mm_to_nm(10)
+        for mid in ((r, -r), (r, r)):
+            points = flatten_arc((0, 0), mid, (2 * r, 0))
+            self.assertEqual(points[0], (0, 0))
+            self.assertEqual(points[-1], (2 * r, 0))
+            for x, y in points:
+                self.assertAlmostEqual(math.hypot(x - r, y), r, delta=2)
+                self.assertEqual(y == 0 or (y > 0) == (mid[1] > 0), True)
+            for a, b in zip(points, points[1:]):
+                mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+                self.assertLessEqual(r - math.hypot(mx - r, my), MAX_CHORD_ERROR_NM + 2)
+
+    def test_fractured_fill_keeps_its_hole(self):
+        # Square 0..10 with a hole 4..6 joined to the outline by a zero-width cut at y=0..4, x=5.
+        ring = [(0, 0), (5, 0), (5, 4), (4, 4), (4, 6), (6, 6), (6, 4), (5, 4), (5, 0), (10, 0), (10, 10), (0, 10)]
+        area = make_polygon(ring)
+        self.assertTrue(area.is_valid)
+        self.assertFalse(area.contains(Point(5, 5)), "inside the hole")
+        self.assertTrue(area.contains(Point(2, 2)))
+        self.assertAlmostEqual(area.area, 100 - 4)
+
+
+class Obstacles(unittest.TestCase):
+
+    def test_arc_uses_the_curve_not_the_chord(self):
+        s = snapshot(zone(), tracks=[TrackData(nm(130, 130), nm(150, 130), mm_to_nm(0.25), 0, mid=nm(140, 120))])
+        self.assertTrue(rejects(s, options(), 140, 120), "via on the arc apex must be rejected")
+        self.assertFalse(rejects(s, options(), 140, 130), "the chord is empty space")
+
+    def test_nearly_full_circle_arc_has_the_right_box(self):
+        obstacle_box = build_obstacles(
+            snapshot(zone(), tracks=[TrackData(nm(150, 129.9), nm(150, 130.1), 1000, 0, mid=nm(130, 130))]),
+            via_rules(snapshot(zone()), options().via, "GND"),
+        )
+        self.assertTrue(obstacle_box.collides(*nm(140, 120)), "top of the circle")
+
+    def test_keepout_counts_via_radius(self):
+        s = snapshot(zone(), via_keepouts=[rect(160, 105, 170, 115)])
+        o = options()
+        self.assertTrue(rejects(s, o, 159.95, 110))
+        self.assertTrue(rejects(s, o, 165, 110))
+        self.assertFalse(rejects(s, o, 159, 110))
+
+    def test_hole_clearance_applies_to_smd_pads(self):
+        s = snapshot(zone(), rules=rules_from_mapping({"min_hole_clearance": 0.5}),
+                     pads=[PadData(rect(119.5, 129.5, 120.5, 130.5), nm(120, 130), 0, 0)])
+        # Pad edge at 120.5; the via hole (r 0.1) needs 0.5 to the copper: 121.1.
+        self.assertTrue(rejects(s, options(0.45, 0.2), 121.05, 130))
+        self.assertFalse(rejects(s, options(0.45, 0.2), 121.15, 130))
+
+    def test_via_copper_keeps_hole_clearance_from_pad_hole(self):
+        rules = rules_from_mapping({"min_hole_clearance": 1.0, "min_hole_to_hole": 0})
+        s = snapshot(zone(), rules=rules,
+                     pads=[PadData(rect(119.5, 129.5, 120.5, 130.5), nm(120, 130), mm_to_nm(0.4), 0)])
+        o = options(0.45, 0.2)
+        o.via.clearance_mm = 0
+        # Copper needs 0.4 + 0.225 + 1.0 = 1.625 from the hole centre.
+        self.assertTrue(rejects(s, o, 121.62, 130), "only the pad hole is too close here")
+        self.assertFalse(rejects(s, o, 121.63, 130))
+
+    def test_pad_clearance_override_is_used(self):
+        pad = PadData(rect(119.5, 129.5, 120.5, 130.5), nm(120, 130), 0, mm_to_nm(1.0))
+        s = snapshot(zone(), pads=[pad])
+        # Pad edge 120.5 + clearance 1.0 + via radius 0.3 = 121.8.
+        self.assertTrue(rejects(s, options(), 121.75, 130))
+        self.assertFalse(rejects(s, options(), 121.85, 130))
+
+    def test_edges_and_copper_graphics(self):
+        edges = [LineString([nm(100, 100), nm(200, 100), nm(200, 160), nm(100, 160), nm(100, 100)])]
+        graphics = [rect(105, 145, 125, 155)]
+        s = snapshot(zone(), edges=edges, copper_graphics=graphics)
+        o = options()
+        self.assertTrue(rejects(s, o, 100.05, 130))
+        self.assertFalse(rejects(s, o, 101, 130))
+        self.assertTrue(rejects(s, o, 115, 150), "inside the copper graphic")
+        self.assertFalse(rejects(s, o, 150, 150))
+
+    def test_shape_obstacle_is_exact(self):
+        obstacle = ShapeObstacle(Point(0, 0).buffer(1000, 64), 500)
+        self.assertTrue(obstacle.hits(1400, 0))
+        self.assertFalse(obstacle.hits(1510, 0))
+
+
+class Placement(unittest.TestCase):
+
+    def test_places_on_two_layers(self):
+        plan = plan_vias(snapshot(zone()), options())
+        self.assertGreater(plan.result.placed, 100)
+
+    def test_via_needs_two_connected_layers(self):
+        s = snapshot(zone(layers=(F,)), zone(layers=(B,), area=(100, 100, 150, 160)))
+        plan = plan_vias(s, options())
+        self.assertGreater(plan.result.placed, 0)
+        self.assertGreater(plan.result.skipped_single_layer, 0)
+        self.assertTrue(all(x < mm_to_nm(150) for x, _ in plan.positions))
+
+    def test_single_layer_net_places_nothing_and_says_why(self):
+        plan = plan_vias(snapshot(zone(layers=(F,))), options())
+        self.assertEqual(plan.result.placed, 0)
+        self.assertGreater(plan.result.skipped_single_layer, 0)
+
+    def test_via_must_sit_fully_in_the_fill_or_clear_of_it(self):
+        # B.Cu fill has a 4x4 void at 150,130. Via radius 0.3, zone gap 0.5.
+        void = rect(148, 128, 152, 132)
+        s = snapshot(zone(fills={F: rect(100, 100, 200, 160), B: rect(100, 100, 200, 160).difference(void)}))
+        fills = _target_fills(s, "GND", 0)
+        radius = mm_to_nm(0.3)
+
+        def layers_at(x, y):
+            return _connected_layers(Point(*nm(x, y)), fills, radius)
+
+        self.assertEqual(layers_at(140, 130), 2, "fully in both fills")
+        self.assertEqual(layers_at(147.8, 130), _DOES_NOT_FIT, "sticks out of the B.Cu fill into the void")
+        self.assertEqual(layers_at(148.5, 130), _DOES_NOT_FIT, "in the void but within radius + gap of the fill")
+        self.assertEqual(layers_at(150, 130), 1, "clear of B.Cu: only F.Cu connects")
+
+        plan = plan_vias(s, options(grid=0.6))
+        for x, y in plan.positions:
+            self.assertGreaterEqual(Point(x, y).distance(void), radius, (x, y))
+
+    def test_new_vias_keep_clearance_from_each_other(self):
+        plan = plan_vias(snapshot(zone(area=(100, 100, 110, 110))), options(grid=0.6))
+        self.assertGreater(plan.result.placed, 1)
+        p = plan.positions
+        closest = min(math.dist(a, b) for i, a in enumerate(p) for b in p[i + 1:])
+        self.assertGreaterEqual(closest, mm_to_nm(0.6 + 0.2))
+
+    def test_existing_vias_are_respected(self):
+        s = snapshot(zone())
+        first = plan_vias(s, options()).positions
+        s.vias = [ViaData(str(i), p, mm_to_nm(0.6), mm_to_nm(0.3), "GND", 0) for i, p in enumerate(first)]
+        self.assertEqual(plan_vias(s, options()).result.placed, 0)
+
+    def test_selection_is_respected(self):
+        s = snapshot(
+            zone(area=(100, 100, 150, 160)),
+            zone(area=(150, 100, 200, 130)),
+            zone(net="VCC", area=(150, 130, 200, 160), selected=True),
+        )
+        with self.assertRaisesRegex(RuntimeError, "VCC"):
+            target_zones(s, "GND")
+        zones, used = target_zones(s, "VCC")
+        self.assertTrue(used)
+        self.assertEqual(len(zones), 1)
+
+    def test_unfilled_zones_raise(self):
+        with self.assertRaisesRegex(RuntimeError, "not filled"):
+            plan_vias(snapshot(zone(fills={})), options())
+
+    def test_missing_net_raises(self):
+        with self.assertRaisesRegex(ValueError, "not found"):
+            plan_vias(snapshot(zone()), options(net="NOPE"))
+
+    def test_progress_can_cancel(self):
+        plan = plan_vias(snapshot(zone()), options(grid=1.0), lambda _message: False)
+        self.assertTrue(plan.result.cancelled)
+        self.assertLess(plan.result.placed, 500)
+
+    def test_net_class_clearance_is_used(self):
+        s = snapshot(zone())
+        s.net_clearance["GND"] = mm_to_nm(0.8)
+        self.assertEqual(via_rules(s, options().via, "GND").clearance, mm_to_nm(0.8))
+
+
+class Rules(unittest.TestCase):
+
+    def test_validation(self):
+        for bad in (float("nan"), float("inf"), 1e-7, 0.0, -1.0):
+            o = StitchingOptions()
+            o.grid_mm = bad
+            with self.assertRaisesRegex(ValueError, "Grid"):
+                o.validate()
+        o = StitchingOptions()
+        o.grid_mm = 0.1
+        with self.assertRaisesRegex(ValueError, "smaller than the via"):
+            o.validate()
+        with self.assertRaisesRegex(ValueError, "Copper"):
+            ViaSpec(copper_diameter_mm=float("nan")).validate()
+
+    def test_defaults_fit_board_minimums(self):
+        rules = rules_from_mapping({})  # KiCad's defaults: 0.5 / 0.3.
+        o = StitchingOptions()
+        fit_default_via_to_board(o.via, rules)
+        self.assertGreaterEqual(o.via.copper_diameter_mm, 0.5)
+        self.assertGreaterEqual(o.via.drill_diameter_mm, 0.3)
+        check_board_minimums(o.via, rules)
+
+    def test_lenient_board_keeps_small_default(self):
+        o = StitchingOptions()
+        fit_default_via_to_board(o.via, rules_from_mapping({"min_via_diameter": 0.2, "min_through_hole_diameter": 0.1}))
+        self.assertEqual(o.via.copper_diameter_mm, 0.45)
+        self.assertEqual(o.via.drill_diameter_mm, 0.20)
+
+    def test_via_below_board_minimum_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "board minimum"):
+            check_board_minimums(options(0.45, 0.2).via, rules_from_mapping({}))
+
+    def test_rules_are_read_from_the_project_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "p.kicad_pro")
+            self.assertEqual(read_design_rules(path).min_via_diameter, mm_to_nm(0.5), "defaults without a file")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"board": {"design_settings": {"rules": {"min_via_diameter": 0.55, "min_hole_clearance": 0.3}}}}, f)
+            rules = read_design_rules(path)
+            self.assertEqual(rules.min_via_diameter, mm_to_nm(0.55))
+            self.assertEqual(rules.hole_clearance, mm_to_nm(0.3))
+            self.assertEqual(rules.min_through_drill, mm_to_nm(0.3), "missing keys take KiCad's default")
+            self.assertEqual(rules.source, path)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{broken")
+            with self.assertRaisesRegex(RuntimeError, "Could not read"):
+                read_design_rules(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,63 @@
+<app-tool-page toolId="toggle-references" [loader]="loader">
+  <app-split>
+    <div options (input)="job.dismiss()" (change)="job.dismiss()">
+      <section class="group">
+        <h2>Action</h2>
+        <app-segmented label="Action" [options]="actions" [(value)]="action" />
+      </section>
+
+      <app-scope-picker class="group" [scope]="scope" [total]="parts().length" />
+    </div>
+
+    <div preview class="preview">
+      <svg
+        class="canvas"
+        role="img"
+        aria-label="The board with the result"
+        [attr.viewBox]="zoom.viewBox()"
+        (wheel)="zoom.wheel($event)"
+        (pointerdown)="zoom.startPan($event)"
+        (pointermove)="zoom.pan($event)"
+        (pointerup)="zoom.endPan()"
+        (pointercancel)="zoom.endPan()"
+      >
+        <path class="edge" [attr.d]="outline()" />
+        @for (part of drawn(); track part.id) {
+          <g [class.back]="part.back" [class.selected]="part.selected">
+            <rect [attr.x]="part.box[0]" [attr.y]="part.box[1]" [attr.width]="part.box[2]" [attr.height]="part.box[3]" />
+            <text
+              [class.off]="!part.after"
+              [attr.x]="part.box[0] + part.box[2] / 2"
+              [attr.y]="part.box[1] + part.box[3] / 2"
+              [attr.font-size]="part.textSize"
+            >{{ part.reference }}</text>
+          </g>
+        }
+      </svg>
+      @if (hasBack()) {
+        <app-segmented class="side" label="Side shown" [options]="sides" [(value)]="back" />
+      }
+      <app-zoom-controls [view]="zoom" />
+      <p class="canvas-note">Result of applying: bright references stay visible, dim ones are hidden.</p>
+    </div>
+  </app-split>
+
+  <ng-container actions>
+    <app-job-status [job]="job">
+      @if (scope.value() === 'selection' && !scope.selectedCount()) {
+        <p>Select components in KiCad.</p>
+      } @else {
+        <p class="num">{{ changes().shown }} references will be shown, {{ changes().hidden }} hidden.</p>
+      }
+    </app-job-status>
+    <button class="btn" type="button" [disabled]="job.state().kind === 'running'" (click)="reload()">Reload board</button>
+    <button
+      class="btn primary"
+      type="button"
+      [disabled]="!targets().length || job.state().kind === 'running'"
+      (click)="apply()"
+    >
+      Apply
+    </button>
+  </ng-container>
+</app-tool-page>

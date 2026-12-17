@@ -1,0 +1,184 @@
+@for (item of editor.single() ? [editor.single()!] : []; track item.id) {
+  <section class="group">
+    <div class="head">
+      <h2>{{ names[item.kind] }}</h2>
+      @if (editor.items().length > 1) {
+        <div class="order">
+          <button
+            class="btn small"
+            type="button"
+            title="Cut-outs only cut what is behind them"
+            (click)="editor.reorder(1)"
+          >
+            Forward
+          </button>
+          <button
+            class="btn small"
+            type="button"
+            title="Cut-outs only cut what is behind them"
+            (click)="editor.reorder(-1)"
+          >
+            Backward
+          </button>
+        </div>
+      }
+    </div>
+
+    @switch (item.kind) {
+      @case ('text') {
+        <div class="row wide">
+          <label for="label-font">Font</label>
+          <input
+            class="input"
+            id="label-font"
+            list="label-fonts"
+            placeholder="KiCad Font"
+            autocomplete="off"
+            [value]="item.font"
+            (change)="editor.set(item.id, { font: valueOf($event).trim() })"
+          />
+          <datalist id="label-fonts">
+            @for (font of editor.fonts(); track font) {
+              <option [value]="font"></option>
+            }
+          </datalist>
+        </div>
+        @if (isMissing(item.font)) {
+          <p class="hint warn">This font is not installed here, so KiCad uses another one.</p>
+        }
+        <app-segmented label="Style" [options]="looks" [value]="item.look" (valueChange)="editor.set(item.id, { look: $event })" />
+        <app-number-field
+          label="Height"
+          [step]="0.1"
+          [min]="0.3"
+          [value]="item.size"
+          (valueChange)="set(item.id, { size: $event }, 0.3)"
+        />
+        @if (item.look === 'boxed') {
+          <app-number-field
+            label="Space around"
+            [min]="0"
+            [value]="item.margin"
+            (valueChange)="set(item.id, { margin: $event }, 0)"
+          />
+        }
+        <app-number-field
+          label="Angle"
+          unit="°"
+          [step]="90"
+          [min]="-360"
+          [max]="360"
+          [value]="item.angle"
+          (valueChange)="set(item.id, { angle: $event }, -360, 360)"
+        />
+        <label class="check">
+          <input type="checkbox" [checked]="item.bold" (change)="editor.set(item.id, { bold: checkedOf($event) })" />
+          <span>Bold</span>
+        </label>
+      }
+      @case ('line') {
+        <app-number-field
+          label="Line width"
+          [min]="0.1"
+          [value]="item.width"
+          (valueChange)="set(item.id, { width: $event }, 0.1)"
+        />
+      }
+      @default {
+        @if (item.kind === 'rect') {
+          @if (fitted(item) !== 'width') {
+            <app-number-field
+              label="Width"
+              [step]="editor.step()"
+              [min]="0.1"
+              [value]="item.width"
+              (valueChange)="set(item.id, { width: $event }, 0.1)"
+            />
+          }
+          @if (fitted(item) !== 'height') {
+            <app-number-field
+              label="Height"
+              [step]="editor.step()"
+              [min]="0.1"
+              [value]="item.height"
+              (valueChange)="set(item.id, { height: $event }, 0.1)"
+            />
+          }
+          @if (editor.texts().length) {
+            <label class="check">
+              <input type="checkbox" [checked]="!!item.fit" (change)="follow(item, checkedOf($event) ? '' : null)" />
+              <span>Follow the length of a text</span>
+            </label>
+          }
+          @if (item.fit) {
+            @if (editor.texts().length > 1) {
+              <div class="row">
+                <label for="label-fit">Text</label>
+                <select class="select" id="label-fit" (change)="follow(item, valueOf($event))">
+                  @for (text of editor.texts(); track text.id) {
+                    <option [value]="text.id" [selected]="text.id === item.fit.text">{{ text.text }}</option>
+                  }
+                </select>
+              </div>
+            }
+            <app-number-field
+              label="Space on each end"
+              [min]="0"
+              [value]="item.fit.margin"
+              (valueChange)="$event >= 0 && editor.set(item.id, { fit: { text: item.fit.text, margin: $event } })"
+            />
+          }
+        }
+        <app-segmented label="Fill" [options]="fills" [value]="item.fill" (valueChange)="editor.set(item.id, { fill: $event })" />
+        @if (item.fill === 'hatch' || item.fill === 'outline') {
+          <app-number-field
+            label="Line width"
+            [min]="0.1"
+            [value]="item.stroke"
+            (valueChange)="set(item.id, { stroke: $event }, 0.1)"
+          />
+        }
+      }
+    }
+  </section>
+
+  @if (item.kind === 'text') {
+    <section class="group">
+      <h2>Center</h2>
+      <app-number-field
+        label="X"
+        [step]="editor.step()"
+        [min]="-1000"
+        [value]="item.x"
+        (valueChange)="set(item.id, { x: $event }, -1000)"
+      />
+      <app-number-field
+        label="Y"
+        [step]="editor.step()"
+        [min]="-1000"
+        [value]="item.y"
+        (valueChange)="set(item.id, { y: $event }, -1000)"
+      />
+      <p class="hint">
+        From {{ editor.design().reference ? 'the pins of ' + editor.design().reference : 'the yellow cross' }}: X to the right, Y down.
+      </p>
+    </section>
+  }
+}
+
+@if (editor.selected().length > 1) {
+  <section class="group">
+    <h2>{{ editor.canGroup() ? editor.selected().length + ' items selected' : 'Group of ' + editor.selected().length + ' items' }}</h2>
+    <div class="order">
+      @if (editor.canGroup()) {
+        <button class="btn small" type="button" title="Group (Ctrl+G)" (click)="editor.group()">Group</button>
+      }
+      @if (editor.groups().length) {
+        <button class="btn small" type="button" title="Ungroup (Ctrl+Shift+G)" (click)="editor.ungroup()">Ungroup</button>
+      }
+    </div>
+    <p class="hint">
+      {{ editor.canGroup() ? 'Group them to select and move them as one.' : 'Double-click an item to change it on its own.' }}
+    </p>
+  </section>
+}

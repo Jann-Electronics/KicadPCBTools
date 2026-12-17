@@ -1,0 +1,33 @@
+<app-tool-page [toolId]="session.toolId" [loader]="session.loader">
+  <app-segmented
+    views
+    label="View"
+    [options]="session.views"
+    [value]="session.view()"
+    (valueChange)="session.view.set($event); session.job.dismiss()"
+  />
+
+  @if (session.view() === 'place') {
+    <app-split>
+      <app-via-options
+        options
+        placement="Fill"
+        [session]="session"
+        (input)="session.job.dismiss()"
+        (change)="session.job.dismiss()"
+      >
+        <app-number-field label="Grid" [step]="0.1" [(value)]="grid" [error]="gridError()" />
+        <app-segmented label="Pattern" [options]="patterns" [(value)]="pattern" />
+        <p note class="hint">
+          Select zones in KiCad to fill only those. With no selection, every zone of {{ session.net() || 'the net' }} is filled.
+        </p>
+      </app-via-options>
+
+      <app-via-preview preview [session]="session" />
+    </app-split>
+  } @else {
+    <app-via-groups [session]="session" />
+  }
+
+  <app-via-actions actions [session]="session" [hint]="session.net() ? '' : 'Choose the net to fill.'" (place)="place()" />
+</app-tool-page>

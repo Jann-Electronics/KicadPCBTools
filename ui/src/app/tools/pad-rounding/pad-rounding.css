@@ -1,0 +1,15 @@
+.warn { color: var(--warn); }
+
+.preview { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--kc-bg); }
+.canvas { position: absolute; inset: 0; touch-action: none; cursor: grab; }
+.canvas:active { cursor: grabbing; }
+.side { position: absolute; top: 12px; left: 14px; }
+
+.edge { fill: none; stroke: var(--kc-edge); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.pads { color: var(--kc-front); }
+.pads.back { color: var(--kc-back); }
+.pad { fill: currentColor; opacity: 0.38; }
+.pad.changed { opacity: 1; }
+.before { fill: none; stroke: #fff; stroke-width: 1px; stroke-dasharray: 3 3; opacity: 0.6; vector-effect: non-scaling-stroke; }
+.selected { fill: none; stroke: #fff; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.canvas-note { position: absolute; right: 60px; bottom: 10px; left: 14px; width: fit-content; margin: 0; pointer-events: none; }

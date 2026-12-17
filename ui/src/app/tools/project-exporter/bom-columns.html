@@ -1,0 +1,51 @@
+<section class="group">
+  <h2>Fields</h2>
+  <div class="picker">
+    @if (fields().length > 8) {
+      <input
+        type="search"
+        class="input"
+        aria-label="Search fields"
+        [placeholder]="'Search ' + fields().length + ' fields'"
+        [value]="query()"
+        (input)="query.set($any($event.target).value)"
+      />
+    }
+    <div class="list" role="group" aria-label="Fields on the board">
+      @for (field of matches(); track field.name) {
+        <label class="check">
+          <input type="checkbox" [checked]="field.show" (change)="change(field, { show: $any($event.target).checked })" />
+          <span>{{ field.name }}</span>
+        </label>
+      } @empty {
+        <p class="hint">No field contains "{{ query() }}".</p>
+      }
+    </div>
+  </div>
+</section>
+
+<section class="group">
+  <h2>Columns</h2>
+  @if (columns().length) {
+    <ul>
+      @for (field of columns(); track field.name) {
+        <li #row>
+          <span class="name">{{ field.name }}</span>
+          <input
+            class="input"
+            [attr.aria-label]="'Column name for ' + field.name"
+            [placeholder]="field.name"
+            [value]="field.rename"
+            (change)="change(field, { rename: $any($event.target).value.trim() })"
+          />
+          <button type="button" [attr.aria-label]="'Remove ' + field.name" title="Remove column" (click)="remove(field, row)">
+            <app-glyph [path]="removeGlyph" />
+          </button>
+        </li>
+      }
+    </ul>
+  } @else {
+    <p class="hint">Check a field to add it as a column.</p>
+  }
+  <ng-content />
+</section>

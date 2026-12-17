@@ -1,0 +1,201 @@
+<app-tool-page toolId="project-exporter" [loader]="loader">
+  <div views class="base">
+    <label for="base">Output folder</label>
+    <input id="base" class="input" placeholder="Project folder" [value]="config().base" (input)="setBase($any($event.target).value)" />
+    <button class="btn small" type="button" (click)="pickBase()">Browse</button>
+  </div>
+
+  <div class="layout" [class.narrow]="narrow()" [style.--list.px]="listWidth()">
+    @if (!narrow() || !inDetail()) {
+      <div class="list">
+        <div class="scroll">
+          @for (group of groups(); track group.name) {
+            <section [attr.aria-label]="group.name">
+              <h2>{{ group.name }}</h2>
+              @for (output of group.outputs; track output.id) {
+                <div class="item" [attr.data-id]="output.id" [class.on]="output.id === selectedId() && !narrow()">
+                  <input
+                    type="checkbox"
+                    [attr.aria-label]="'Export ' + output.name"
+                    [checked]="output.enabled"
+                    (change)="update(output.id, { enabled: $any($event.target).checked })"
+                  />
+                  <button type="button" [attr.aria-current]="output.id === selectedId()" (click)="select(output.id)">
+                    <span class="name">{{ output.name }}</span>
+                    @if (output.failed) {
+                      <span class="error">Not exported</span>
+                    } @else {
+                      <span class="path" [title]="output.path">{{ output.short }}</span>
+                    }
+                  </button>
+                </div>
+              }
+            </section>
+          } @empty {
+            <p class="hint">Add the files you want to export from this project.</p>
+          }
+        </div>
+        <app-menu class="add" label="Add output">
+          @for (group of additions(); track group.name) {
+            <p class="hint">{{ group.name }}</p>
+            @for (item of group.kinds; track item.kind) {
+              <button type="button" [disabled]="!item.free" (click)="add(item.kind)">{{ item.name }}</button>
+            }
+          }
+        </app-menu>
+      </div>
+    }
+
+    @if (!narrow() || inDetail()) {
+      <div class="detail">
+        @if (!narrow()) {
+          <app-resizer
+            label="Width of the list"
+            title="Drag to resize. Double-click to reset."
+            [min]="minList"
+            [max]="maxList()"
+            [value]="listWidth()"
+            (valueChange)="setListWidth($event)"
+            (fit)="resetListWidth()"
+          />
+        }
+        @for (output of shown(); track output.id) {
+          <div class="title">
+            @if (narrow()) {
+              <button type="button" class="back" aria-label="Back to the outputs" title="Back to the outputs" (click)="inDetail.set(false)">
+                <app-glyph [path]="backGlyph" />
+              </button>
+            }
+            <div>
+              <h2>{{ names()[output.id] }}</h2>
+              <p class="hint">{{ kinds[output.kind].about }}</p>
+            </div>
+            @if (removing()) {
+              <span class="confirm">
+                Remove this output?
+                <button type="button" class="btn small danger" (click)="remove()">Remove</button>
+                <button type="button" class="btn small" (click)="removing.set(false)">Keep</button>
+              </span>
+            } @else {
+              <button type="button" class="btn small" (click)="removing.set(true)">Remove</button>
+            }
+          </div>
+
+          <ng-template #common>
+            @if (result()?.error; as error) {
+              <p class="error note" role="status">{{ error }}</p>
+            }
+            @for (note of result()?.notes; track $index) {
+              <p class="warn note">{{ note }}</p>
+            }
+            @if (missingSchematic()) {
+              <p class="warn note">There is no schematic with the name of the board in the project folder, so this file cannot be exported.</p>
+            }
+            @if (isTurned()) {
+              <p class="warn note">
+                The board is turned {{ turned() }}° from its home position, so this file will be turned too. Turn it back in
+                <a routerLink="/board-rotate">Board Rotate</a>.
+              </p>
+            }
+            <section class="group">
+              <h2>File</h2>
+              @if (isTable(output.kind)) {
+                <app-segmented
+                  label="Format"
+                  [options]="formats"
+                  [value]="$any(output.options['format'])"
+                  (valueChange)="change({ options: { format: $event } })"
+                />
+              }
+              <div class="row wide">
+                <label for="folder">Folder</label>
+                <div class="folder">
+                  <input
+                    id="folder"
+                    class="input"
+                    placeholder="Output folder"
+                    [value]="output.folder"
+                    (input)="change({ folder: $any($event.target).value })"
+                  />
+                  <button class="btn small" type="button" (click)="pickFolder()">Browse</button>
+                </div>
+              </div>
+              <div class="row wide">
+                <label for="file">Name</label>
+                <input id="file" class="input" [value]="output.file" (input)="change({ file: $any($event.target).value })" />
+              </div>
+              <p class="hint">
+                It writes <span class="target">{{ path() }}</span> in the project. You can use variables, such as {{ '$' }}{{ '{' }}PROJECTNAME{{ '}' }}, {{ '$' }}{{ '{' }}REVISION{{ '}' }} or
+                {{ '$' }}{{ '{' }}DATE{{ '}' }}.
+              </p>
+            </section>
+          </ng-template>
+
+          @if (isTable(output.kind)) {
+            <app-table-output [file]="output.kind" [tables]="tables">
+              <ng-container [ngTemplateOutlet]="common" />
+            </app-table-output>
+          } @else {
+            <div class="form">
+              <div>
+                <ng-container [ngTemplateOutlet]="common" />
+                <app-output-options
+                  [target]="output"
+                  [layers]="state().layers"
+                  (optionsChange)="change({ options: $event })"
+                  (pick)="pickFile($event.name, $event.kind)"
+                />
+              </div>
+            </div>
+          }
+        } @empty {
+          <p class="hint empty">Choose an output from the list to see its options.</p>
+        }
+      </div>
+    }
+  </div>
+
+  <ng-container actions>
+    <app-job-status [job]="job">
+      @if (!folder()) {
+        <p class="warn">Save the board in KiCad first: the files go next to it.</p>
+      } @else {
+        @if (mustSave()) {
+          <p class="warn">The board has unsaved changes.</p>
+        }
+        @if (remindSchematic()) {
+          <p class="warn">The schematic is open. If you changed it, save it in KiCad before exporting.</p>
+        }
+        @if (!mustSave() && !remindSchematic()) {
+          <p class="hint">The configuration is saved in the project when you export.</p>
+        }
+      }
+    </app-job-status>
+    @if (busy()) {
+      <button class="btn" type="button" [disabled]="!canCancel()" (click)="job.cancel()">Cancel</button>
+    } @else {
+      @if (exported()) {
+        <button class="btn" type="button" (click)="openFolder()">Open folder</button>
+      }
+      <app-menu label="Configuration">
+        <button type="button" [disabled]="!folder()" (click)="saveConfig()">Save in the project</button>
+        <button type="button" (click)="copyConfig()">Copy from another project</button>
+        @if (selected(); as output) {
+          @if (isTable(output.kind)) {
+            <button type="button" (click)="importTable()">Import {{ kinds[output.kind].name }} configuration</button>
+            <button type="button" (click)="exportTable()">Export {{ kinds[output.kind].name }} configuration</button>
+          }
+        }
+        <button type="button" (click)="reload()">Read the board again</button>
+      </app-menu>
+      @if (shown().length && (!narrow() || inDetail())) {
+        <button class="btn" type="button" [disabled]="!folder()" (click)="exportOne()">
+          {{ oneMustSave() ? 'Save and export this one' : 'Export this one' }}
+        </button>
+      }
+      <button class="btn primary" type="button" [disabled]="!folder() || !enabled().length" (click)="exportAll()">
+        {{ mustSave() ? 'Save and export' : 'Export' }} {{ enabled().length || '' }}
+      </button>
+    }
+  </ng-container>
+</app-tool-page>

@@ -1,0 +1,139 @@
+# Decisions and status
+
+PCB Tools joins eight earlier plugins: Via Stitching, Route Shielding, Zone Corner Rounding, Pad Rounding, Toggle References, Fabrication Exporter, SlimeKi Board Rotate and SlimeKi Project Export. Tested on 2026-12-17 with KiCad 10.0.9 on Windows 11.
+
+Each point below is a decision that should not be reverted without reading why it was made.
+
+## Install
+
+- `--no-binary proxy_tools` in `requirements.txt`: KiCad installs with `--only-binary :all:`, and that package, which pywebview needs, has no wheel. Without that line the plugin does not install.
+- `web/` ships built: KiCad does not run npm.
+
+## Window
+
+- KiCad stays usable while the window is open. That is why every operation reads the board again and keeps nothing it read.
+- Closing the window during a write waits for it to finish. Cutting it would leave a commit open in KiCad.
+- Commands go in a queue, because the connection serves one request at a time. Polls use another connection with a short timeout.
+- Screens keep their values when you switch tools. They reset only when KiCad switches to another board.
+- Losing the selection never widens the scope to the whole board.
+- The previews of Zone Corner Rounding and of the via tools are computed in Python, so they match what is written.
+- The via preview does keep the board it read, because it is recalculated on every change. Placing vias always reads it again.
+- If reading the board takes more than 1.5 s, the preview does not read it again on its own when you come back to the window: there is Reload board.
+
+## Reading
+
+- Footprints and groups are read as protos (`pcb/footprints.py`): the kipy wrapper fails on types it does not know, such as reference points.
+
+## Writing
+
+- `begin_commit` carries the document (`pcb/commits.py`). The one in kipy 0.8.0 does not, and KiCad rejects it when the schematic editor is open.
+- The via group goes in a separate commit: KiCad 10 rejects a group whose vias are created in the same commit. Undoing takes 2 Ctrl+Z, plus 1 if the zones were refilled.
+- The state of every created item is checked: kipy's `create_items` ignores rejections.
+- Reading, planning and writing are separate. Cancelling before writing leaves the board untouched.
+
+## Rules and geometry
+
+- The board minimums come from the `.kicad_pro`, because the API does not give them. A change in Board Setup that is not saved is not seen.
+- Custom rules (`.kicad_dru`) are not evaluated.
+- Clearance is resolved by hand: pad, footprint and net class, with the board minimum as the floor.
+- A pad with a drill and no copper only adds the drill circle. An empty polygon has NaN bounds.
+- Rule areas without copper layers do not block vias.
+
+## Board Rotate
+
+- It turns the board itself, not the view: it is the only way for 45 degree routing to follow a slanted side. Everything goes in one commit and is undone with one Ctrl+Z.
+- The angle is not stored: it comes from the orientation of the components compared with the home position, by majority. That way a Ctrl+Z in KiCad cannot leave it wrong.
+- Home, turns and views are kept in `slimeki-rotate.json`, the file of the original plugin.
+- The turning point is chosen for each turn: board center, grid or drill origin, component, pad, corner, middle of a side or a free point. Several turns around different points equal a single turn around another point: that one is stored, and going home leaves the board exactly where it was.
+- If a Ctrl+Z goes back to an angle that was used with several points, the right turn comes from where the components are.
+- The center of a component is the center of its pads. The origin of a connector is often its pin 1.
+- Turning 60 degrees and back leaves differences of up to 2 nm, and the DRC result is the same.
+- With length tuning patterns it does not turn: the API does not see them and they would be left apart from their tracks. They are searched for in the board text.
+- Tables and barcodes do not move. Text boxes and images move without tilting. The screen warns about it.
+- Zone locks, hatch smoothing, and the groups and dimensions inside footprints are lost.
+- A rectangle turned to an angle that is not square becomes a polygon, also when it comes back. KiCad does the same.
+- Origins, the grid and DRC exclusions do not turn.
+- Project Exporter warns when the board is turned: the files would come out turned.
+
+## Zone Corner Rounding
+
+- When a zone is sent again, the API loses its lock and hatch smoothing. A locked zone is refused and hatch smoothing is asked about first.
+- The proto is edited, not `Zone.outline`, which deletes the holes.
+- The fill is removed in the same commit, so one Ctrl+Z restores everything.
+- If the zone changed in KiCad since it was loaded, it is reloaded instead of overwritten.
+- The selected zone loads on its own, unless there are radii not yet applied: then the screen warns and the user decides.
+- Real arcs are not written: the point editor treats them like points.
+- The default limit of 90% leaves a straight stretch between arcs. At 100% a square becomes a circle and its corners are no longer recognized.
+
+## Pad Rounding
+
+- The whole footprint is sent again. With loose pads, KiCad 10.0.9 answers OK but changes one pad per footprint and ignores the rest.
+- So the groups inside the footprint are lost, as in Detach Silkscreen. The original plugin did not lose them.
+- Pads with a different shape per layer are not changed.
+- Rounding more adds no DRC errors. Rounding less makes the copper larger: the screen asks to refill the zones and run the DRC.
+
+## Impedance Profiles
+
+- `solver.js` is a copy of the Impedance Profiler field solver, with its error messages translated. It runs in a worker: a normal case takes 0.1 s and an odd one several seconds.
+- Compared with four Altium screenshots, the impedance differs by less than 1% and the delay by 1 to 4%. Those cases are tests.
+- Roughness and copper resistance are left out: the solver does not calculate losses.
+- The stackup always comes from the board and is not edited here, so there are never two versions of it.
+- Profiles are kept in `impedance_profiles.json`, next to the project: KiCad deletes from the `.kicad_pro` what it does not know.
+- The API cannot create KiCad 10 Tuning Profiles. So width and gap are written in the net class, which keeps one value for all layers.
+- `SetNetClasses` merges field by field, but sets the priority to 0 if it is not sent.
+- A new class only gets the values of the profile and takes the rest from Default.
+- Applying also changes the width of the routed tracks of the class, each with the width of its layer. Each width can be left out, for the thin stretches that reach a pad.
+- In a pair both tracks are also moved, the same amount each, to leave the gap of the profile: changing only the width leaves them off impedance. Pads, vias and crossings do not move. What does not fit stays as it was, width included.
+- Two segments are a pair if they run parallel, close, and at least half of the length of each runs beside the other. The impedance shown comes from the real gap.
+- The distance to ground is the clearance of the class, unless another is typed. With a fixed value per layer, two equal layers gave different widths. The zone clearance is not read: if it is larger, it has to be typed.
+- A net can have several classes. Its tracks count for the first one by priority, which sets the width.
+- Tracks are read on opening, on changing class and on coming back to the window. Reading them all is too slow for a poll, except to retry a read that failed.
+
+## Label Editor
+
+- Each label is a footprint with only silkscreen, left out of the BOM and the Pick and Place. A group of drawings would take 2 Ctrl+Z, because KiCad rejects it in the same commit.
+- One polygon per drawing: with several, KiCad keeps only the first in the file.
+- The design is stored in a hidden field of the footprint, "PCB Tools label". That way it can be opened again, and it survives turning, flipping and saving.
+- On the back, a footprint that reads right has orientation 180.
+- If the label is moved, turned or flipped in KiCad, the editor follows it before updating it. If it was deleted, a new one is placed.
+- KiCad draws the letters (`GetTextAsShapes`). The polygons come without the fill flag, and a missing font is replaced without warning: that is why the editor warns.
+- The preview (`artwork.ts`) and what is written (`artwork.py`) follow the same steps. Compared pixel by pixel, they do not differ.
+- Corners, sides and angles are changed in the drawing, with handles, typed sizes and the right-click menu. The card with every value only opens from the menu or with Enter. The panel only has what applies to the whole item. A rectangle becomes a polygon when it no longer has 4 right angles.
+- The mouse works as in KiCad: dragging on empty space selects, and the view moves with the right or middle button. The right button without dragging opens the menu. Groups do not nest: grouping two groups joins them.
+- Space and R turn 90 degrees, also while dragging; the rectangle uses B. `turned` keeps how much a shape turned, because its points cannot tell. When turned by an angle that is not a multiple of 90, a rectangle becomes a polygon and stops following the length of its text.
+- Moving the label to the other side mirrors the design, so every item stays beside its pad. Texts are never mirrored, there or with Mirror: they only change place and angle.
+- Dragging a corner or side of a text changes its height, in steps of 0.1 mm and not by the grid: the letters do not stretch, and a grid step is too coarse.
+- The grid step and the steps the user adds are kept in the plugin settings, not in the project.
+- While dragging, the center snaps to pads closer than 5 mm, to the center of their component and to the other labels, even off the grid.
+- One label is edited at a time. When you switch to another, the one you leave is saved to the board on its own. An untouched template is replaced by the next one. Deleting every item deletes the label from the board. A label copied whole from the board is pasted as another label; a part of it, into the one being edited.
+- Templates are kept in `label_templates.json`, next to the project. Changing one does not change labels already placed, and a label does not follow its connector.
+
+## Detach Silkscreen
+
+- The silkscreen is deleted by sending the footprint again without it. `DeleteItems` answers OK but leaves part of it inside the footprint.
+- Sending a footprint again loses its inner groups. The DRC result does not change.
+- The UUID of each copy comes from the UUID of the component. That way what was already copied is known without storing anything, and a Ctrl+Z also undoes it. Update Footprints from Library keeps the UUID of the component.
+- With a copy on the board, silkscreen that comes back from the library is only deleted: copying it again would land on top of what was edited.
+- Texts with variables, such as `${REFERENCE}`, stay in the component: on the board they would not resolve.
+- Footprints without pads, such as logos, only change when selected.
+
+## Project Exporter
+
+- The BOM and the Pick and Place come from the open board. Everything else is made by `kicad-cli` from the saved files, up to four at a time.
+- The API does not say whether there are unsaved changes: the file is compared with a copy of what is in the editor. The schematic cannot be checked; the screen only warns when it is open.
+- The board is read again on export, so the Pick and Place and the Gerbers come from the same version.
+- Each file is made in a temporary folder and then replaces the previous one. If one output fails, the others go on.
+- `project_export.json` keeps the outputs and their folders. Columns and options stay in `bom_config.json` and `pnp_config.json`, in the format of the earlier plugin. They are saved on export, except a file that could not be read.
+- The factory options for Gerbers and drills are those of SlimeKi Project Export. Drills always use the same origin as the Gerbers.
+- Each `kicad-cli` call that makes a layers PDF takes 2 to 5 seconds, with one page or ten. So pages that differ only in their first layer are made together and then put in order with `pypdf`.
+- With the Fit scale, the board does not cover the frame or the title block. KiCad's automatic scale does cover them.
+- `kicad-cli render` does not warn when the preset does not exist.
+- Left out: variants, video, simulation and printing.
+
+## Pending
+
+- Detach Silkscreen: a real update from the library has not been tested.
+- Impedance Profiles: a width per layer would need rules in `.kicad_dru`.
+- Board Rotate: test a real board with tables, images or length tuning patterns.
+- Label Editor: free curves and images, if they are needed.
+- Not tested: writing with the schematic editor open, Linux and macOS.

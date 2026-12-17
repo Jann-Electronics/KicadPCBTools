@@ -1,0 +1,26 @@
+.notice { padding-bottom: 14px; border-bottom: 1px solid var(--line); color: var(--warn); }
+.notice .btn { justify-self: start; }
+.warn { color: var(--warn); }
+
+.preview { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--kc-bg); }
+.canvas { position: absolute; inset: 0; touch-action: none; cursor: grab; }
+.canvas:active { cursor: grabbing; }
+.side { position: absolute; top: 12px; left: 14px; }
+
+.edge { fill: none; stroke: var(--kc-edge); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.pads { fill: var(--kc-front); opacity: 0.6; }
+.pads.back { fill: var(--kc-back); }
+.selected { fill: none; stroke: #fff; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+
+.loose { color: var(--kc-silk); }
+.kept { color: #7f93ab; }
+.deleted { color: #ff8a5c; }
+.silk { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; transition: color 160ms; }
+.silk.filled { fill: currentColor; fill-rule: evenodd; }
+.deleted .silk { opacity: 0.6; stroke-dasharray: 0.3 0.35; }
+.deleted .silk.filled { fill-opacity: 0.3; }
+
+.legend { position: absolute; bottom: 10px; left: 14px; display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0; list-style: none; pointer-events: none; }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.legend li::before { width: 14px; border-top: 3px solid currentColor; content: ''; }
+.legend .deleted::before { border-top-style: dashed; }

@@ -1,0 +1,449 @@
+<app-tool-page toolId="impedance-profiles" [loader]="loader">
+  <app-split>
+    <div options>
+      <section class="group">
+        <h2>Profiles</h2>
+        @if (profiles().length) {
+          <ul class="profiles">
+            @for (item of list(); track item.profile.id) {
+              <li>
+                <button
+                  type="button"
+                  [class.on]="item.profile === profile()"
+                  [attr.aria-pressed]="item.profile === profile()"
+                  (click)="select(item.profile)"
+                >
+                  <span class="name">{{ item.profile.name || 'No name' }}</span>
+                  <span class="num" [class]="item.reading?.tone">{{ item.reading?.ohms }}</span>
+                  @if (item.netClass) {
+                    <span class="class" [class.warn]="item.stale">
+                      Net class {{ item.netClass }}{{ item.stale ? ' has other values' : '' }}
+                    </span>
+                  }
+                </button>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p class="hint">Start with one of these. The width is calculated for your board, and you can change everything later.</p>
+        }
+        <div class="starters" role="group" aria-label="Add a profile">
+          @for (starter of starters; track starter.name) {
+            <button class="btn small" type="button" [disabled]="busy()" (click)="add(starter)">+ {{ starter.label }}</button>
+          }
+        </div>
+        @if (saveError(); as message) {
+          <p class="error" role="alert">{{ message }}</p>
+        } @else if (!folder()) {
+          <p class="hint">This board is not saved yet, so the profiles will not be kept.</p>
+        }
+      </section>
+
+      @if (profile(); as p) {
+        <section class="group">
+          <h2>Profile</h2>
+          <div class="row wide">
+            <label for="profile-name">Name</label>
+            <input id="profile-name" class="input" autocomplete="off" [value]="p.name" (input)="edit({ name: valueOf($event) })" />
+          </div>
+          <app-segmented label="Line type" [options]="types" [value]="p.type" (valueChange)="edit({ type: $event })" />
+          <app-number-field
+            label="Target impedance"
+            unit="Ω"
+            [step]="5"
+            [value]="p.target"
+            [error]="targetError()"
+            (valueChange)="edit({ target: $event })"
+          />
+          <app-number-field
+            label="Tolerance"
+            unit="%"
+            [step]="1"
+            [value]="p.tolerance"
+            [error]="toleranceError()"
+            (valueChange)="edit({ tolerance: $event })"
+          />
+          <label class="check">
+            <input type="checkbox" [checked]="p.coplanar" (change)="edit({ coplanar: checkedOf($event) })" />
+            <span>Ground beside the line (coplanar)</span>
+          </label>
+        </section>
+
+        @if (current(); as c) {
+          <section class="group">
+            <h2>Line on {{ c.layer.name }}</h2>
+            @if (references().above.length) {
+              <div class="row">
+                <label for="reference-above">Plane above</label>
+                <select id="reference-above" class="select" (change)="editLine({ above: valueOf($event) })">
+                  <option value="" [selected]="!c.line.above">None</option>
+                  @for (plane of references().above; track plane.id) {
+                    <option [value]="plane.id" [selected]="plane.id === c.line.above">{{ plane.name }}</option>
+                  }
+                </select>
+              </div>
+            }
+            @if (references().below.length) {
+              <div class="row">
+                <label for="reference-below">Plane below</label>
+                <select id="reference-below" class="select" (change)="editLine({ below: valueOf($event) })">
+                  <option value="" [selected]="!c.line.below">None</option>
+                  @for (plane of references().below; track plane.id) {
+                    <option [value]="plane.id" [selected]="plane.id === c.line.below">{{ plane.name }}</option>
+                  }
+                </select>
+              </div>
+            }
+            <app-number-field label="Width (W1)" [step]="0.01" [value]="c.line.width" (valueChange)="editLine({ width: $event })" />
+            @if (p.type === 'pair') {
+              <app-number-field label="Gap between tracks" [step]="0.01" [value]="c.line.gap" (valueChange)="editLine({ gap: $event })" />
+              <button class="btn small fit-gap" type="button" [disabled]="!canFit()" (click)="fit('gap')">
+                {{ p.target > 0 ? 'Fit gap to ' + p.target + ' Ω' : 'Fit gap' }}
+              </button>
+            }
+            @if (p.coplanar) {
+              <app-number-field label="Distance to ground" [step]="0.01" [value]="c.ground" (valueChange)="setGround($event)" />
+              @if (c.line.ground === null) {
+                <p class="hint">
+                  The clearance of {{ target()?.name ?? 'Default' }}. If your ground zone has a larger one, write that.
+                </p>
+              }
+            }
+            <details>
+              <summary>Fabrication details</summary>
+              <div class="group">
+                <app-number-field label="Etch factor" unit="" [step]="0.5" [value]="c.line.etch" (valueChange)="editLine({ etch: $event })" />
+                <p class="hint">Copper thickness divided by how much each side slopes in. 0 means straight sides.</p>
+                <div class="row">
+                  <span>Narrow side (W2)</span>
+                  <output class="num result">{{ narrowWidth() }}</output>
+                </div>
+                @if (mask(); as cover) {
+                  <label class="check">
+                    <input type="checkbox" [checked]="c.line.mask" (change)="editLine({ mask: checkedOf($event) })" />
+                    <span>Covered by solder mask</span>
+                  </label>
+                  @if (c.line.mask) {
+                    <app-number-field
+                      label="Mask at the sides (C1)"
+                      [step]="0.005"
+                      [value]="c.line.c1 ?? cover.thickness"
+                      (valueChange)="editLine({ c1: coat($event) })"
+                    />
+                    <app-number-field
+                      label="Mask on top (C2)"
+                      [step]="0.005"
+                      [value]="c.line.c2 ?? cover.thickness"
+                      (valueChange)="editLine({ c2: coat($event) })"
+                    />
+                    <p class="hint">{{ cover.name }} is {{ cover.thickness }} mm thick in this board.</p>
+                  }
+                } @else if (references().above.length && references().below.length) {
+                  <label class="check">
+                    <input type="checkbox" [checked]="c.line.flipped" (change)="editLine({ flipped: checkedOf($event) })" />
+                    <span>Wide side away from the core</span>
+                  </label>
+                }
+              </div>
+            </details>
+          </section>
+
+          <section class="group">
+            <h2>Net class</h2>
+            <div class="row wide">
+              <label for="net-class">Class</label>
+              <select id="net-class" class="select" (change)="edit({ netClass: valueOf($event) })">
+                <option value="" [selected]="!target()">New class</option>
+                @for (item of classes(); track item.name) {
+                  <option [value]="item.name" [selected]="item === target()">{{ item.name }}</option>
+                }
+              </select>
+            </div>
+            @if (!target()) {
+              <div class="row wide">
+                <label for="class-name">Name</label>
+                <input
+                  id="class-name"
+                  class="input"
+                  autocomplete="off"
+                  aria-describedby="class-name-error"
+                  [value]="newName()"
+                  [attr.aria-invalid]="!!newNameError()"
+                  (input)="newName.set(valueOf($event))"
+                />
+              </div>
+              <p id="class-name-error" class="error" [hidden]="!newNameError()">{{ newNameError() }}</p>
+            }
+            <p class="hint">What KiCad uses when you route new tracks.</p>
+            <table class="changes num">
+              <thead>
+                <tr><th scope="col">mm</th><th scope="col">Now</th><th scope="col">From {{ c.layer.name }}</th></tr>
+              </thead>
+              <tbody>
+                @for (change of changes(); track change.name) {
+                  <tr>
+                    <th scope="row">{{ change.label }}</th>
+                    <td [title]="change.inherited ? 'From Default' : ''">{{ target() ? (change.now ?? '-') : '-' }}</td>
+                    <td [class.changed]="!target() || !change.same">{{ change.after }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+            @if (p.coplanar) {
+              <label class="check">
+                <input type="checkbox" [checked]="p.setClearance" (change)="edit({ setClearance: checkedOf($event) })" />
+                <span>Also set the clearance of the class</span>
+              </label>
+              @if (otherGround().length) {
+                <p class="hint warn">
+                  The profile counts on ground at {{ otherGround().join(' and ') }}, but the clearance of the class is
+                  {{ clearance() }} mm. KiCad fills ground at that distance, unless the zone asks for more.
+                </p>
+                <button class="btn small follow" type="button" [disabled]="busy()" (click)="followClass()">
+                  Use {{ clearance() }} mm on every layer
+                </button>
+              }
+            }
+            @if (differing(); as names) {
+              @if (names.length) {
+                <p class="hint warn">
+                  {{ names.join(' and ') }} {{ names.length > 1 ? 'need' : 'needs' }} other measures. A net class holds one value
+                  for every layer, so it gets the ones of the layer selected in the stackup: {{ c.layer.name }}.
+                </p>
+              }
+            }
+            @if (target()?.name === 'Default') {
+              <p class="hint warn">Default applies to every net without a class of its own.</p>
+            }
+          </section>
+
+          @if (target(); as t) {
+            <section class="group">
+              <div class="heading">
+                <h2>Routed tracks of {{ t.name }}</h2>
+                @if (routed().length) {
+                  <button class="btn small" type="button" [disabled]="busy()" (click)="showInKiCad()">Select in KiCad</button>
+                }
+              </div>
+              @if (routed().length) {
+                <table class="changes routed num">
+                  <thead>
+                    <tr>
+                      <th scope="col">Resize</th><th scope="colgroup" colspan="2">Now</th><th scope="col">New</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (tracks of routed(); track tracks.key) {
+                      <tr>
+                        <th scope="row">
+                          <label class="check">
+                            <input
+                              type="checkbox"
+                              [checked]="tracks.resize"
+                              [disabled]="!tracks.changes || busy()"
+                              (change)="setResize(tracks.key, checkedOf($event))"
+                            />
+                            <span>{{ tracks.name }}</span>
+                          </label>
+                          <button
+                            class="show"
+                            type="button"
+                            title="Select these tracks in KiCad"
+                            [disabled]="busy()"
+                            (click)="showInKiCad(tracks)"
+                          >
+                            {{ countTracks(tracks.count) }}, {{ lengthOf(tracks.length) }} mm
+                          </button>
+                        </th>
+                        <td>
+                          {{ tracks.width }}
+                          @if (p.type === 'pair') {
+                            <small>{{ tracks.gap === null ? 'apart' : 'gap ' + tracks.gap }}</small>
+                          }
+                        </td>
+                        @if (tracks.after && tracks.now) {
+                          <td [class]="reading(tracks.now).tone">{{ reading(tracks.now).ohms }}</td>
+                        } @else {
+                          <td>-</td>
+                        }
+                        <td [class.changed]="tracks.resize">
+                          @if (tracks.resize) {
+                            {{ tracks.after!.width }}
+                            @if (tracks.after!.gap) {
+                              <small>gap {{ tracks.after!.gap }}</small>
+                            }
+                          } @else {
+                            Same
+                          }
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+                @if (moves()) {
+                  <p class="hint warn">
+                    Both tracks of each pair move the same to leave the new gap. Pads and vias stay in place. They can come too
+                    close to something else, so run the DRC afterwards.
+                  </p>
+                  <button class="btn small follow" type="button" [disabled]="!canKeepCentres()" (click)="fitInPlace()">
+                    Fit without moving them
+                  </button>
+                }
+                @if (unusedLayers(); as names) {
+                  @if (names.length) {
+                    <p class="hint">
+                      {{ names.join(' and ') }} {{ names.length > 1 ? 'are' : 'is' }} not in this profile. Mark Use in the stackup to
+                      include {{ names.length > 1 ? 'them' : 'it' }}.
+                    </p>
+                  }
+                }
+              } @else if (tracksState() === 'reading') {
+                <p class="hint">Reading the tracks...</p>
+              } @else if (tracksState() === 'failed') {
+                <p class="hint warn">The tracks could not be read. {{ tracksError() }}</p>
+              } @else {
+                <p class="hint">No net of this class has tracks yet. Nets are assigned in Board Setup > Net Classes.</p>
+              }
+            </section>
+          }
+        }
+
+        <button class="btn small danger delete" type="button" [disabled]="busy()" (click)="deleting.set(true)">Delete profile</button>
+      }
+    </div>
+
+    <div preview class="preview">
+      @if (current(); as c) {
+        <dl class="readout num">
+          <div class="main">
+            <dt>{{ c.profile.type === 'pair' ? 'Differential' : 'Impedance' }}</dt>
+            <dd>{{ solution() ? solution()!.Z.toFixed(1) + ' Ω' : lineError() ? '-' : '...' }}</dd>
+          </div>
+          @if (solution(); as s) {
+            @if (s.Zcomm) {
+              <div><dt>Common</dt><dd>{{ s.Zcomm.toFixed(1) }} Ω</dd></div>
+            }
+            <div><dt>Delay</dt><dd>{{ (s.Tp * 1e9).toFixed(2) }} ns/m</dd></div>
+            <div><dt>Effective Dk</dt><dd>{{ s.eeff.toFixed(2) }}</dd></div>
+            <div><dt>Inductance</dt><dd>{{ (s.L * 1e9).toFixed(1) }} nH/m</dd></div>
+            <div><dt>Capacitance</dt><dd>{{ (s.C * 1e12).toFixed(1) }} pF/m</dd></div>
+          }
+          @if (c.cut; as cut) {
+            <div><dt>Line</dt><dd>{{ cut.structure }}</dd></div>
+          }
+        </dl>
+        @if (c.cut; as cut) {
+          <app-cross-section [cut]="cut" [field]="solution()?.field ?? null" [label]="sectionLabel(c)" />
+        } @else {
+          <p class="blank">{{ lineError() }}</p>
+        }
+      } @else {
+        <p class="blank alone">Add a profile to see its cross section.</p>
+      }
+
+      <div class="stackup">
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Layer</th>
+                <th>Material</th>
+                <th class="right">Thickness</th>
+                <th class="right">Dk</th>
+                @if (profile(); as p) {
+                  <th>Use</th>
+                  <th class="right">Width</th>
+                  @if (p.type === 'pair') {
+                    <th class="right">Gap</th>
+                  }
+                  <th class="right">Impedance</th>
+                  <th class="right">Off target</th>
+                }
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of rows(); track row.layer.id) {
+                <tr
+                  [class.copper]="row.line"
+                  [class.clickable]="row.line"
+                  [class.selected]="row.line && row.layer === layer()"
+                  (click)="row.line && edit({ layer: row.layer.id })"
+                >
+                  <td>
+                    @if (row.line) {
+                      <button class="pick" type="button" [attr.aria-pressed]="row.layer === layer()">{{ row.layer.name }}</button>
+                    } @else {
+                      {{ row.layer.name }}
+                    }
+                  </td>
+                  <td>{{ row.layer.material }}</td>
+                  <td class="right">{{ row.layer.thickness }}</td>
+                  <td class="right">{{ row.layer.er }}</td>
+                  @if (profile(); as p) {
+                    @if (row.line; as line) {
+                      <td>
+                        <input
+                          type="checkbox"
+                          [attr.aria-label]="'Use ' + row.layer.name + ' in this profile'"
+                          [checked]="line.used"
+                          (click)="$event.stopPropagation()"
+                          (change)="editLine({ used: checkedOf($event) }, row.layer.id)"
+                        />
+                      </td>
+                      <td class="right">{{ row.reading ? line.width : '' }}</td>
+                      @if (p.type === 'pair') {
+                        <td class="right">{{ row.reading ? line.gap : '' }}</td>
+                      }
+                      <td class="right" [class]="row.reading?.tone">{{ row.reading?.ohms }}</td>
+                      <td class="right" [class]="row.reading?.tone">{{ row.reading?.deviation }}</td>
+                    } @else {
+                      <td [attr.colspan]="p.type === 'pair' ? 5 : 4"></td>
+                    }
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <p class="hint source">
+          In mm, from Board Setup > Physical Stackup. The result depends on it: check thickness and Dk with your manufacturer.
+        </p>
+      </div>
+    </div>
+  </app-split>
+
+  <ng-container actions>
+    @if (deleting() && profile()) {
+      <p class="question" role="alert">Delete {{ profile()!.name }}? Net classes do not change.</p>
+      <button class="btn" type="button" (click)="deleting.set(false)">Keep it</button>
+      <button class="btn danger" type="button" (click)="remove()">Delete profile</button>
+    } @else {
+      <app-job-status [job]="job">
+        @if (current(); as c) {
+          <p>
+            @if (lineError()) {
+              {{ lineError() }}
+            } @else if (target() && tracksState() !== 'ready') {
+              {{ tracksState() === 'reading' ? 'Reading the tracks...' : 'The tracks could not be read, so nothing can be applied yet.' }}
+            } @else if (upToDate() && !resizeCount()) {
+              {{ target()!.name }} has the values of this profile.
+            } @else if (upToDate()) {
+              {{ countTracks(resizeCount()) }} will change {{ moves() ? 'width and gap' : 'width' }}.
+            } @else {
+              {{ target() ? target()!.name + ' gets' : 'The new class gets' }} the values of {{ c.layer.name
+              }}{{ resizeCount() ? ', and ' + countTracks(resizeCount()) + (moves() ? ' will change width and gap' : ' will change width') : '' }}.
+            }
+          </p>
+        }
+      </app-job-status>
+      @if (profile(); as p) {
+        <button class="btn" type="button" [disabled]="!canFit()" (click)="fit('width')">
+          {{ p.target > 0 ? 'Fit width to ' + p.target + ' Ω' : 'Fit width' }}
+        </button>
+        <button class="btn primary" type="button" [disabled]="!canApply()" (click)="apply()">
+          <span class="clip">{{ target() ? 'Apply to ' + target()!.name : 'Create net class' }}</span>
+        </button>
+      }
+    }
+  </ng-container>
+</app-tool-page>

@@ -1,0 +1,50 @@
+@if (rows().length) {
+  <ol>
+    @for (row of rows(); track $index) {
+      <li>
+        <button type="button" class="page" [class.on]="$index === index()" [attr.aria-pressed]="$index === index()" (click)="index.set($index)">
+          <span class="number num">{{ $index + 1 }}</span>
+          <span class="swatches" aria-hidden="true">
+            @for (color of row.colors; track $index) {
+              <i [style.background]="color"></i>
+            }
+          </span>
+          <span class="name">{{ row.name }}</span>
+          <span class="detail">{{ row.detail }}{{ row.mirror ? ', mirrored' : '' }}</span>
+        </button>
+      </li>
+    }
+  </ol>
+} @else {
+  <p class="hint">The file needs at least one page.</p>
+}
+
+<div class="tools">
+  <button type="button" class="btn small" (click)="add()">Add page</button>
+  @if (page()) {
+    <button type="button" class="icon" title="Move up" aria-label="Move the page up" [disabled]="index() === 0" (click)="move(-1)">
+      <app-glyph [path]="glyphs.up" />
+    </button>
+    <button type="button" class="icon" title="Move down" aria-label="Move the page down" [disabled]="index() === rows().length - 1" (click)="move(1)">
+      <app-glyph [path]="glyphs.down" />
+    </button>
+    <button type="button" class="icon" title="Remove page" aria-label="Remove the page" (click)="remove()">
+      <app-glyph [path]="glyphs.remove" />
+    </button>
+  }
+</div>
+
+@if (page(); as page) {
+  <fieldset class="group current">
+    <legend>Page {{ index() + 1 }}</legend>
+    <div class="row wide">
+      <label for="page-name">Name</label>
+      <input id="page-name" class="input" [value]="page.name" (input)="change({ name: $any($event.target).value })" />
+    </div>
+    <app-layer-chips label="Layers of the page" [layers]="layers()" [value]="page.layers" (valueChange)="change({ layers: $event })" />
+    <label class="check">
+      <input type="checkbox" [checked]="page.mirror" (change)="change({ mirror: $any($event.target).checked })" />
+      Mirror, to see the bottom side as it looks
+    </label>
+  </fieldset>
+}

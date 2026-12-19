@@ -47,7 +47,7 @@ def separate_from_python() -> None:
     """Without its own id, the taskbar groups the window with Python and shows its icon."""
     if sys.platform == "win32":
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("com.jorgedev.pcb-tools")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("com.jannelectronics.pcb-tools")
 
 
 class WindowDialogs:

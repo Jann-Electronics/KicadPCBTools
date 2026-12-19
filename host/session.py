@@ -8,7 +8,7 @@ from kipy.errors import ApiError, ConnectionError
 
 from .errors import UserError
 
-IDENTIFIER = "com.jorgedev.pcb-tools"
+IDENTIFIER = "com.jannelectronics.pcb-tools"
 # Reading or updating a large board takes longer than the default 2 s.
 TIMEOUT_MS = 60000
 # A poll that does not answer must not leave the window waiting a minute.

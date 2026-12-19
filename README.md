@@ -92,17 +92,21 @@ Exports the files of a project in one step: schematic and layer PDFs, 3D views, 
 
 You need KiCad 10.0 or later. On Windows you also need WebView2, which comes with Windows 11.
 
-1. Download this repository and copy its folder into the KiCad plugins folder. On Windows that is `Documents\KiCad\10.0\plugins`. The `ui/`, `tests/` and `docs/` folders are not needed to run it.
+1. Download this repository and copy its folder into the KiCad plugins folder. On Windows that is `Documents\KiCad\10.0\plugins`. The `ui/`, `tests/`, `docs/` and `packaging/` folders are not needed to run it.
 2. In KiCad, turn on the API in Preferences > Plugins, then restart KiCad.
 3. Wait while KiCad installs the Python packages of the plugin. When it is done, the PCB Tools button appears in the toolbar of the PCB editor.
 
 ## Status
 
-Version 1.0.0-rc.1. Tested with KiCad 10.0.9 on Windows 11. It has not been tested on Linux or macOS yet.
+Version 1.0.0. Tested with KiCad 10.0.9 on Windows 11. It has not been tested on Linux or macOS yet.
 
 ## Development
 
 How it is built, how to change the interface, add a tool and run the tests: [docs/developers.md](docs/developers.md). The design decisions and known limits: [docs/decisions.md](docs/decisions.md).
+
+## License
+
+[MIT](LICENSE). The licenses of the packages inside `web/` are in [web/3rdpartylicenses.txt](web/3rdpartylicenses.txt).
 
 ## Screenshots
 

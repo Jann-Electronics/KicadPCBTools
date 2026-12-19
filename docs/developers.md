@@ -11,6 +11,7 @@ PCB Tools runs in its own process and talks to KiCad through the IPC API. The wi
 - `tools/`: one folder per tool. `via_tool.py` has the commands shared by the two tools that place vias.
 - `ui/`: the Angular source. `web/`: its build, which is what the plugin loads. It is committed because KiCad does not run npm.
 - `tests/`: Python tests, the development bridge and the end-to-end tests in `tests/e2e/`.
+- `packaging/`: the metadata and icon for KiCad's Plugin and Content Manager, and the script that builds the package.
 - `docs/`: this file, the decisions, a page per tool and the README images.
 
 The root folder has no `__init__.py`: KiCad's SWIG plugin loader would import it.
@@ -20,7 +21,7 @@ The root folder has no `__init__.py`: KiCad's SWIG plugin loader would import it
 Clone the repository into the KiCad plugins folder (`Documents\KiCad\10.0\plugins` on Windows), turn on the API in Preferences > Plugins and restart KiCad. KiCad creates a Python environment for the plugin and installs `requirements.txt` in it. On Windows its Python is:
 
 ```
-%LOCALAPPDATA%\KiCad\10.0\python-environments\com.jorgedev.pcb-tools\Scripts\python.exe
+%LOCALAPPDATA%\KiCad\10.0\python-environments\com.jannelectronics.pcb-tools\Scripts\python.exe
 ```
 
 Changes to `.py` files and to `web/` show when the window is opened again. Changes to `plugin.json` and `requirements.txt` need a KiCad restart.
@@ -70,6 +71,15 @@ npm --prefix ui test -- --watch=false
 ```
 
 The tests in `tests/e2e` are skipped unless `PCB_TOOLS_E2E=1` is set. They start a separate KiCad with its own settings, build their boards with the scripts in `tests/e2e/boards/`, and close KiCad at the end. Some also check the result with the `kicad-cli` DRC.
+
+## Release
+
+1. Put the new version in `packaging/metadata.json`, `ui/package.json`, `ui/package-lock.json` and `README.md`. KiCad only accepts numbers, such as `1.0.1`; a trial version is marked with `"status": "testing"`.
+2. Build `web/`, run the tests and commit.
+3. Run `python packaging/build.py`. It leaves the ZIP and a `metadata.json` with its download data in `dist/`.
+4. Install the ZIP in KiCad with Plugin and Content Manager > Install from File, and check that it opens.
+5. Tag the commit as `v<version>`, push it and create a GitHub release with that same ZIP.
+6. In a branch of a fork of [kicad/addons/metadata](https://gitlab.com/kicad/addons/metadata), copy `dist/metadata.json` and `packaging/icon.png` to `packages/com.jannelectronics.pcb-tools/` and open a merge request. From the second version on, add the new version to the ones already in that file.
 
 ## Commits
 

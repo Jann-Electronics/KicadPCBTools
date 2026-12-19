@@ -8,6 +8,8 @@ Each point below is a decision that should not be reverted without reading why i
 
 - `--no-binary proxy_tools` in `requirements.txt`: KiCad installs with `--only-binary :all:`, and that package, which pywebview needs, has no wheel. Without that line the plugin does not install.
 - `web/` ships built: KiCad does not run npm.
+- The identifier is `com.jannelectronics.pcb-tools`. KiCad's official repository asks for a domain the author controls, and with another identifier KiCad would treat it as a different plugin.
+- The package is only for Windows until it is tested on Linux and macOS.
 
 ## Window
 

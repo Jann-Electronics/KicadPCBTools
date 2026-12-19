@@ -1,6 +1,6 @@
 {
     "$schema": "https://go.kicad.org/api/schemas/v1",
-    "identifier": "com.jorgedev.pcb-tools",
+    "identifier": "com.jannelectronics.pcb-tools",
     "name": "PCB Tools",
     "description": "Via stitching, route shielding, board rotation, zone and pad corner rounding, impedance profiles, reference visibility, silkscreen labels and project export in one window.",
     "runtime": {

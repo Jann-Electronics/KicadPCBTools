@@ -1,18 +1,25 @@
 """The preview of the via tools, on hand-made boards."""
+import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
+from kipy.errors import ApiError
+from kipy.proto.common.envelope_pb2 import ApiStatusCode
+
+from host.session import Settings
+from pcb.design_rules import rules_from_mapping
 from pcb.geometry import mm_to_nm
 from pcb.scene import draw_board
 from pcb.snapshot import TrackData, ViaData
 from tools.route_shielding.tool import RouteShieldingTool
 from tools.via_stitching.tool import ViaStitchingTool
 
-from .test_via_stitching import B, F, nm, snapshot, zone
+from .test_via_stitching import B, F, IN1, nm, snapshot, zone
 
-SHIELDING = {"copper": 0.6, "drill": 0.3, "clearance": 0.2, "refill": True, "net": "GND",
+SHIELDING = {"copper": 0.6, "drill": 0.3, "clearance": 0.2, "refill": True, "cross": False, "net": "GND",
              "pitch": 2, "offset": 0.5, "side": "both"}
-STITCHING = {"copper": 0.6, "drill": 0.3, "clearance": 0.2, "refill": True, "net": "GND",
+STITCHING = {"copper": 0.6, "drill": 0.3, "clearance": 0.2, "refill": True, "cross": False, "net": "GND",
              "grid": 5, "pattern": "rectangular"}
 
 
@@ -27,13 +34,16 @@ class FakeReader:
         self.board = board
         self.selected = {i.id for i in board.tracks + board.zones if i.selected}
         self.reads = 0
+        self.errors = []  # Raised by the next reads, in order.
         self.unknown_selection = set()
 
     def __call__(self, _board):
         return self
 
-    def read(self, _rules, with_zones=True):
+    def read(self, _rules):
         self.reads += 1
+        if self.errors:
+            raise self.errors.pop(0)
         self.read_selection(self.board)
         return self.board
 
@@ -52,7 +62,7 @@ class Previewing(unittest.TestCase):
             patcher = mock.patch(f"pcb.via_manager.{name}", value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.tool = tool_type(mock.Mock())
+        self.tool = tool_type(mock.Mock(settings={"vias": {}}))
 
     def preview(self, options, reload=False):
         return self.tool.preview(options["net"] if options else "GND", options, reload, lambda *_a, **_k: True)
@@ -102,6 +112,70 @@ class Previewing(unittest.TestCase):
         answer = self.preview(STITCHING)
         self.assertEqual((answer["zones"], answer["focus"]), (["power"], (210, 100, 230, 120)))
         self.assertIn("belong to VCC", answer["problem"])
+
+    def test_an_inner_plane_is_reported_and_can_be_crossed(self):
+        self.open(ViaStitchingTool, snapshot(zone(), zone(net="VCC", layers=(IN1,))))
+        answer = self.preview(STITCHING, reload=True)
+        self.assertEqual((answer["vias"], answer["problem"]), ([], ""))
+        self.assertGreater(answer["skipped_inner_zones"], 100)
+        answer = self.preview({**STITCHING, "cross": True})
+        self.assertGreater(len(answer["vias"]), 100)
+        self.assertEqual(answer["skipped_inner_zones"], 0)
+
+    def test_waits_while_kicad_is_busy(self):
+        self.open(ViaStitchingTool, snapshot(zone()))
+        self.reader.errors = [ApiError("busy", code=ApiStatusCode.AS_BUSY)] * 2
+        with mock.patch("tools.via_tool.time.sleep"):
+            self.assertGreater(len(self.preview(STITCHING, reload=True)["vias"]), 100)
+        self.assertEqual(self.reader.reads, 3)
+
+        self.reader.errors = [ApiError("refused")]
+        with self.assertRaisesRegex(ApiError, "refused"):
+            self.preview(STITCHING, reload=True)
+
+    def test_the_old_board_is_not_used_after_a_failed_read_or_a_write(self):
+        self.open(ViaStitchingTool, snapshot(zone()))
+        self.preview(STITCHING, reload=True)
+        self.reader.errors = [RuntimeError("lost")]
+        with self.assertRaisesRegex(RuntimeError, "lost"):
+            self.preview(STITCHING, reload=True)
+        self.assertIsNotNone(self.preview(STITCHING)["board"])
+        self.assertIsNone(self.preview(STITCHING)["board"])
+
+        with mock.patch.object(self.tool.manager, "_write"):
+            self.tool.apply({**STITCHING, "refill": False}, lambda *_a, **_k: True)
+        self.assertIsNotNone(self.preview(STITCHING)["board"])
+
+
+class Remembering(unittest.TestCase):
+
+    def open(self, tool_type, folder):
+        board = mock.Mock(get_nets=lambda: [SimpleNamespace(name="GND")], get_selection=lambda _types: [])
+        host = SimpleNamespace(get_board=lambda: board,
+                               kicad=SimpleNamespace(get_plugin_settings_path=lambda _id: folder))
+        host.settings = Settings(host)
+        return tool_type(host)
+
+    def test_the_last_options_come_back_and_fit_the_board(self):
+        for tool_type, used in ((ViaStitchingTool, {**STITCHING, "grid": 1.5, "pattern": "concentric", "cross": True}),
+                                (RouteShieldingTool, {**SHIELDING, "side": "left"})):
+            with self.subTest(tool_type.id), tempfile.TemporaryDirectory() as folder, \
+                    mock.patch("pcb.via_manager.read_board_rules") as rules:
+                rules.return_value = snapshot().rules
+                tool = self.open(tool_type, folder)
+                first = tool.defaults()["options"]
+                tool._set_options(used)
+                tool._used = used
+                tool.close()
+                self.assertEqual(self.open(tool_type, folder).defaults()["options"], used)
+
+                rules.return_value = rules_from_mapping({"min_via_diameter": 0.8})
+                self.assertEqual(self.open(tool_type, folder).defaults()["options"], {**used, "copper": 0.8})
+
+                rules.return_value = snapshot().rules
+                for broken in ({"copper": "x"}, {"copper": None}, {"copper": -1}, "x"):
+                    tool.host.settings.update(vias={tool_type.id: broken})
+                    self.assertEqual(self.open(tool_type, folder).defaults()["options"], first, broken)
 
 
 class Drawing(unittest.TestCase):

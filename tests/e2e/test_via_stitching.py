@@ -15,13 +15,14 @@ from tools.via_stitching.types import StitchingOptions
 from .isolated_kicad import KiCadTestCase, undo
 
 
-def options(copper=0.6, drill=0.3, grid=5.0, net="GND", refill=True) -> StitchingOptions:
+def options(copper=0.6, drill=0.3, grid=5.0, net="GND", refill=True, cross=False) -> StitchingOptions:
     o = StitchingOptions()
     o.via.copper_diameter_mm = copper
     o.via.drill_diameter_mm = drill
     o.grid_mm = grid
     o.net_name = net
     o.refill_zones = refill
+    o.cross_inner_zones = cross
     return o
 
 
@@ -81,8 +82,13 @@ class Features(_Session):
 class Planes(_Session):
     BOARD = "planes"
 
-    def test_foreign_plane_does_not_block_and_is_refilled(self):
+    def test_1_foreign_inner_plane_blocks_by_default(self):
         result = self.manager().apply()
+        self.assertEqual(result.placed, 0, result)
+        self.assertGreater(result.skipped_inner_zones, 100)
+
+    def test_2_allowed_foreign_plane_is_refilled_around_the_vias(self):
+        result = self.manager(cross=True).apply()
         self.assertGreater(result.placed, 100, result)
         self.assertTrue(result.refilled, result.refill_error)
         board = self.kicad.get_board()
@@ -92,6 +98,17 @@ class Planes(_Session):
         for via in snapshot.vias:
             self.assertFalse(fill.contains(Point(via.position)), "the plane must open around the via")
         self.assert_drc_clean("planes")
+
+
+class Power(_Session):
+    BOARD = "power"
+
+    def test_1_vias_stay_out_of_a_power_zone_on_an_outer_layer(self):
+        self.assertGreater(self.manager(grid=1.0, cross=True).apply().placed, 1000)
+        for via in self.kicad.get_board().get_vias():
+            x, y = via.position.x / 1e6, via.position.y / 1e6
+            self.assertFalse(119.5 < x < 170.5 and 114.5 < y < 145.5, (x, y))
+        self.assert_drc_clean("power")
 
 
 class TwoLayersAndGroups(_Session):

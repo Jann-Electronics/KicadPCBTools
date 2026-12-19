@@ -15,7 +15,7 @@ from tools.route_shielding.types import ShieldingOptions, Side
 from .isolated_kicad import KiCadTestCase, undo
 
 
-def options(copper=0.6, drill=0.3, pitch=1.27, offset=0.5, side=Side.BOTH, net="GND", refill=True) -> ShieldingOptions:
+def options(copper=0.6, drill=0.3, pitch=1.27, offset=0.5, side=Side.BOTH, net="GND", refill=True, cross=False) -> ShieldingOptions:
     o = ShieldingOptions()
     o.via.copper_diameter_mm = copper
     o.via.drill_diameter_mm = drill
@@ -24,6 +24,7 @@ def options(copper=0.6, drill=0.3, pitch=1.27, offset=0.5, side=Side.BOTH, net="
     o.side = side
     o.net_name = net
     o.refill_zones = refill
+    o.cross_inner_zones = cross
     return o
 
 
@@ -93,9 +94,15 @@ class Features(_Session):
 class Planes(_Session):
     BOARD = "planes"
 
-    def test_foreign_plane_does_not_block_and_is_refilled(self):
+    def test_1_foreign_inner_plane_blocks_by_default(self):
         self.select_route()
         result = self.manager().apply()
+        self.assertEqual(result.placed, 0, result)
+        self.assertGreater(result.skipped_inner_zones, 110)
+
+    def test_2_allowed_foreign_plane_is_refilled_around_the_vias(self):
+        self.select_route()
+        result = self.manager(cross=True).apply()
         # 80 mm route, both sides, minus the positions next to the end pads.
         self.assertGreater(result.placed, 110, result)
         self.assertTrue(result.refilled, result.refill_error)

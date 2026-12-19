@@ -16,6 +16,7 @@ class StitchingOptions:
     grid_mm: float = 2.54
     net_name: str = "GND"
     refill_zones: bool = True
+    cross_inner_zones: bool = False  # Go through the zones other nets have on inner layers.
 
     def validate(self) -> None:
         self.via.validate()
@@ -31,6 +32,7 @@ class StitchingResult:
     placed: int = 0
     skipped: int = 0
     skipped_single_layer: int = 0  # Subset of skipped: only one layer of the net to connect.
+    skipped_inner_zones: int = 0   # Subset of skipped: only a zone of another net on an inner layer is in the way.
     zones_processed: int = 0
     zones_unfilled: int = 0
     used_selection: bool = False

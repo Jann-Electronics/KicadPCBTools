@@ -11,6 +11,7 @@ import { Option } from './segmented';
 export interface ViaResult {
   placed: number;
   skipped: number;
+  skipped_inner_zones: number;
   cancelled: boolean;
   group_error: string;
   refilled: boolean;
@@ -22,6 +23,7 @@ interface ViaValues {
   drill: number;
   clearance: number;
   refill: boolean;
+  cross: boolean;
   net: string;
 }
 
@@ -49,6 +51,7 @@ interface BoardDrawing {
 interface Plan {
   vias: Point[];
   skipped: number;
+  skipped_inner_zones: number;
   /** Why it cannot be calculated with these options. */
   problem: string;
   route: SideStroke[];
@@ -64,7 +67,11 @@ interface OwnOptions<T> {
   valid: () => boolean;
 }
 
-const NO_PLAN: Plan = { vias: [], skipped: 0, problem: '', route: [], arrows: '', zones: [], focus: null };
+const NO_PLAN: Plan = {
+  vias: [], skipped: 0, skipped_inner_zones: 0, problem: '', route: [], arrows: '', zones: [], focus: null,
+};
+export const CROSS_LABEL = 'Allow vias through inner planes of other nets';
+export const INNER_ZONES_BLOCK = `Planes of other nets on inner layers are in the way. To go through them, turn on "${CROSS_LABEL}".`;
 const TYPING_MS = 250;
 const FOCUS_MARGIN_MM = 2;
 // A board that takes longer is read again only with the button: while it reads, KiCad does nothing else.
@@ -85,6 +92,7 @@ export class ViaSession<T extends object> {
   readonly drill = signal(0.2);
   readonly clearance = signal(0.127);
   readonly refill = signal(true);
+  readonly cross = signal(false);
   readonly net = signal('');
   readonly nets = signal<string[]>([]);
 
@@ -106,6 +114,8 @@ export class ViaSession<T extends object> {
   readonly board = signal<BoardDrawing | null>(null);
   readonly plan = signal<Plan>(NO_PLAN);
   readonly updating = signal(false);
+  /** The last preview could not be read; the plan has the reason. */
+  readonly failed = signal(false);
   readonly zoom = new ZoomView();
   private readonly selectionKey = computed(() => this.selection()?.join() ?? null);
   private wanted: 'board' | 'plan' | null = null;
@@ -120,10 +130,12 @@ export class ViaSession<T extends object> {
     this.drill.set(options.drill);
     this.clearance.set(options.clearance);
     this.refill.set(options.refill);
+    this.cross.set(options.cross);
     this.own.write(options);
     this.job.dismiss();
     this.board.set(null);
     this.plan.set(NO_PLAN);
+    this.failed.set(false);
     this.zoom.fit();
     this.refresh('board');
   });
@@ -183,6 +195,7 @@ export class ViaSession<T extends object> {
       drill: this.drill(),
       clearance: this.clearance(),
       refill: this.refill(),
+      cross: this.cross(),
       net: this.net(),
       ...this.own.read(),
     };
@@ -219,8 +232,13 @@ export class ViaSession<T extends object> {
         }
         // What was requested meanwhile replaces this plan, which may have stopped halfway.
         if (!this.wanted) this.show(plan);
+        this.failed.set(false);
       } catch (error) {
+        if (this.wanted || this.job.state().kind === 'running') continue;
         this.plan.set({ ...NO_PLAN, problem: messageOf(error) });
+        this.failed.set(true);
+        // The old drawing would hide what has just changed on the board.
+        if (reload) this.board.set(null);
       }
     }
     this.previewId = '';
@@ -247,8 +265,13 @@ export class ViaSession<T extends object> {
 /** Result message; `notes` is what belongs to each tool. */
 export function describeVias(result: ViaResult, title: string, notes: string[], noneFit: string): Outcome {
   if (result.cancelled) return { title: 'Cancelled', detail: 'The board was not changed.', tone: 'warn' };
-  if (!result.placed) return { title: 'No vias placed', detail: [...notes, noneFit].filter(Boolean).join('\n'), tone: 'warn' };
+  if (!result.placed) {
+    const reason = result.skipped_inner_zones ? INNER_ZONES_BLOCK : noneFit;
+    return { title: 'No vias placed', detail: [...notes, reason].filter(Boolean).join('\n'), tone: 'warn' };
+  }
   const lines = [...notes];
+  if (result.skipped_inner_zones)
+    lines.push(`Skipped because of inner planes of other nets: ${result.skipped_inner_zones}.`);
   if (result.group_error) lines.push(`The vias were placed but not grouped: ${result.group_error}`);
   if (result.refill_error) lines.push(`Zones were not refilled: ${result.refill_error} Press B in KiCad to refill them.`);
   else if (!result.refilled) lines.push('Press B in KiCad to refill the zones around the new vias.');

@@ -208,11 +208,71 @@ class Placement(unittest.TestCase):
         closest = min(math.dist(a, b) for i, a in enumerate(p) for b in p[i + 1:])
         self.assertGreaterEqual(closest, mm_to_nm(0.6 + 0.2))
 
+    def test_zones_of_other_nets_on_outer_layers_are_never_crossed(self):
+        power = rect(130, 120, 160, 140)
+        ground_back = rect(100, 100, 200, 160).difference(power.buffer(mm_to_nm(0.2)))
+        s = snapshot(
+            zone(layers=(F, IN1)),
+            zone(layers=(B,), fills={B: ground_back}),
+            zone(net="VCC", layers=(B,), area=(130, 120, 160, 140)),
+        )
+        o = options(grid=1.0)
+        for o.cross_inner_zones in (False, True):
+            with self.subTest(cross=o.cross_inner_zones):
+                plan = plan_vias(s, o)
+                self.assertGreater(plan.result.placed, 1000)
+                # Via radius 0.3 + clearance 0.2.
+                self.assertGreaterEqual(min(Point(p).distance(power) for p in plan.positions), mm_to_nm(0.5))
+                self.assertEqual(plan.result.skipped_inner_zones, 0)
+
+    def test_the_gap_of_a_deleted_via_is_still_part_of_the_zone(self):
+        power = rect(130, 120, 160, 140)
+        gap = Point(*nm(145, 130)).buffer(mm_to_nm(0.6))
+        for fills in ({B: power.difference(gap)}, {}):
+            with self.subTest(filled=bool(fills)):
+                s = snapshot(zone(layers=(F, IN1)), zone(net="VCC", layers=(B,), area=(130, 120, 160, 140), fills=fills))
+                inside = [p for p in plan_vias(s, options()).positions if power.contains(Point(p))]
+                self.assertEqual(inside, [])
+
+    def test_vias_fit_in_an_island_of_the_net_inside_another_zone(self):
+        island = rect(140, 125, 150, 135)
+        power = rect(120, 110, 170, 150).difference(island.buffer(mm_to_nm(0.2)))
+        s = snapshot(
+            zone(layers=(F, IN1)),
+            zone(layers=(B,), area=(140, 125, 150, 135)),
+            zone(net="VCC", layers=(B,), area=(120, 110, 170, 150), fills={B: power}),
+        )
+        inside = [p for p in plan_vias(s, options(grid=1.0)).positions if rect(120, 110, 170, 150).contains(Point(p))]
+        self.assertGreater(len(inside), 50)
+        self.assertTrue(all(island.contains(Point(p)) for p in inside))
+
+    def test_zones_of_other_nets_on_inner_layers_are_crossed_only_if_allowed(self):
+        s = snapshot(zone(), zone(net="VCC", layers=(IN1,), area=(100, 100, 150, 160)))
+        o = options()
+        plan = plan_vias(s, o)
+        self.assertTrue(all(x > mm_to_nm(150) for x, _ in plan.positions))
+        self.assertGreater(plan.result.skipped_inner_zones, 50)
+        o.cross_inner_zones = True
+        crossed = plan_vias(s, o)
+        self.assertEqual(crossed.result.skipped_inner_zones, 0)
+        self.assertEqual(crossed.positions, plan_vias(snapshot(zone()), o).positions)
+
     def test_existing_vias_are_respected(self):
         s = snapshot(zone())
         first = plan_vias(s, options()).positions
         s.vias = [ViaData(str(i), p, mm_to_nm(0.6), mm_to_nm(0.3), "GND", 0) for i, p in enumerate(first)]
         self.assertEqual(plan_vias(s, options()).result.placed, 0)
+
+    def test_a_filled_zone_gets_vias_again_only_with_a_denser_grid(self):
+        s = snapshot(zone())
+        s.vias = [ViaData(str(i), p, mm_to_nm(0.45), mm_to_nm(0.2), "GND", 0)
+                  for i, p in enumerate(plan_vias(s, options(0.45, 0.2, grid=1.5)).positions)]
+        self.assertEqual(plan_vias(s, options(0.45, 0.2, grid=2.54)).positions, [])
+        self.assertGreater(len(plan_vias(s, options(0.45, 0.2, grid=1.0)).positions), 1000)
+        # Vias of other nets only need their clearance.
+        for via in s.vias:
+            via.net = "VCC"
+        self.assertGreater(len(plan_vias(s, options(0.45, 0.2, grid=2.54)).positions), 100)
 
     def test_selection_is_respected(self):
         s = snapshot(

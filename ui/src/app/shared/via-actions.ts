@@ -1,7 +1,7 @@
 import { Component, computed, input, output } from '@angular/core';
 
 import { JobStatus } from './job-status';
-import { ViaSession } from './via-session';
+import { INNER_ZONES_BLOCK, ViaSession } from './via-session';
 
 @Component({
   selector: 'app-via-actions',
@@ -25,6 +25,8 @@ import { ViaSession } from './via-session';
         </p>
       } @else if (s.updating()) {
         <p>Reading the board...</p>
+      } @else if (plan.skipped_inner_zones) {
+        <p class="problem">{{ innerZonesBlock }}</p>
       } @else {
         <p>No new via fits with these values.</p>
       }
@@ -46,6 +48,7 @@ export class ViaActions {
   /** What is missing before vias can be placed. */
   readonly hint = input.required<string>();
   readonly place = output();
+  protected readonly innerZonesBlock = INNER_ZONES_BLOCK;
 
   protected readonly ready = computed(() => this.session().valid() && !this.hint());
 }

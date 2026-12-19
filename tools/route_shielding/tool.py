@@ -1,4 +1,3 @@
-from host.tool import command
 from pcb.board_reader import TRACK_TYPES
 from tools.via_tool import ViaTool
 
@@ -11,22 +10,14 @@ class RouteShieldingTool(ViaTool):
     manager_type = RouteShieldingManager
     selectable = TRACK_TYPES
 
-    @command
-    def defaults(self) -> dict:
-        self._manager = None  # The default via depends on the rules of the open board.
+    def _preferred_net(self, nets: list[str]) -> str:
+        # If the preferred net does not exist, it stays empty instead of picking one at random.
+        preferred = self.manager.options.net_name
+        return preferred if preferred in nets else ""
+
+    def _own_values(self) -> dict:
         options = self.manager.options
-        nets = self.manager.list_net_names()
-        return {
-            "nets": nets,
-            "options": {
-                **self._via_values(),
-                # If the preferred net does not exist, it stays empty instead of picking one at random.
-                "net": options.net_name if options.net_name in nets else "",
-                "pitch": options.pitch_mm,
-                "offset": options.offset_mm,
-                "side": options.side.value,
-            },
-        }
+        return {"pitch": options.pitch_mm, "offset": options.offset_mm, "side": options.side.value}
 
     def _set_options(self, options: dict) -> None:
         self._set_via_values(options)

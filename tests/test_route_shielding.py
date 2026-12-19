@@ -11,7 +11,7 @@ from shapely.geometry import LineString, Point, Polygon
 
 from pcb.geometry import board_area, dist_point_arc, mm_to_nm
 from pcb.placement import build_obstacles, check_board_minimums, fit_default_via_to_board, via_rules
-from pcb.snapshot import BoardSnapshot, PadData, TrackData, ViaData
+from pcb.snapshot import BoardSnapshot, PadData, TrackData, ViaData, ZoneData
 from pcb.types import DesignRules
 from tools.route_shielding.placement import plan_vias
 from tools.route_shielding.route import PathPiece, build_chains, iter_shielding_points
@@ -75,6 +75,13 @@ class Board:
 
     def outline(self, x0, y0, x1, y1):
         return self.edge([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], closed=True)
+
+    def zone(self, x0, y0, x1, y1, layer, net="VCC"):
+        area = Polygon(ring([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]))
+        self.snapshot.zones.append(ZoneData(
+            id="", net=net, layers=[layer], outline=area, fills={layer: area}, clearance=0, thermal_gap=0,
+        ))
+        return self
 
     def keepout(self, points):
         self.snapshot.via_keepouts.append(Polygon(ring(points)))
@@ -342,6 +349,17 @@ class BoardRules(unittest.TestCase):
         plan = run(board, side=Side.LEFT, pitch=1.0)
         # Holes 0.2 mm: centres at least 1.2 mm apart, so every other position is skipped.
         self.assertEqual(sorted(x for x, _ in mm_positions(plan)), [0.0, 2.0, 4.0])
+
+    def test_zones_of_other_nets_block_and_inner_ones_can_be_crossed(self):
+        f_cu, in1_cu, b_cu = 3, 4, 34
+        for layer, cross, expected in ((b_cu, False, 3), (b_cu, True, 3), (in1_cu, False, 3), (in1_cu, True, 6)):
+            with self.subTest(layer=layer, cross=cross):
+                board = Board().track((0, 0), (5, 0)).zone(2.5, -5, 9, 5, layer).zone(-5, -5, 9, 5, f_cu, net="GND")
+                o = options(side=Side.LEFT)
+                o.cross_inner_zones = cross
+                plan = plan_vias(board.snapshot, o)
+                self.assertEqual(plan.result.placed, expected)
+                self.assertEqual(plan.result.skipped_inner_zones, 3 if layer == in1_cu and not cross else 0)
 
     def test_obstacles_accept_an_empty_board(self):
         snapshot = Board().snapshot

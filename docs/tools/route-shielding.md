@@ -16,9 +16,10 @@ Lines a track with vias of a net you choose, usually GND, on one or both sides. 
 - **Copper diameter, drill diameter, clearance:** as in [Via Stitching](via-stitching.md).
 - **Pitch along track:** the distance between two vias of the same wall.
 - **Gap, track to via:** the distance from the edge of the track to the edge of the via.
-- **Refill zones after placing:** refills the zones so the vias connect.
+- **Refill zones after placing, Allow vias through inner planes of other nets:** as in Via Stitching.
 
 ## Good to know
 
-- Spots where a via does not fit, such as next to pads, other tracks, keepouts or the board edge, are skipped and counted.
+- The last values used come back the next time the window is opened, except the net.
+- Spots where a via does not fit, such as next to pads, other tracks, zones of other nets, keepouts or the board edge, are skipped and counted.
 - Placed vias go into a group, listed in the Groups tab, as in Via Stitching. Undo takes 2 Ctrl+Z, plus 1 if the zones were refilled.

@@ -15,7 +15,6 @@ MIN_ARROW_NM = mm_to_nm(0.25)
 class RouteShieldingManager(ViaManager):
     LABEL = "Route Shielding"
     GROUP_PREFIX = "RouteShielding"
-    READS_ZONES = False  # Copper zones do not block: they are refilled around the vias.
 
     def __init__(self, get_board):
         super().__init__(get_board, ShieldingOptions())

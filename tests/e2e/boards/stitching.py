@@ -20,9 +20,9 @@ def _pts(x0, y0, x1, y1):
     return f"(xy {x0} {y0}) (xy {x1} {y0}) (xy {x1} {y1}) (xy {x0} {y1})"
 
 
-def zone(net, name, layers, x0=100, y0=100, x1=200, y1=160):
+def zone(net, name, layers, x0=100, y0=100, x1=200, y1=160, priority=0):
     lay = " ".join(f'"{layer}"' for layer in layers)
-    return f'''(zone (net {net}) (net_name "{name}") (layers {lay}) (uuid "{U()}") (hatch edge 0.5)
+    return f'''(zone (net {net}) (net_name "{name}") (layers {lay}) (uuid "{U()}") (hatch edge 0.5) (priority {priority})
       (connect_pads (clearance 0.2)) (min_thickness 0.25)
       (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))
       (polygon (pts {_pts(x0, y0, x1, y1)})))'''
@@ -115,6 +115,13 @@ def build(folder):
         EDGE_RECT.format(U()),
         gnd_both,
         zone(2, "VCC", ["In1.Cu"]),
+    ], inner=True)
+
+    # A power zone on B.Cu, over the GND zone, on a board where GND is also on an inner layer.
+    write_board(folder, "power", [
+        EDGE_RECT.format(U()),
+        zone(1, "GND", ["F.Cu", "In1.Cu", "B.Cu"]),
+        zone(2, "VCC", ["B.Cu"], 120, 115, 170, 145, priority=1),
     ], inner=True)
 
     # GND on B.Cu covers only the left half; stricter via minimums than KiCad's defaults.

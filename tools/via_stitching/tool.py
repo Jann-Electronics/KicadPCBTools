@@ -1,4 +1,3 @@
-from host.tool import command
 from pcb.board_reader import ZONE_TYPES
 from tools.via_tool import ViaTool
 
@@ -11,21 +10,12 @@ class ViaStitchingTool(ViaTool):
     manager_type = ViaStitchingManager
     selectable = ZONE_TYPES
 
-    @command
-    def defaults(self) -> dict:
-        self._manager = None  # The default via depends on the rules of the open board.
-        manager = self.manager
-        nets = manager.list_net_names()
-        preferred = manager.selected_zone_net() or manager.options.net_name
-        return {
-            "nets": nets,
-            "options": {
-                **self._via_values(),
-                "net": preferred if preferred in nets else (nets[0] if nets else ""),
-                "grid": manager.options.grid_mm,
-                "pattern": manager.options.pattern.value,
-            },
-        }
+    def _preferred_net(self, nets: list[str]) -> str:
+        preferred = self.manager.selected_zone_net() or self.manager.options.net_name
+        return preferred if preferred in nets else (nets[0] if nets else "")
+
+    def _own_values(self) -> dict:
+        return {"grid": self.manager.options.grid_mm, "pattern": self.manager.options.pattern.value}
 
     def _set_options(self, options: dict) -> None:
         self._set_via_values(options)

@@ -164,8 +164,7 @@ class BoardReader:
         self._net_clearance: dict[str, int] = {}
         self.unknown_selection: set[str] = set()  # Selected, but not in the snapshot.
 
-    def read(self, rules: DesignRules, with_zones: bool = True) -> BoardSnapshot:
-        """with_zones=False leaves the copper zones out: their fills are the slowest part to convert."""
+    def read(self, rules: DesignRules) -> BoardSnapshot:
         board = self.board
         nets = list(board.get_nets())
         snapshot = BoardSnapshot(rules=rules, net_names=sorted(n.name for n in nets if n.name))
@@ -177,7 +176,7 @@ class BoardReader:
         for zone in [z.proto for z in board.get_zones()] + fp_items["Zone"]:
             if zone.type == ZoneType.ZT_RULE_AREA:
                 self._add_keepout(snapshot, zone)
-            elif with_zones:
+            else:
                 self._add_zone(snapshot, zone)
 
         self._add_pads(snapshot, board.get_pads(), footprints)

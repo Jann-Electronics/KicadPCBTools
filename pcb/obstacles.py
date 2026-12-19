@@ -92,6 +92,30 @@ class ShapeObstacle(Obstacle):
         return shapely.dwithin(self.geometry, Point(x, y), self.required)
 
 
+class ZoneObstacle(Obstacle):
+    """A copper zone of another net, on one layer.
+
+    Its fill is not enough: a zone can be unfilled, and a deleted via leaves its gap until
+    the next refill. So the inside of the outline blocks too, except over `own_fills`,
+    the copper that the net of the via has on that layer.
+    """
+
+    __slots__ = ("outline", "fill", "own_fills", "required")
+
+    def __init__(self, outline: BaseGeometry, fill: BaseGeometry, own_fills: list[BaseGeometry], required: int):
+        for geometry in (outline, fill, *own_fills):
+            shapely.prepare(geometry)
+        self.outline, self.fill, self.own_fills, self.required = outline, fill, own_fills, required
+        x0, y0, x1, y1 = outline.bounds
+        self.bbox = (int(x0) - required - 1, int(y0) - required - 1, int(x1) + required + 1, int(y1) + required + 1)
+
+    def hits(self, x, y):
+        point = Point(x, y)
+        if shapely.dwithin(self.fill, point, self.required):
+            return True
+        return self.outline.contains(point) and not any(fill.contains(point) for fill in self.own_fills)
+
+
 class ObstacleIndex:
 
     def __init__(self, cell_nm: int = _CELL_NM):

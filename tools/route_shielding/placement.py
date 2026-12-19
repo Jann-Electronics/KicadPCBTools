@@ -6,7 +6,9 @@ from shapely.geometry import Point
 
 from pcb.geometry import XY, board_area, mm_to_nm
 from pcb.obstacles import CircleObstacle
-from pcb.placement import PROGRESS_EVERY, ProgressCallback, build_obstacles, check_board_minimums, via_rules
+from pcb.placement import (
+    PROGRESS_EVERY, ProgressCallback, build_obstacles, build_zone_obstacles, check_board_minimums, via_rules,
+)
 from pcb.snapshot import BoardSnapshot, TrackData
 
 from .route import PathPiece, build_chains, iter_shielding_points
@@ -45,6 +47,7 @@ def plan_vias(snapshot: BoardSnapshot, options: ShieldingOptions,
 
     rules = via_rules(snapshot, options.via, options.net_name)
     obstacles = build_obstacles(snapshot, rules, options.net_name)
+    outer_zones, inner_zones = build_zone_obstacles(snapshot, rules, options.net_name)
     outline = board_area(snapshot.edges)
     if outline is not None:
         shapely.prepare(outline)
@@ -64,8 +67,12 @@ def plan_vias(snapshot: BoardSnapshot, options: ShieldingOptions,
                     result.placed = 0
                     return Plan([], result)
                 outside = outline is not None and not outline.contains(Point(x, y))
-                if outside or obstacles.collides(x, y):
+                if outside or obstacles.collides(x, y) or outer_zones.collides(x, y):
                     result.skipped += 1
+                    continue
+                if not options.cross_inner_zones and inner_zones.collides(x, y):
+                    result.skipped += 1
+                    result.skipped_inner_zones += 1
                     continue
                 positions.append((x, y))
                 obstacles.add(CircleObstacle(x, y, via_to_via))

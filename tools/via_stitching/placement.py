@@ -7,7 +7,9 @@ from shapely.geometry.base import BaseGeometry
 
 from pcb.geometry import XY, mm_to_nm
 from pcb.obstacles import CircleObstacle
-from pcb.placement import PROGRESS_EVERY, ProgressCallback, build_obstacles, check_board_minimums, via_rules
+from pcb.placement import (
+    PROGRESS_EVERY, ProgressCallback, build_obstacles, build_zone_obstacles, check_board_minimums, via_rules,
+)
 from pcb.snapshot import BoardSnapshot, ZoneData
 
 from .patterns import get_pattern
@@ -108,10 +110,15 @@ def plan_vias(snapshot: BoardSnapshot, options: StitchingOptions,
 
     rules = via_rules(snapshot, options.via, options.net_name)
     obstacles = build_obstacles(snapshot, rules)
+    outer_zones, inner_zones = build_zone_obstacles(snapshot, rules, options.net_name)
     fills = _target_fills(snapshot, options.net_name, mm_to_nm(options.via.clearance_mm))
-    via_to_via = rules.via_to_via
     pattern = get_pattern(options.pattern)
     step_nm = mm_to_nm(options.grid_mm)
+    # A via of the net closer than half the grid already does the work of a new one.
+    for via in snapshot.vias:
+        if via.net == options.net_name:
+            obstacles.add(CircleObstacle(*via.position, step_nm // 2))
+    spacing = max(rules.via_to_via, step_nm // 2)
 
     result = StitchingResult(zones_processed=len(zones), zones_unfilled=unfilled, used_selection=used_selection)
     positions: list[XY] = []
@@ -127,7 +134,7 @@ def plan_vias(snapshot: BoardSnapshot, options: StitchingOptions,
                 result.cancelled = True
                 break
             point = Point(x, y)
-            if not own_fill.contains(point) or obstacles.collides(x, y):
+            if not own_fill.contains(point) or obstacles.collides(x, y) or outer_zones.collides(x, y):
                 result.skipped += 1
                 continue
             connected = _connected_layers(point, fills, rules.radius)
@@ -136,8 +143,12 @@ def plan_vias(snapshot: BoardSnapshot, options: StitchingOptions,
                 if connected == 1:
                     result.skipped_single_layer += 1
                 continue
+            if not options.cross_inner_zones and inner_zones.collides(x, y):
+                result.skipped += 1
+                result.skipped_inner_zones += 1
+                continue
             positions.append((x, y))
-            obstacles.add(CircleObstacle(x, y, via_to_via))
+            obstacles.add(CircleObstacle(x, y, spacing))
         if result.cancelled:
             break
     result.placed = len(positions)

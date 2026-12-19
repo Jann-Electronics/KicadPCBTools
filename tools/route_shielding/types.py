@@ -18,6 +18,7 @@ class ShieldingOptions:
     side: Side = Side.BOTH
     net_name: str = "GND"
     refill_zones: bool = True
+    cross_inner_zones: bool = False  # Go through the zones other nets have on inner layers.
 
     def validate(self) -> None:
         self.via.validate()
@@ -40,6 +41,7 @@ class ShieldingOptions:
 class ShieldingResult:
     placed: int = 0
     skipped: int = 0
+    skipped_inner_zones: int = 0  # Subset of skipped: only a zone of another net on an inner layer is in the way.
     tracks_processed: int = 0
     cancelled: bool = False
     group_error: str = ""

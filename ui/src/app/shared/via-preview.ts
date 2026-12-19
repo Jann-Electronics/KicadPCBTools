@@ -54,6 +54,9 @@ import { ZoomControls } from './zoom-controls';
         <path class="arrow" [attr.d]="plan.arrows" />
       }
     </svg>
+    @if (s.failed()) {
+      <p class="failed">The preview could not be updated. {{ plan.problem }}</p>
+    }
     <app-zoom-controls [view]="s.zoom" />
     <p class="canvas-note">
       <span class="key new" aria-hidden="true"></span> New vias
@@ -90,6 +93,7 @@ import { ZoomControls } from './zoom-controls';
 
     .key { width: 10px; height: 10px; border: 3px solid var(--new); border-radius: 50%; background: var(--kc-bg); }
     .key.via { margin-left: 8px; border-color: #8d99a6; }
+    .failed { position: absolute; top: 14px; left: 14px; max-width: 46ch; color: #ffc46b; pointer-events: none; }
     .updating { margin-left: 8px; color: #e3ebf5; }
   `,
 })

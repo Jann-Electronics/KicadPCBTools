@@ -48,6 +48,24 @@ class Shielding(_Preview):
         self.assert_places_what_it_shows(tool, options)
 
 
+class Refilled(_Preview):
+    SCRIPT = "stitching"
+    BOARD = "power"
+
+    def test_after_placing_it_shows_the_vias_and_proposes_no_more(self):
+        tool, options = self.open(ViaStitchingTool)
+        options |= {"grid": 1.5, "refill": True}
+        placed = tool.apply(options, keep_going)["placed"]
+        self.assertGreater(placed, 1000)
+        shown = tool.preview("GND", options, False, keep_going)
+        self.assertEqual(sum(v["d"].count("M") for v in shown["board"]["vias"]), placed)
+        self.assertEqual(shown["vias"], [])
+
+        again, reopened = self.open(ViaStitchingTool)
+        self.assertEqual(reopened["grid"], 1.5)
+        self.assertEqual(again.preview("GND", {**reopened, "grid": 2.54}, True, keep_going)["vias"], [])
+
+
 class Stitching(_Preview):
     SCRIPT = "stitching"
 

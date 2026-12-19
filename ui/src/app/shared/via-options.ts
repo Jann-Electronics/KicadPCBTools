@@ -1,7 +1,7 @@
 import { Component, input } from '@angular/core';
 
 import { NumberField } from './number-field';
-import { ViaSession } from './via-session';
+import { CROSS_LABEL, ViaSession } from './via-session';
 
 @Component({
   selector: 'app-via-options',
@@ -33,6 +33,10 @@ import { ViaSession } from './via-session';
         <input type="checkbox" [checked]="s.refill()" (change)="s.refill.set($any($event.target).checked)" />
         Refill zones after placing
       </label>
+      <label class="check">
+        <input type="checkbox" [checked]="s.cross()" (change)="s.cross.set($any($event.target).checked)" />
+        {{ crossLabel }}
+      </label>
       <ng-content select="[note]" />
     </section>
   `,
@@ -40,4 +44,5 @@ import { ViaSession } from './via-session';
 export class ViaOptions {
   readonly session = input.required<ViaSession<any>>();
   readonly placement = input.required<string>();
+  protected readonly crossLabel = CROSS_LABEL;
 }

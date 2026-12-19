@@ -34,7 +34,6 @@ class ViaManager:
 
     LABEL = ""         # Name of the undo steps in KiCad.
     GROUP_PREFIX = ""  # Groups are named '<prefix>_<timestamp>'.
-    READS_ZONES = True
 
     def __init__(self, get_board: Callable, options):
         """get_board returns the board open now; normally it is KiCad.get_board."""
@@ -43,7 +42,11 @@ class ViaManager:
         self._highlighted = False
         self._preview: BoardSnapshot | None = None
         self._preview_unknown: set[str] = set()
-        fit_default_via_to_board(options.via, read_board_rules(get_board()))
+        self.fit_via()
+
+    def fit_via(self) -> None:
+        """Raises the via to the minimums of the open board."""
+        fit_default_via_to_board(self.options.via, read_board_rules(self._get_board()))
 
     def plan(self, snapshot: BoardSnapshot, progress: ProgressCallback | None):
         """Returns an object with the positions and the result to fill in."""
@@ -65,7 +68,8 @@ class ViaManager:
             reader.read_selection(self._preview)
             if reader.unknown_selection <= self._preview_unknown:
                 return self._preview, False
-        self._preview = reader.read(read_board_rules(board), with_zones=self.READS_ZONES)
+        self._preview = None  # If the read fails, the next one must not use the old board.
+        self._preview = reader.read(read_board_rules(board))
         self._preview_unknown = reader.unknown_selection
         return self._preview, True
 
@@ -78,7 +82,7 @@ class ViaManager:
         rules = read_board_rules(board)
         if progress:
             progress("Reading the board...")
-        snapshot = BoardReader(board).read(rules, with_zones=self.READS_ZONES)
+        snapshot = BoardReader(board).read(rules)
         plan = self.plan(snapshot, progress)
         result = plan.result
         if progress and not progress("Adding vias...", can_cancel=False):
@@ -90,6 +94,7 @@ class ViaManager:
         if not plan.positions:
             return result
 
+        self._preview = None
         writer = BoardWriter(board, self.LABEL)
         self._write(writer, board, snapshot, plan.positions, result)
         if self.options.refill_zones:
@@ -183,5 +188,6 @@ class ViaManager:
         board = self._get_board()
         board.clear_selection()
         self._highlighted = False
+        self._preview = None
         BoardWriter(board, self.LABEL).delete_items(current.via_ids + [current.group_id])
         return current.via_count

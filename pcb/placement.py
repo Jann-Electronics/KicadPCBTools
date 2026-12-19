@@ -5,14 +5,19 @@ Works on a BoardSnapshot and never talks to KiCad.
 from dataclasses import dataclass
 from typing import Callable
 
+from shapely.geometry import Polygon
+
 from .geometry import MAX_CHORD_ERROR_NM, flatten_arc, mm_to_nm, nm_to_mm
-from .obstacles import ArcObstacle, CircleObstacle, ObstacleIndex, SegmentObstacle, ShapeObstacle
+from .obstacles import ArcObstacle, CircleObstacle, ObstacleIndex, SegmentObstacle, ShapeObstacle, ZoneObstacle
 from .snapshot import BoardSnapshot
 from .types import DesignRules, ViaSpec
 
 
 # Candidates examined between two progress calls.
 PROGRESS_EVERY = 500
+
+# BoardLayer values of F.Cu and B.Cu. Importing them would need kipy here.
+_OUTER_LAYERS = (3, 34)
 
 # Receives a status message, and can_cancel=False once stopping is no longer possible.
 # Returns False to stop.
@@ -91,7 +96,7 @@ def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "")
 
     Copper of own_net needs no clearance: its tracks do not block, and its pads
     only must not be touched. Without own_net, every net blocks the same.
-    Zones never block: a refill opens the zones of other nets around the vias.
+    Zones are apart, in build_zone_obstacles.
     """
     def same_net(net: str) -> bool:
         return bool(net) and net == own_net
@@ -145,3 +150,22 @@ def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "")
     for graphic in snapshot.copper_graphics:
         index.add(ShapeObstacle(graphic, graphic_required))
     return index
+
+
+def build_zone_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str) -> tuple[ObstacleIndex, ObstacleIndex]:
+    """The zones of other nets, on the outer layers and on the inner ones."""
+    own_fills: dict[int, list] = {}
+    for zone in snapshot.zones:
+        if zone.net == own_net:
+            for layer, fill in zone.fills.items():
+                own_fills.setdefault(layer, []).append(fill)
+
+    outer, inner = ObstacleIndex(), ObstacleIndex()
+    for zone in snapshot.zones:
+        if zone.net == own_net or zone.outline.is_empty:
+            continue
+        required = rules.required_from_copper(0, max(rules.clearance, zone.clearance))
+        for layer in zone.layers:
+            index = outer if layer in _OUTER_LAYERS else inner
+            index.add(ZoneObstacle(zone.outline, zone.fills.get(layer, Polygon()), own_fills.get(layer, []), required))
+    return outer, inner

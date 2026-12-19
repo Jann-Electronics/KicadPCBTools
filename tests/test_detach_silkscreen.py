@@ -1,9 +1,8 @@
 """Detach Silkscreen against a fake KiCad. Needs kipy, but not KiCad."""
 import unittest
-from types import SimpleNamespace
 
 from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, FootprintInstance, Pad
-from kipy.proto.common.commands import base_commands_pb2, editor_commands_pb2
+from kipy.proto.common.commands import editor_commands_pb2
 from kipy.proto.common.types import DocumentSpecifier, KiCadObjectType
 
 from tools.detach_silkscreen.manager import DetachSilkscreenManager, Scope, loose_copy

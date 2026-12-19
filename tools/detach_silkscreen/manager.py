@@ -4,10 +4,10 @@ from dataclasses import dataclass
 from enum import Enum
 
 from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardText, FootprintInstance, Pad
-from kipy.proto.common.commands.editor_commands_pb2 import CreateItems, CreateItemsResponse, ItemStatusCode
 
 from pcb.commits import commit
 from pcb.footprints import read_footprints, read_selected_footprints, select_footprints, update_footprints
+from pcb.items import create_items
 from pcb.outline import bounds_mm, read_edges, svg_path
 from pcb.pads import draw_pad, pads_in
 from pcb.silkscreen import BACK, FRONT, draw_groups, graphics_in, read_loose
@@ -100,7 +100,8 @@ class DetachSilkscreenManager:
         ]
         if components:
             with commit(board, "Detach Silkscreen"):
-                self._create(board, copies)
+                if copies:
+                    create_items(board, copies, "KiCad did not accept a copy of the silkscreen, so nothing was changed.")
                 update_footprints(board, [without_silk(c.footprint) for c in components])
             if scope == Scope.SELECTION:
                 select_footprints(board, [c.footprint for c in components])
@@ -156,15 +157,3 @@ class DetachSilkscreenManager:
     @staticmethod
     def _reference(footprint) -> str:
         return footprint.reference_field.text.text.text
-
-    @staticmethod
-    def _create(board, items: list) -> None:
-        if not items:
-            return
-        command = CreateItems()
-        command.header.document.CopyFrom(board.document)
-        for item in items:
-            command.items.add().Pack(item)
-        results = board.client.send(command, CreateItemsResponse).created_items
-        if len(results) != len(items) or any(r.status.code != ItemStatusCode.ISC_OK for r in results):
-            raise RuntimeError("KiCad did not accept a copy of the silkscreen, so nothing was changed.")

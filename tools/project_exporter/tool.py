@@ -46,7 +46,7 @@ class ProjectExporterTool(Tool):
         # Files that could not be read: exporting does not overwrite them, only saving by hand.
         self._unreadable: set[str] = set()
 
-    # Lectura
+    # Reading
 
     @command
     def open(self) -> dict:

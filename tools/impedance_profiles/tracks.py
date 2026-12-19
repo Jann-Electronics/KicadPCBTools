@@ -4,24 +4,19 @@ from collections import defaultdict
 from kipy.board_types import ArcTrack, Track
 from kipy.geometry import Vector2
 from kipy.proto.board.board_types_pb2 import BoardLayer
-from kipy.proto.common.commands.editor_commands_pb2 import (
-    CreateItems,
-    CreateItemsResponse,
-    ItemStatusCode,
-    UpdateItems,
-    UpdateItemsResponse,
-)
 
 from host.errors import UserError
 from pcb.commits import commit
 from pcb.footprints import add_to_selection
 from pcb.geometry import mm_to_nm
+from pcb.items import create_items, update_items
 
 from .board_settings import mm, read_net_classes
 from .pairs import Coupling, Path, couple, spread
 
 # Farther apart than this, in track widths, two tracks barely couple.
 MAX_GAP_WIDTHS = 3
+REFUSED = "KiCad did not accept the new tracks, so no track was changed."
 
 
 class LayerTracks:
@@ -108,19 +103,10 @@ def resize(board, name: str, field: str, changes: list[dict]) -> tuple[int, int]
         joints += [_joint(here.tracks[i], start, end) for i, start, end in moves.joints]
     if updated:
         with commit(board, "Resize Tracks"):
-            _send(board, UpdateItems(), updated, UpdateItemsResponse, "updated_items")
+            update_items(board, [t.proto for t in updated], REFUSED)
             if joints:
-                _send(board, CreateItems(), joints, CreateItemsResponse, "created_items")
+                create_items(board, [t.proto for t in joints], REFUSED)
     return resized, stuck
-
-
-def _send(board, command, items: list, response_type, field: str) -> None:
-    command.header.document.CopyFrom(board.document)
-    for item in items:
-        command.items.add().Pack(item.proto)
-    results = getattr(board.client.send(command, response_type), field)
-    if len(results) != len(items) or any(r.status.code != ItemStatusCode.ISC_OK for r in results):
-        raise RuntimeError("KiCad did not accept the new tracks, so no track was changed.")
 
 
 def _joint(beside: Track, start, end) -> Track:

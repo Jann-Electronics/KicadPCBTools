@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from kipy.proto.board.board_types_pb2 import BoardLayer, TeardropType
 from kipy.proto.common.types import KiCadObjectType
 
+from pcb.items import update_items
+
 from .geometry import DEFAULT_MAX_ERROR_NM, flatten_arc
 
 
@@ -84,13 +86,8 @@ def clear_fill(zone) -> None:
 
 
 def commit_zone(board, zone) -> None:
-    """Sends the zone to KiCad as a single undo step.
-
-    No begin_commit: in kicad-python 0.8.0 BeginCommit takes no document, and
-    KiCad 10 rejects it if another editor is open (e.g. the schematic).
-    A single update_items already creates its own commit, so one Ctrl+Z undoes it.
-    """
-    board.update_items([zone])
+    """Without a commit: a single update is already one undo step."""
+    update_items(board, [zone.proto], "KiCad did not accept the change to the zone, so nothing was changed.")
 
 
 def zone_uuid(zone) -> str:
@@ -98,7 +95,7 @@ def zone_uuid(zone) -> str:
 
 
 def describe_zone(zone) -> str:
-    """Por ejemplo 'GND on F.Cu, B.Cu'."""
+    """For example 'GND on F.Cu, B.Cu'."""
     layers = ", ".join(BoardLayer.Name(layer).removeprefix("BL_").replace("_", ".") for layer in zone.proto.layers)
     net = zone.proto.copper_settings.net.name if zone.proto.HasField("copper_settings") else ""
     return f"{net or 'No net'} on {layers}"

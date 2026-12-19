@@ -1,8 +1,7 @@
 import math
 from typing import Tuple
 
-
-MM_TO_NM = 1_000_000
+from pcb.geometry import MM_TO_NM
 
 # An arc that just fits must not be rejected because of floating point rounding.
 EDGE_FIT_TOLERANCE_NM = 1.0
@@ -27,14 +26,6 @@ MIN_FILLET_TURN = 1e-4
 # exactly 90 degrees avoids mistaking orthogonal/45 grid geometry for an arc.
 MAX_FILLET_TURN = math.radians(89.0)
 MAX_FILLET_SWEEP = math.radians(179.0)
-
-
-def mm_to_nm(mm: float) -> int:
-    return int(round(mm * MM_TO_NM))
-
-
-def nm_to_mm(nm: int) -> float:
-    return nm / MM_TO_NM
 
 
 def tangent_distance(prev_xy: Tuple[float, float],

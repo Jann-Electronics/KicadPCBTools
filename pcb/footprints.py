@@ -9,12 +9,11 @@ from kipy.proto.common.commands.editor_commands_pb2 import (
     GetItems,
     GetItemsResponse,
     GetSelection,
-    ItemStatusCode,
     SelectionResponse,
-    UpdateItems,
-    UpdateItemsResponse,
 )
 from kipy.proto.common.types import KiCadObjectType
+
+from .items import update_items
 
 
 def _command(board, command_type):
@@ -52,12 +51,7 @@ def read_groups(board) -> list[Group]:
 
 def update_footprints(board, footprints: list[FootprintInstance]) -> None:
     """Inside a commit, so a rejection leaves the board as it was."""
-    command = _command(board, UpdateItems)
-    for footprint in footprints:
-        command.items.add().Pack(footprint)
-    results = board.client.send(command, UpdateItemsResponse).updated_items
-    if len(results) != len(footprints) or any(r.status.code != ItemStatusCode.ISC_OK for r in results):
-        raise RuntimeError("KiCad did not accept the change to the components, so nothing was changed.")
+    update_items(board, footprints, "KiCad did not accept the change to the components, so nothing was changed.")
 
 
 def select_footprints(board, footprints: list[FootprintInstance]) -> None:

@@ -49,7 +49,7 @@ class Source:
 
 @dataclass
 class Made:
-    """'files' son pares (ruta temporal, nombre final)."""
+    """'files' are pairs (temporary path, final name)."""
 
     files: list[tuple[str, str]]
     notes: list[str] = field(default_factory=list)
@@ -228,7 +228,7 @@ class Jobs:
         found = [(int(number), what.strip()) for number, what in re.findall(r"Found (\d+) ([a-z ]+)", text)]
         return [f"{number} {what if number > 1 else what.removesuffix('s')}." for number, what in found if number]
 
-    # Comunes
+    # Shared
 
     def _schematic(self) -> str:
         if not self._source.schematic:

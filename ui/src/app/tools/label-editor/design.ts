@@ -82,7 +82,7 @@ export type MetricOf = (text: Wording) => Metric;
 
 const RADIANS = Math.PI / 180;
 const ARC_ERROR_MM = 0.005;
-const SQUARE: Corner = { shape: 'square', size: 1, angle: 45 };
+export const SQUARE: Corner = { shape: 'square', size: 1, angle: 45 };
 
 export const DEFAULT_STROKE = 0.15;
 export const SMALLEST_MM = 0.1;

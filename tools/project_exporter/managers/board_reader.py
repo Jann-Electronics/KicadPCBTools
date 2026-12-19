@@ -8,6 +8,7 @@ from kipy.proto.board import board_types_pb2
 from kipy.proto.board.board_commands_pb2 import BoardOriginType
 
 from pcb.footprints import read_footprints
+from pcb.geometry import nm_to_mm
 from tools.project_exporter.models.board import BoardSnapshot
 from tools.project_exporter.models.components import (
     MOUNTING_SMD, MOUNTING_THROUGH_HOLE, MOUNTING_UNKNOWN, Angle, Attributes, Component, Position,
@@ -20,11 +21,6 @@ _MOUNTING_STYLES = {
     board_types_pb2.FootprintMountingStyle.FMS_SMD: MOUNTING_SMD,
     board_types_pb2.FootprintMountingStyle.FMS_THROUGH_HOLE: MOUNTING_THROUGH_HOLE,
 }
-
-
-def nm_to_mm(value: int) -> float:
-    """Convert nanometres (KiCad internal unit) to millimetres."""
-    return value / 1e6
 
 
 def normalize_degrees(degrees: float) -> float:

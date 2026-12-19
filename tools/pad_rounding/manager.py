@@ -26,7 +26,7 @@ class Scope(Enum):
 @dataclass
 class Options:
     ratio: float  # Part of the short side, from 0 to 0.5.
-    max_radius: float | None  # En mm.
+    max_radius: float | None  # In mm.
     smd: bool
     through: bool
     rounded: bool  # Also those that already have rounded corners.

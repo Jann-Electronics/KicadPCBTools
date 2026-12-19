@@ -87,7 +87,7 @@ def _write_xlsx(file_path: str, data: TableData) -> None:
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Datos exportados"  # type: ignore
+    ws.title = "Exported data"  # type: ignore
 
     for col, header in enumerate(data.headers, 1):
         cell = ws.cell(row=1, column=col, value=header)  # type: ignore

@@ -1,9 +1,9 @@
+from pcb.geometry import mm_to_nm, nm_to_mm
+
 from .geometry import (
     collapse_fillets,
     fit_tangent_scales,
     interior_angle_deg,
-    mm_to_nm,
-    nm_to_mm,
     round_corner,
     signed_area,
     tangent_distance,
@@ -57,7 +57,7 @@ class ZoneRoundingManager:
         self.zone_uuid: str | None = None
         self.zone_label = ""              # net and layers, to recognize it in the window
         self.loaded_outline: list = []    # outline as read from the zone
-        self.original_points: list = []   # esquinas vivas [(x_nm, y_nm), ...]
+        self.original_points: list = []   # sharp corners [(x_nm, y_nm), ...]
         self.corners: list[CornerSpec] = []
         self.detected_rounded = 0         # corners that were already rounded
         self._saved_rounding: dict = {}   # UUID -> [(enabled, radius_mm), ...]
@@ -203,7 +203,6 @@ class ZoneRoundingManager:
             if corner.radius_mm <= 0:
                 msg = "Radius must be greater than 0"
                 result.corners_skipped += 1
-                result.skip_reasons.append(f"Corner {i}: {msg}")
                 result.per_corner_status[corner.index] = msg
                 new_outline.append(vert)
                 continue
@@ -227,7 +226,6 @@ class ZoneRoundingManager:
             )
             if err is not None or not arc_pts:
                 result.corners_skipped += 1
-                result.skip_reasons.append(f"Corner {i}: {err}")
                 result.per_corner_status[corner.index] = err or "Unknown error"
                 new_outline.append(vert)
             else:

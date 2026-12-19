@@ -139,15 +139,11 @@ class PickAndPlaceTests(ManagerTestCase):
         pnp.set_smd_only(True)
         self.assertNotIn("J1", self.pnp_rows(pnp))
 
-    def test_counters(self):
+    def test_the_total_ignores_the_filters(self):
         pnp = PickAndPlaceManager(self.project)
-        total, top, bottom = (pnp.get_total_components_count(), pnp.get_top_components_count(),
-                              pnp.get_bottom_components_count())
-        self.assertEqual((total, top, bottom), (10, 9, 1))
-        self.assertEqual(pnp.get_output_components_count(), len(pnp.get_table_data().components))
-
         pnp.set_include_top_components(False)
-        self.assertEqual(pnp.get_output_components_count(), 1)
+        self.assertEqual(pnp.get_total_components_count(), 10)
+        self.assertEqual(len(pnp.get_table_data().components), 1)
 
     def test_rows_in_natural_order_and_no_negative_zero(self):
         pnp = PickAndPlaceManager(self.project)

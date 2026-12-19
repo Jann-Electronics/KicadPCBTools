@@ -1,7 +1,6 @@
 """Draws the background board and places the labels."""
 import shapely
 from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, FootprintInstance
-from kipy.proto.common.commands.editor_commands_pb2 import CreateItems, CreateItemsResponse, ItemStatusCode
 from kipy.proto.common.types import KIID
 
 from host.errors import UserError
@@ -9,6 +8,7 @@ from pcb.board_reader import copper_geometry
 from pcb.commits import commit
 from pcb.footprints import read_footprints, read_selected_footprints, select_footprints, update_footprints
 from pcb.geometry import nm_to_mm
+from pcb.items import create_items
 from pcb.outline import bounds_mm, read_edges, svg_path
 from pcb.pads import draw_pad, pads_in
 from pcb.silkscreen import BACK, FRONT, draw_groups, graphics_in, read_loose
@@ -96,13 +96,10 @@ class LabelManager:
 
     @staticmethod
     def _create(board, footprint: FootprintInstance) -> FootprintInstance:
-        command = CreateItems()
-        command.header.document.CopyFrom(board.document)
-        command.items.add().Pack(footprint)
-        results = board.client.send(command, CreateItemsResponse).created_items
+        refused = "KiCad did not accept the label, so nothing was changed."
         created = FootprintInstance()
-        if len(results) != 1 or results[0].status.code != ItemStatusCode.ISC_OK or not results[0].item.Unpack(created):
-            raise RuntimeError("KiCad did not accept the label, so nothing was changed.")
+        if not create_items(board, [footprint], refused)[0].Unpack(created):
+            raise RuntimeError(refused)
         return created
 
 

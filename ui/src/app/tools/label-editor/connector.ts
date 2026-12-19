@@ -1,5 +1,5 @@
 import { Point } from '../../core/geometry';
-import { Box, Corner, Item, rect, rotate, round, text } from './design';
+import { Box, Corner, Item, rect, rotate, round, SQUARE, text } from './design';
 
 export interface PadDrawing {
   x: number;
@@ -37,7 +37,6 @@ const SAME_LINE_MM = 0.1;
 const GAP = 0.5;
 const SEPARATOR = 0.3;
 const CUT: Corner = { shape: 'cut', size: 0.8, angle: 45 };
-const SQUARE: Corner = { shape: 'square', size: 1, angle: 45 };
 
 /** The row with the most pins, seen from the side being edited, or null if there is none. */
 export function rowOf(connector: Connector, back: boolean, side: Side): Row | null {

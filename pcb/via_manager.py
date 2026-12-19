@@ -3,10 +3,11 @@ import time
 from typing import Callable
 
 from .board_reader import BoardReader
-from .board_writer import BoardWriter, WriteError
+from .board_writer import BoardWriter
 from .design_rules import project_file, read_design_rules
 from .footprints import read_groups
 from .geometry import XY, mm_to_nm
+from .items import WriteError
 from .placement import ProgressCallback, fit_default_via_to_board
 from .snapshot import BoardSnapshot
 from .types import DesignRules, ViaGroupInfo

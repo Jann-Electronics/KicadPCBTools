@@ -11,7 +11,7 @@ import unittest
 
 from kipy.proto.common.types import KiCadObjectType
 
-from tools.zone_corner_rounding.geometry import MM_TO_NM
+from pcb.geometry import MM_TO_NM
 from tools.zone_corner_rounding.zone_editor import read_outer_outline
 from tools.zone_corner_rounding.manager import (
     HatchSmoothingLossError,

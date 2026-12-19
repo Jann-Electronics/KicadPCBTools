@@ -40,8 +40,6 @@ class PickAndPlaceManager:
         self._output = Output(format=0, name=self.default_output_name(), path="")
 
         self._total_count = 0
-        self._top_count = 0
-        self._bottom_count = 0
 
         self._table_data = TableData(headers=self._headers(), components=[])
 
@@ -104,9 +102,6 @@ class PickAndPlaceManager:
             self._placement.coordinate_units = units
             self._update_table_data()
 
-    def get_coordinate_units_list(self) -> List[str]:
-        return COORDINATE_UNITS
-
     def get_rotation_format(self) -> int:
         return self._placement.rotation_format
 
@@ -114,9 +109,6 @@ class PickAndPlaceManager:
         if 0 <= rotation_format < len(ROTATION_FORMATS):
             self._placement.rotation_format = rotation_format
             self._update_table_data()
-
-    def get_rotation_format_list(self) -> List[str]:
-        return ROTATION_FORMATS
 
     # ---------------------------------------------------------------------------- #
     #                                 Preview table                                #
@@ -151,17 +143,10 @@ class PickAndPlaceManager:
         scale = 1.0 / MM_PER_INCH if self._placement.coordinate_units == 1 else 1.0
 
         self._total_count = len(components)
-        self._top_count = 0
-        self._bottom_count = 0
         rows = []
 
         for comp in components:
             is_bottom = comp.position.bottom
-            if is_bottom:
-                self._bottom_count += 1
-            else:
-                self._top_count += 1
-
             if not self._is_exported(comp, is_bottom):
                 continue
 
@@ -211,9 +196,6 @@ class PickAndPlaceManager:
 
     def get_output_format(self) -> int:
         return self._output.format
-
-    def get_output_format_list(self) -> List[str]:
-        return OUTPUT_FORMATS
 
     def set_output_name(self, name: str):
         self._output.name = name
@@ -266,22 +248,9 @@ class PickAndPlaceManager:
         """All footprints of the board (no filters)."""
         return self._total_count
 
-    def get_top_components_count(self) -> int:
-        return self._top_count
-
-    def get_bottom_components_count(self) -> int:
-        return self._bottom_count
-
-    def get_output_components_count(self) -> int:
-        """Components left in the file after applying the filters."""
-        return len(self._table_data.components)
-
     # ---------------------------------------------------------------------------- #
     #                                Utility methods                               #
     # ---------------------------------------------------------------------------- #
-    def get_project_manager(self) -> ProjectManager:
-        return self._project
-
     def default_output_name(self) -> str:
         name = self._project.get_project_name()
         return f"{name}-PNP" if name else "PNP"

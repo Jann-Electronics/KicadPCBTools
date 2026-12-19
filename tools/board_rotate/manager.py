@@ -13,13 +13,7 @@ from kipy.proto.board.board_types_pb2 import (
     Via,
     Zone,
 )
-from kipy.proto.common.commands.editor_commands_pb2 import (
-    GetItems,
-    GetItemsResponse,
-    ItemStatusCode,
-    UpdateItems,
-    UpdateItemsResponse,
-)
+from kipy.proto.common.commands.editor_commands_pb2 import GetItems, GetItemsResponse
 from kipy.proto.common.types import KiCadObjectType as Kind
 from shapely.geometry import Point
 
@@ -27,6 +21,7 @@ from host.errors import UserError
 from pcb.board_reader import EDGE_CUTS, edge_geometry, footprint_items
 from pcb.commits import commit
 from pcb.geometry import board_area, mm_to_nm, nm_to_mm
+from pcb.items import update_items
 from pcb.outline import bounds_mm, svg_path
 from pcb.pads import draw_pad, pads_in
 from pcb.scene import track_paths
@@ -159,7 +154,7 @@ class BoardRotateManager:
         # Before rotating: the file describes home, which does not change if something fails later.
         write_saved(folder, saved)
         with commit(board, "Rotate Board"):
-            _update(board, turned)
+            update_items(board, turned, "KiCad did not accept part of the turned board, so nothing was changed.")
         return len(turned)
 
     def set_home(self) -> None:
@@ -200,16 +195,6 @@ def _read(board, kind) -> list:
         if item.Unpack(message):
             messages.append(message)
     return messages
-
-
-def _update(board, items: list) -> None:
-    command = UpdateItems()
-    command.header.document.CopyFrom(board.document)
-    for item in items:
-        command.items.add().Pack(item)
-    results = board.client.send(command, UpdateItemsResponse).updated_items
-    if len(results) != len(items) or any(r.status.code != ItemStatusCode.ISC_OK for r in results):
-        raise RuntimeError("KiCad did not accept part of the turned board, so nothing was changed.")
 
 
 def _read_edges(board, footprints) -> tuple[list, list]:

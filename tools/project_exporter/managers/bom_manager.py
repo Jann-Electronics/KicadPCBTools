@@ -211,9 +211,6 @@ class BOMManager:
     def get_output_format(self) -> int:
         return self._output.format
 
-    def get_output_format_list(self) -> List[str]:
-        return OUTPUT_FORMATS
-
     def set_output_name(self, name: str):
         self._output.name = name
 
@@ -229,9 +226,6 @@ class BOMManager:
     # ---------------------------------------------------------------------------- #
     #                                Utility methods                               #
     # ---------------------------------------------------------------------------- #
-    def get_project_manager(self) -> ProjectManager:
-        return self._project
-
     def default_output_name(self) -> str:
         name = self._project.get_project_name()
         return f"{name}-BOM" if name else "BOM"

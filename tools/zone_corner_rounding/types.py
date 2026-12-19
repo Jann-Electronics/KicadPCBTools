@@ -35,7 +35,6 @@ class RoundingResult:
     corners_rounded: int = 0
     corners_skipped: int = 0
     corners_reduced: int = 0    # rounded with a smaller radius than requested, so they fit
-    skip_reasons: list = field(default_factory=list)
     # By corner index: failure or reduction in short text, or None if OK / disabled.
     per_corner_status: dict = field(default_factory=dict)
     changed: bool = False       # whether the zone outline was written

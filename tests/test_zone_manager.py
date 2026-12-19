@@ -2,15 +2,16 @@
 
 From the plugin folder, with the python.exe of the plugin's environment:
     python -m unittest tests.test_zone_manager
-They write to zonecornerrounding_debug.log, like the plugin.
 """
 import math
 import unittest
 
 from kipy.board_types import Zone
 from kipy.proto.board.board_types_pb2 import TeardropType, ZoneType
+from kipy.proto.common.commands.editor_commands_pb2 import ItemStatusCode
+from kipy.proto.common.types import DocumentSpecifier
 
-from tools.zone_corner_rounding.geometry import MM_TO_NM
+from pcb.geometry import MM_TO_NM
 from tools.zone_corner_rounding.zone_editor import read_outer_outline
 from tools.zone_corner_rounding.manager import (
     HatchSmoothingLossError,
@@ -64,6 +65,9 @@ class FakeBoard:
         self.hatch_smoothing = set()
         self.updates = 0
         self.fail_update = None
+        self.reject_update = False
+        self.document = DocumentSpecifier()
+        self.client = self
 
     @staticmethod
     def _copy(zone):
@@ -75,17 +79,21 @@ class FakeBoard:
     def get_selection(self, _types):
         return [self._copy(self.zones[uuid]) for uuid in self.selected]
 
-    def begin_commit(self):
-        # kicad-python 0.8.0 does not name the document and KiCad 10 rejects it with
-        # several editors open; the plugin must not use it.
-        raise AssertionError("begin_commit is not usable with several editors open")
-
-    def update_items(self, items):
+    def send(self, command, response_type):
+        """Only UpdateItems: the zone is written without a commit."""
         if self.fail_update:
             raise self.fail_update
+        reply = response_type()
+        for packed in command.items:
+            result = reply.updated_items.add()
+            result.item.CopyFrom(packed)
+            result.status.code = ItemStatusCode.ISC_INVALID_DATA if self.reject_update else ItemStatusCode.ISC_OK
+            if not self.reject_update:
+                zone = Zone()
+                packed.Unpack(zone.proto)
+                self.zones[zone.id.value] = zone
         self.updates += 1
-        for item in items:
-            self.zones[item.id.value] = self._copy(item)
+        return reply
 
     def get_as_string(self):
         parts = ["(kicad_pcb\n"]
@@ -355,6 +363,16 @@ class WritingToKiCad(unittest.TestCase):
             manager.apply()
         self.assertEqual(outline(board), nm(SQUARE))
         self.assertTrue(board.zones[ZONE_ID].proto.filled)
+        self.assertTrue(all(c.enabled and c.radius_mm == 2 for c in manager.corners))
+
+    def test_a_rejected_update_is_not_reported_as_done(self):
+        board, manager = loaded(SQUARE)
+        manager.enable_all(True)
+        manager.set_all_radii(2)
+        board.reject_update = True
+        with self.assertRaisesRegex(RuntimeError, "nothing was changed"):
+            manager.apply()
+        self.assertEqual(outline(board), nm(SQUARE))
         self.assertTrue(all(c.enabled and c.radius_mm == 2 for c in manager.corners))
 
     def test_failed_remove_keeps_the_radii_in_the_table(self):

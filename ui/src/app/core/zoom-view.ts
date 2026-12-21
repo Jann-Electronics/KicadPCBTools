@@ -14,6 +14,8 @@ const MARGIN = 0.08;
 // How far you can zoom in and out from the view that shows everything.
 const MAX_ZOOM = 60;
 const MIN_ZOOM = 0.25;
+// A press that moves less than this is a click.
+const CLICK_PX = 4;
 
 /** Zoom in, zoom out and drag an <svg> drawn in mm. */
 export class ZoomView {
@@ -25,6 +27,7 @@ export class ZoomView {
     return `${x} ${y} ${width} ${height}`;
   });
   private dragging: Point | null = null;
+  private pressed: Point | null = null;
 
   /** Rectangle that must be fully visible, as [min x, min y, max x, max y]. */
   show([x0, y0, x1, y1]: readonly number[]): void {
@@ -59,6 +62,7 @@ export class ZoomView {
   startPan(event: PointerEvent): void {
     (event.currentTarget as SVGSVGElement).setPointerCapture(event.pointerId);
     this.dragging = toDrawing(event);
+    this.pressed = [event.clientX, event.clientY];
   }
 
   pan(event: PointerEvent): void {
@@ -68,8 +72,11 @@ export class ZoomView {
     this.current.set({ ...v, x: v.x + this.dragging[0] - x, y: v.y + this.dragging[1] - y });
   }
 
-  endPan(): void {
-    this.dragging = null;
+  /** Returns whether it was a click and not a drag. */
+  endPan(event?: PointerEvent): boolean {
+    const from = this.pressed;
+    this.dragging = this.pressed = null;
+    return !!event && !!from && Math.hypot(event.clientX - from[0], event.clientY - from[1]) < CLICK_PX;
   }
 }
 

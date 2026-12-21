@@ -54,7 +54,7 @@ class Refilled(_Preview):
 
     def test_after_placing_it_shows_the_vias_and_proposes_no_more(self):
         tool, options = self.open(ViaStitchingTool)
-        options |= {"grid": 1.5, "refill": True}
+        options |= {"grid": 1.5, "pattern": "rectangular", "refill": True}
         placed = tool.apply(options, keep_going)["placed"]
         self.assertGreater(placed, 1000)
         shown = tool.preview("GND", options, False, keep_going)

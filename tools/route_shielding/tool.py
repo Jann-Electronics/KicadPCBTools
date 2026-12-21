@@ -17,7 +17,14 @@ class RouteShieldingTool(ViaTool):
 
     def _own_values(self) -> dict:
         options = self.manager.options
-        return {"pitch": options.pitch_mm, "offset": options.offset_mm, "side": options.side.value}
+        return {"pitch": options.pitch_mm, "offset": options.offset_mm, "side": options.side.value,
+                "cross": options.cross_inner_zones}
+
+    def _reason(self, result) -> str:
+        if result.skipped_inner_zones:
+            return ("Planes of other nets on inner layers are in the way. To go through them, turn on "
+                    "\"Allow vias through inner planes of other nets\".")
+        return ""
 
     def _set_options(self, options: dict) -> None:
         self._set_via_values(options)
@@ -25,3 +32,4 @@ class RouteShieldingTool(ViaTool):
         o.pitch_mm = float(options["pitch"])
         o.offset_mm = float(options["offset"])
         o.side = Side(options["side"])
+        o.cross_inner_zones = bool(options["cross"])

@@ -1,6 +1,5 @@
 from kipy.proto.common.types import KiCadObjectType
 
-from pcb.outline import bounds_mm
 from pcb.placement import ProgressCallback
 from pcb.snapshot import BoardSnapshot
 from pcb.via_manager import ViaManager
@@ -20,16 +19,8 @@ class ViaStitchingManager(ViaManager):
         return plan_vias(snapshot, self.options, progress)
 
     def draw_targets(self, snapshot: BoardSnapshot) -> dict:
-        try:
-            zones, used_selection = target_zones(snapshot, self.options.net_name)
-        except RuntimeError:  # The selected zones are of another net.
-            zones, used_selection = [z for z in snapshot.zones if z.selected], True
-        return {
-            "route": [],
-            "arrows": "",
-            "zones": [z.id for z in zones],
-            "focus": bounds_mm([z.outline for z in zones]) if used_selection else None,
-        }
+        zones = [z for z in target_zones(snapshot, self.options.net_name) if z.id not in self.options.skip_zones]
+        return {"route": [], "arrows": "", "zones": [z.id for z in zones], "focus": None}
 
     def selected_zone_net(self) -> str | None:
         """Net of the selected copper zones, if they all share one."""

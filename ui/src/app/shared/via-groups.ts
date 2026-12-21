@@ -1,19 +1,11 @@
-import { Component, ElementRef, inject, input, linkedSignal, OnDestroy, signal } from '@angular/core';
+import { Component, effect, ElementRef, inject, input, linkedSignal, OnDestroy, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, NavigationStart, Router } from '@angular/router';
 
 import { onBoard } from '../core/board';
 import { messageOf } from '../core/bridge';
-import { ViaSession } from './via-session';
-
-interface ViaGroup {
-  id: string;
-  name: string;
-  net: string;
-  vias: number;
-  /** Seconds since 1970; 0 if the group name has no date. */
-  created: number;
-}
+import { Point } from '../core/geometry';
+import { ViaGroup, ViaSession } from './via-session';
 
 @Component({
   selector: 'app-via-groups',
@@ -34,6 +26,15 @@ export class ViaGroups implements OnDestroy {
 
   constructor() {
     onBoard(() => void this.load());
+    effect(() => {
+      if (this.session().groupsVersion()) untracked(() => void this.load());
+    });
+    let wasEditing = false;
+    effect(() => {
+      const editing = !!this.session().editing();
+      if (wasEditing && !editing) untracked(() => this.deselect());
+      wasEditing = editing;
+    });
     const element: HTMLElement = inject(ElementRef).nativeElement;
     inject(Router).events.pipe(takeUntilDestroyed()).subscribe((event) => {
       // The screen is kept when switching tools, but the highlight in KiCad is not.
@@ -47,24 +48,49 @@ export class ViaGroups implements OnDestroy {
   }
 
   protected load(): Promise<void> {
-    return this.work(async () => this.groups.set(await this.call<ViaGroup[]>('groups')));
+    return this.work(async () => {
+      const groups = await this.call<ViaGroup[]>('groups');
+      this.groups.set(groups);
+      if (!groups.some((g) => g.id === this.selected())) this.forget();
+    });
   }
 
-  protected async select(group: ViaGroup): Promise<void> {
+  /** While a group is edited, the preview shows its vias and no others. */
+  protected toggle(group: ViaGroup): void {
+    if (this.session().editing() || this.busy()) return;
+    if (this.selected() === group.id) this.deselect();
+    else void this.select(group);
+  }
+
+  private async select(group: ViaGroup): Promise<void> {
     if (this.selected() === group.id || this.busy()) return;
     this.selected.set(group.id);
-    await this.work(() => this.call('highlight_group', { group_id: group.id }));
+    await this.work(async () => {
+      const points = await this.call<Point[]>('highlight_group', { group_id: group.id });
+      this.session().chosen.set({ points, size: group.copper });
+    });
+  }
+
+  protected async edit(group: ViaGroup): Promise<void> {
+    await this.select(group);
+    if (this.selected() === group.id) this.session().edit(group);
+  }
+
+  protected startNew(): void {
+    if (this.session().editing()) this.session().cancelEdit();
+    this.deselect();
   }
 
   protected async remove(group: ViaGroup): Promise<void> {
     await this.work(async () => {
       const deleted = await this.call<number>('delete_group', { group_id: group.id });
-      this.selected.set('');
-      this.groups.update((groups) => groups!.filter((g) => g !== group));
+      if (this.session().editing()?.id === group.id) this.session().cancelEdit();
+      this.forget();
       this.session().job.show({
         title: `${deleted} vias deleted`,
         detail: 'Press B in KiCad to refill the zones. Ctrl+Z brings the vias back.',
       });
+      this.session().boardChanged();
     });
   }
 
@@ -77,8 +103,13 @@ export class ViaGroups implements OnDestroy {
 
   private deselect(): void {
     if (!this.selected()) return;
-    this.selected.set('');
+    this.forget();
     void this.call('clear_highlight').catch(() => undefined);
+  }
+
+  private forget(): void {
+    this.selected.set('');
+    this.session().chosen.set(null);
   }
 
   private call<T = void>(command: string, args = {}): Promise<T> {
@@ -93,7 +124,7 @@ export class ViaGroups implements OnDestroy {
       await action();
     } catch (error) {
       this.error.set(messageOf(error));
-      this.selected.set('');
+      this.forget();
       this.groups.set(await this.call<ViaGroup[]>('groups').catch(() => this.groups()));
     } finally {
       this.busy.set(false);

@@ -8,12 +8,14 @@ from host.errors import BUSY_CODES
 from host.tool import Tool, command, poll
 from pcb.geometry import nm_to_mm
 from pcb.scene import draw_board
-from pcb.via_manager import ViaManager
+from pcb.via_manager import ViaManager, without_group
 
 
 # KiCad can still be busy for a moment after it refills the zones of a large board.
 BUSY_SECONDS = 10.0
 BUSY_RETRY_SECONDS = 0.25
+# Options that belong to the board, so they are not kept for the next time.
+BOARD_OPTIONS = ("net", "skipZones", "crossZones", "singleZones")
 
 
 class ViaTool(Tool):
@@ -48,10 +50,18 @@ class ViaTool(Tool):
     def _preferred_net(self, nets: list[str]) -> str:
         raise NotImplementedError
 
+    def _reason(self, result) -> str:
+        """What keeps every via out, when the user can do something about it."""
+        return ""
+
+    def _describe_zones(self, snapshot, result) -> dict:
+        """What the screen lists about the zones. Without a plan, result is None."""
+        return {}
+
     def _remember(self) -> None:
-        """Keeps the last options for the next time, except the net, which belongs to the board."""
+        """Keeps the last options for the next time, except those of the board."""
         if self._used:
-            used = {key: value for key, value in self._used.items() if key != "net"}
+            used = {key: value for key, value in self._used.items() if key not in BOARD_OPTIONS}
             self.host.settings.update(vias={**self.host.settings["vias"], self.id: used})
 
     def _restore(self) -> None:
@@ -81,7 +91,6 @@ class ViaTool(Tool):
             "drill": via.drill_diameter_mm,
             "clearance": via.clearance_mm,
             "refill": self.manager.options.refill_zones,
-            "cross": self.manager.options.cross_inner_zones,
         }
 
     def _set_via_values(self, options: dict) -> None:
@@ -91,7 +100,6 @@ class ViaTool(Tool):
         o.via.clearance_mm = float(options["clearance"])
         o.net_name = options["net"]
         o.refill_zones = bool(options["refill"])
-        o.cross_inner_zones = bool(options["cross"])
 
     @command
     def nets(self) -> list[str]:
@@ -102,27 +110,29 @@ class ViaTool(Tool):
         return [item.id.value for item in self.host.get_poll_board().get_selection(self.selectable)]
 
     @command
-    def preview(self, net: str, options: dict | None, reload: bool, progress) -> dict:
+    def preview(self, net: str, options: dict | None, reload: bool, progress, replaced: str = "") -> dict:
         """Where the vias would go, with the same plan apply uses. Without valid options, only the board.
 
         'board' comes only if the board was read again: on a large one it is a lot of text.
         """
         manager = self.manager
         snapshot, is_new = self._read_preview(reload, progress)
-        answer = {"board": draw_board(snapshot) if is_new else None, "vias": [], "skipped": 0, "skipped_inner_zones": 0,
-                  "problem": ""}
+        answer = {"board": draw_board(snapshot) if is_new else None, "vias": [], "skipped": 0,
+                  "reason": "", "problem": ""}
+        result = None
         if options:
             self._set_options(options)
             self._used = options
             try:
-                plan = manager.plan(snapshot, progress)
+                plan = manager.plan(without_group(snapshot, replaced) if replaced else snapshot, progress)
+                result = plan.result
                 answer["vias"] = [[round(nm_to_mm(x), 3), round(nm_to_mm(y), 3)] for x, y in plan.positions]
-                answer["skipped"] = plan.result.skipped
-                answer["skipped_inner_zones"] = plan.result.skipped_inner_zones
+                answer["skipped"] = result.skipped
+                answer["reason"] = "" if result.placed else self._reason(result)
             except (ValueError, RuntimeError) as e:
                 answer["problem"] = str(e)
         manager.options.net_name = net
-        return {**answer, **manager.draw_targets(snapshot)}
+        return {**answer, **manager.draw_targets(snapshot), **self._describe_zones(snapshot, result)}
 
     def _read_preview(self, reload: bool, progress):
         deadline = time.monotonic() + BUSY_SECONDS
@@ -135,22 +145,24 @@ class ViaTool(Tool):
             time.sleep(BUSY_RETRY_SECONDS)
 
     @command
-    def apply(self, options: dict, progress) -> dict:
+    def apply(self, options: dict, progress, replaced: str = "") -> dict:
         self._set_options(options)
         self._used = options
         self._remember()
-        return asdict(self.manager.apply(progress))
+        result = self.manager.apply(progress, replaced)
+        return {**asdict(result), "reason": "" if result.placed else self._reason(result)}
 
     @command
     def groups(self) -> list[dict]:
         return [
-            {"id": g.group_id, "name": g.name, "net": g.net_name, "vias": g.via_count, "created": g.created_timestamp}
+            {"id": g.group_id, "name": g.name, "net": g.net_name, "vias": g.via_count, "created": g.created_timestamp,
+             "copper": nm_to_mm(g.copper_diameter), "drill": nm_to_mm(g.drill_diameter)}
             for g in self.manager.list_groups()
         ]
 
     @command
-    def highlight_group(self, group_id: str) -> None:
-        self.manager.highlight_group(group_id)
+    def highlight_group(self, group_id: str) -> list[list[float]]:
+        return [[round(nm_to_mm(x), 3), round(nm_to_mm(y), 3)] for x, y in self.manager.highlight_group(group_id)]
 
     @command
     def clear_highlight(self) -> None:

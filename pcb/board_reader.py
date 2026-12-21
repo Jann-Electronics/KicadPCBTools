@@ -239,6 +239,8 @@ class BoardReader:
             fills={e.layer: polyset_area(e.shapes) for e in zone.filled_polygons if is_copper(e.layer)},
             clearance=max(local, self._clearance_of_net(net)),
             thermal_gap=_distance(settings.connection.thermal_spokes.gap),
+            name=zone.name,
+            is_teardrop=zone.type == ZoneType.ZT_TEARDROP,
         ))
 
     def _add_pads(self, snapshot: BoardSnapshot, pads, footprints) -> None:

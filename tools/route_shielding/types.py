@@ -44,6 +44,7 @@ class ShieldingResult:
     skipped_inner_zones: int = 0  # Subset of skipped: only a zone of another net on an inner layer is in the way.
     tracks_processed: int = 0
     cancelled: bool = False
+    group_id: str = ""
     group_error: str = ""
     refilled: bool = False
     refill_error: str = ""

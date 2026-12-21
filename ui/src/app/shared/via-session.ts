@@ -6,12 +6,12 @@ import { Job, Outcome } from '../core/job';
 import { boardLoader } from '../core/loader';
 import { pollWhileVisible } from '../core/poll';
 import { ZoomView } from '../core/zoom-view';
-import { Option } from './segmented';
 
 export interface ViaResult {
   placed: number;
   skipped: number;
-  skipped_inner_zones: number;
+  /** What keeps every via out, if the user can change it. */
+  reason: string;
   cancelled: boolean;
   group_error: string;
   refilled: boolean;
@@ -23,8 +23,39 @@ interface ViaValues {
   drill: number;
   clearance: number;
   refill: boolean;
-  cross: boolean;
   net: string;
+}
+
+export interface ViaGroup {
+  id: string;
+  name: string;
+  net: string;
+  vias: number;
+  /** Seconds since 1970; 0 if the group name has no date. */
+  created: number;
+  copper: number;
+  /** What it was made with, as far as it is known. Only in the tools that can edit a group. */
+  options?: Partial<ViaValues> & Record<string, unknown>;
+}
+
+/** A copper zone, for the lists of the options panel. */
+export interface ZoneRow {
+  id: string;
+  name: string;
+  net: string;
+  layers: string[];
+  size: number[];
+  /** Filled area in mm2, all its layers together. */
+  copper: number;
+  /** New vias in it. In a zone of another net, the ones it keeps out or that go through it. */
+  vias?: number;
+  /** Why it gets no vias, and what to do about it. */
+  problem?: string;
+  advice?: string;
+  /** It gets no vias because it already has them. */
+  done?: boolean;
+  /** Its vias would connect nothing, but they can be placed anyway. */
+  oneLayer?: boolean;
 }
 
 type Side = 'front' | 'back' | 'inner' | 'through';
@@ -51,13 +82,19 @@ interface BoardDrawing {
 interface Plan {
   vias: Point[];
   skipped: number;
-  skipped_inner_zones: number;
+  reason: string;
   /** Why it cannot be calculated with these options. */
   problem: string;
   route: SideStroke[];
   arrows: string;
   zones: string[];
   focus: number[] | null;
+  targets?: ZoneRow[];
+  inTheWay?: ZoneRow[];
+  /** Copper zones of each net. */
+  netZones?: Record<string, number>;
+  /** Why spots are skipped. */
+  skips?: { count: number; text: string }[];
 }
 
 /** What belongs to each tool inside the options. */
@@ -65,13 +102,13 @@ interface OwnOptions<T> {
   read: () => T;
   write: (options: T) => void;
   valid: () => boolean;
+  /** Forgets what belongs to the zones of the old net. */
+  netChanged?: () => void;
 }
 
 const NO_PLAN: Plan = {
-  vias: [], skipped: 0, skipped_inner_zones: 0, problem: '', route: [], arrows: '', zones: [], focus: null,
+  vias: [], skipped: 0, reason: '', problem: '', route: [], arrows: '', zones: [], focus: null,
 };
-export const CROSS_LABEL = 'Allow vias through inner planes of other nets';
-export const INNER_ZONES_BLOCK = `Planes of other nets on inner layers are in the way. To go through them, turn on "${CROSS_LABEL}".`;
 const TYPING_MS = 250;
 const FOCUS_MARGIN_MM = 2;
 // A board that takes longer is read again only with the button: while it reads, KiCad does nothing else.
@@ -83,16 +120,10 @@ export class ViaSession<T extends object> {
   readonly bridge = inject(Bridge);
   readonly job = new Job(this.bridge);
 
-  readonly views: Option<string>[] = [
-    { value: 'place', label: 'Place vias' },
-    { value: 'groups', label: 'Groups' },
-  ];
-  readonly view = signal('place');
   readonly copper = signal(0.45);
   readonly drill = signal(0.2);
   readonly clearance = signal(0.127);
   readonly refill = signal(true);
-  readonly cross = signal(false);
   readonly net = signal('');
   readonly nets = signal<string[]>([]);
 
@@ -117,6 +148,15 @@ export class ViaSession<T extends object> {
   /** The last preview could not be read; the plan has the reason. */
   readonly failed = signal(false);
   readonly zoom = new ZoomView();
+  /** The group whose values are in the panel; its vias are replaced instead of adding more. */
+  readonly editing = signal<ViaGroup | null>(null);
+  /** The vias of the group chosen in the list. */
+  readonly chosen = signal<{ points: Point[]; size: number } | null>(null);
+  /** Zone under the pointer in the lists. */
+  readonly hovered = signal('');
+  /** Changes when the groups of the board have to be read again. */
+  readonly groupsVersion = signal(0);
+  private beforeEditing: (ViaValues & T) | null = null;
   private readonly selectionKey = computed(() => this.selection()?.join() ?? null);
   private wanted: 'board' | 'plan' | null = null;
   private previewId = '';
@@ -125,13 +165,9 @@ export class ViaSession<T extends object> {
   readonly loader = boardLoader(async (bridge) => {
     const { nets, options } = await bridge.call<{ nets: string[]; options: ViaValues & T }>(this.toolId, 'defaults');
     this.nets.set(nets);
-    this.net.set(options.net);
-    this.copper.set(options.copper);
-    this.drill.set(options.drill);
-    this.clearance.set(options.clearance);
-    this.refill.set(options.refill);
-    this.cross.set(options.cross);
-    this.own.write(options);
+    this.write(options);
+    this.editing.set(null);
+    this.beforeEditing = null;
     this.job.dismiss();
     this.board.set(null);
     this.plan.set(NO_PLAN);
@@ -153,7 +189,7 @@ export class ViaSession<T extends object> {
 
     pollWhileVisible(
       async () => {
-        if (this.view() !== 'place' || this.job.state().kind === 'running') return;
+        if (this.job.state().kind === 'running') return;
         const selection = await this.bridge.call<string[]>(this.toolId, 'selection');
         if (selection.join() !== this.selectionKey()) this.selection.set(selection);
       },
@@ -167,7 +203,7 @@ export class ViaSession<T extends object> {
       });
     });
     effect(() => {
-      if (this.view() === 'place' && this.loader.ready()) untracked(() => this.refreshAfterEdit());
+      if (this.loader.ready()) untracked(() => this.refreshAfterEdit());
     });
     effect((onCleanup) => {
       this.values();
@@ -176,12 +212,55 @@ export class ViaSession<T extends object> {
     });
   }
 
+  chooseNet(name: string): void {
+    this.net.set(name);
+    this.own.netChanged?.();
+  }
+
   async place<R extends ViaResult>(describe: (result: R) => Outcome): Promise<void> {
     void this.bridge.cancel(this.previewId);
-    await this.job.run('Reading the board...', async (job) =>
-      describe(await this.bridge.call<R>(this.toolId, 'apply', { options: this.values() }, job)),
-    );
+    await this.job.run('Reading the board...', async (job) => {
+      const args = { options: this.values(), replaced: this.editing()?.id ?? '' };
+      const result = await this.bridge.call<R>(this.toolId, 'apply', args, job);
+      if (result.placed) this.stopEditing();
+      return describe(result);
+    });
+    this.boardChanged();
+  }
+
+  /** The tool itself changed the board. */
+  boardChanged(): void {
+    this.groupsVersion.update((version) => version + 1);
     this.refresh('board');
+  }
+
+  /** What is not known about the group stays as it is in the panel. */
+  edit(group: ViaGroup): void {
+    this.job.dismiss();
+    this.beforeEditing ??= this.values();
+    this.editing.set(group);
+    this.write({ ...this.values(), ...group.options } as ViaValues & T);
+    this.refresh('plan');
+  }
+
+  cancelEdit(): void {
+    if (this.beforeEditing) this.write(this.beforeEditing);
+    this.stopEditing();
+    this.refresh('plan');
+  }
+
+  private stopEditing(): void {
+    this.editing.set(null);
+    this.beforeEditing = null;
+  }
+
+  private write(options: ViaValues & T): void {
+    this.net.set(options.net);
+    this.copper.set(options.copper);
+    this.drill.set(options.drill);
+    this.clearance.set(options.clearance);
+    this.refill.set(options.refill);
+    this.own.write(options);
   }
 
   reload(): void {
@@ -195,7 +274,6 @@ export class ViaSession<T extends object> {
       drill: this.drill(),
       clearance: this.clearance(),
       refill: this.refill(),
-      cross: this.cross(),
       net: this.net(),
       ...this.own.read(),
     };
@@ -215,13 +293,15 @@ export class ViaSession<T extends object> {
 
   /** One request at a time: whatever changes meanwhile is requested when it finishes. */
   private async preview(): Promise<void> {
-    while (this.wanted && this.loader.ready() && this.view() === 'place' && this.job.state().kind !== 'running') {
+    while (this.wanted && this.loader.ready() && this.job.state().kind !== 'running') {
       const reload = this.wanted === 'board';
       this.wanted = null;
       this.previewId = `preview-${nextId++}`;
       this.updating.set(true);
       const started = performance.now();
-      const args = { net: this.net(), options: this.valid() ? this.values() : null, reload };
+      const args = {
+        net: this.net(), options: this.valid() ? this.values() : null, reload, replaced: this.editing()?.id ?? '',
+      };
       try {
         const { board, ...plan } = await this.bridge.call<Plan & { board: BoardDrawing | null }>(
           this.toolId, 'preview', args, this.previewId,
@@ -266,12 +346,10 @@ export class ViaSession<T extends object> {
 export function describeVias(result: ViaResult, title: string, notes: string[], noneFit: string): Outcome {
   if (result.cancelled) return { title: 'Cancelled', detail: 'The board was not changed.', tone: 'warn' };
   if (!result.placed) {
-    const reason = result.skipped_inner_zones ? INNER_ZONES_BLOCK : noneFit;
+    const reason = result.reason || noneFit;
     return { title: 'No vias placed', detail: [...notes, reason].filter(Boolean).join('\n'), tone: 'warn' };
   }
   const lines = [...notes];
-  if (result.skipped_inner_zones)
-    lines.push(`Skipped because of inner planes of other nets: ${result.skipped_inner_zones}.`);
   if (result.group_error) lines.push(`The vias were placed but not grouped: ${result.group_error}`);
   if (result.refill_error) lines.push(`Zones were not refilled: ${result.refill_error} Press B in KiCad to refill them.`);
   else if (!result.refilled) lines.push('Press B in KiCad to refill the zones around the new vias.');

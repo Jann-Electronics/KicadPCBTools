@@ -20,6 +20,9 @@ class BBoxNm:
         x0, y0, x1, y1 = geometry.bounds
         return cls(int(math.floor(x0)), int(math.floor(y0)), int(math.ceil(x1)), int(math.ceil(y1)))
 
+    def grown(self, margin: int) -> "BBoxNm":
+        return BBoxNm(self.x_min - margin, self.y_min - margin, self.x_max + margin, self.y_max + margin)
+
     @property
     def center_x(self) -> int:
         return (self.x_min + self.x_max) // 2

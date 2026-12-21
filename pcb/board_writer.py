@@ -39,7 +39,8 @@ class BoardWriter:
         any_item.Unpack(message)
         return message.id.value
 
-    def place_vias(self, positions: list[XY], net, diameter: int, drill: int) -> list[str]:
+    def place_vias(self, positions: list[XY], net, diameter: int, drill: int, replaced: list[str] = ()) -> list[str]:
+        """'replaced' are items to delete in the same commit."""
         vias = []
         for x, y in positions:
             via = Via()
@@ -49,6 +50,8 @@ class BoardWriter:
             via.drill_diameter = drill
             vias.append(via.proto)
         with commit(self.board, self.label):
+            if replaced:
+                self.board.remove_items_by_id([_kiid(i) for i in replaced])
             return self._create(vias)
 
     def group_items(self, name: str, item_ids: list[str]) -> str:

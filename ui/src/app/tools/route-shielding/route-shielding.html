@@ -1,32 +1,21 @@
 <app-tool-page [toolId]="session.toolId" [loader]="session.loader">
-  <app-segmented
-    views
-    label="View"
-    [options]="session.views"
-    [value]="session.view()"
-    (valueChange)="session.view.set($event); session.job.dismiss()"
-  />
-
-  @if (session.view() === 'place') {
-    <app-split>
-      <app-via-options
-        options
-        placement="Wall"
-        [session]="session"
-        (input)="session.job.dismiss()"
-        (change)="session.job.dismiss()"
-      >
+  <app-split>
+    <div options>
+      <app-via-groups [session]="session" />
+      <app-via-options placement="Wall" [session]="session" (input)="session.job.dismiss()" (change)="session.job.dismiss()">
         <app-number-field label="Pitch along track" [(value)]="pitch" [error]="pitchError()" />
         <app-number-field label="Gap, track to via" [(value)]="offset" [error]="offsetError()" />
         <app-segmented label="Side" [options]="sides" [(value)]="side" />
+        <label check class="check">
+          <input type="checkbox" [checked]="cross()" (change)="cross.set($any($event.target).checked)" />
+          Allow vias through inner planes of other nets
+        </label>
         <p note class="hint">Left and right follow the direction of the route, marked with an arrow.</p>
       </app-via-options>
+    </div>
 
-      <app-via-preview preview [session]="session" />
-    </app-split>
-  } @else {
-    <app-via-groups [session]="session" />
-  }
+    <app-via-preview preview [session]="session" />
+  </app-split>
 
   <app-via-actions actions [session]="session" [hint]="hint()" (place)="place()" />
 </app-tool-page>

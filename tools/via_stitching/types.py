@@ -9,6 +9,17 @@ class PatternKind(Enum):
     CONCENTRIC = "concentric"
 
 
+class Skip(Enum):
+    """Why a spot of the grid gets no via."""
+    ITEM = "item"
+    EDGE = "edge"
+    NO_COPPER = "noCopper"
+    ONE_LAYER = "oneLayer"
+    EXISTING_VIA = "existingVia"
+    NEW_VIA = "newVia"
+    OTHER_ZONE = "otherZone"
+
+
 @dataclass
 class StitchingOptions:
     via: ViaSpec = field(default_factory=ViaSpec)
@@ -16,7 +27,9 @@ class StitchingOptions:
     grid_mm: float = 2.54
     net_name: str = "GND"
     refill_zones: bool = True
-    cross_inner_zones: bool = False  # Go through the zones other nets have on inner layers.
+    skip_zones: frozenset[str] = frozenset()   # Zones of the net that are not filled, by id.
+    cross_zones: frozenset[str] = frozenset()  # Zones of other nets the vias can go through, by id.
+    single_zones: frozenset[str] = frozenset()  # Zones of the net filled even where no other layer connects, by id.
 
     def validate(self) -> None:
         self.via.validate()
@@ -31,12 +44,15 @@ class StitchingOptions:
 class StitchingResult:
     placed: int = 0
     skipped: int = 0
-    skipped_single_layer: int = 0  # Subset of skipped: only one layer of the net to connect.
-    skipped_inner_zones: int = 0   # Subset of skipped: only a zone of another net on an inner layer is in the way.
+    reasons: dict[str, int] = field(default_factory=dict)  # Skip value -> spots.
+    zone_vias: dict[str, int] = field(default_factory=dict)  # Zone id of the net -> new vias in its copper.
+    zone_reasons: dict[str, dict[str, int]] = field(default_factory=dict)  # The same as reasons, by zone id.
+    blocked: dict[str, int] = field(default_factory=dict)  # Zone id -> spots lost only because of zones like it.
+    crossed: dict[str, int] = field(default_factory=dict)  # Zone id of another net -> vias that go through it.
     zones_processed: int = 0
     zones_unfilled: int = 0
-    used_selection: bool = False
     cancelled: bool = False
+    group_id: str = ""
     group_error: str = ""
     refilled: bool = False
     refill_error: str = ""

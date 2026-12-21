@@ -4,6 +4,8 @@ Simple shapes are kept as plain ints and tested in Python; anything else is a
 prepared shapely geometry. The grid and the bounding boxes skip almost every
 exact test, which is what keeps large boards fast.
 """
+from typing import Iterator
+
 import shapely
 from shapely.geometry import Point
 from shapely.geometry.base import BaseGeometry
@@ -93,16 +95,18 @@ class ShapeObstacle(Obstacle):
 
 
 class ZoneObstacle(Obstacle):
-    """A copper zone of another net, on one layer.
+    """A copper zone the vias must stay out of, on one layer.
 
     Its fill is not enough: a zone can be unfilled, and a deleted via leaves its gap until
     the next refill. So the inside of the outline blocks too, except over `own_fills`,
     the copper that the net of the via has on that layer.
     """
 
-    __slots__ = ("outline", "fill", "own_fills", "required")
+    __slots__ = ("zone_id", "outline", "fill", "own_fills", "required")
 
-    def __init__(self, outline: BaseGeometry, fill: BaseGeometry, own_fills: list[BaseGeometry], required: int):
+    def __init__(self, zone_id: str, outline: BaseGeometry, fill: BaseGeometry,
+                 own_fills: list[BaseGeometry], required: int):
+        self.zone_id = zone_id
         for geometry in (outline, fill, *own_fills):
             shapely.prepare(geometry)
         self.outline, self.fill, self.own_fills, self.required = outline, fill, own_fills, required
@@ -129,9 +133,11 @@ class ObstacleIndex:
             for cy in range(y0 // c, y1 // c + 1):
                 self._cells.setdefault((cx, cy), []).append(obstacle)
 
-    def collides(self, x: int, y: int) -> bool:
+    def hitting(self, x: int, y: int) -> Iterator[Obstacle]:
         for obstacle in self._cells.get((x // self._cell, y // self._cell), ()):
             x0, y0, x1, y1 = obstacle.bbox
             if x0 <= x <= x1 and y0 <= y <= y1 and obstacle.hits(x, y):
-                return True
-        return False
+                yield obstacle
+
+    def collides(self, x: int, y: int) -> bool:
+        return next(self.hitting(x, y), None) is not None

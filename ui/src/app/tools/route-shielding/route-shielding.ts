@@ -16,10 +16,12 @@ interface Options {
   pitch: number;
   offset: number;
   side: Side;
+  cross: boolean;
 }
 
 interface Result extends ViaResult {
   tracks_processed: number;
+  skipped_inner_zones: number;
 }
 
 @Component({
@@ -36,12 +38,14 @@ export class RouteShielding {
   protected readonly pitch = signal(1.27);
   protected readonly offset = signal(0.5);
   protected readonly side = signal<Side>('both');
+  protected readonly cross = signal(false);
   protected readonly session: ViaSession<Options> = new ViaSession('route-shielding', {
-    read: () => ({ pitch: this.pitch(), offset: this.offset(), side: this.side() }),
-    write: ({ pitch, offset, side }) => {
+    read: () => ({ pitch: this.pitch(), offset: this.offset(), side: this.side(), cross: this.cross() }),
+    write: ({ pitch, offset, side, cross }) => {
       this.pitch.set(pitch);
       this.offset.set(offset);
       this.side.set(side);
+      this.cross.set(cross);
     },
     valid: () => [this.pitch(), this.offset()].every(Number.isFinite) && !this.pitchError() && !this.offsetError(),
   });
@@ -63,7 +67,12 @@ export class RouteShielding {
       describeVias(
         result,
         `${result.placed} vias placed, ${result.skipped} skipped`,
-        [`Tracks processed: ${result.tracks_processed}.`],
+        [
+          `Tracks processed: ${result.tracks_processed}.`,
+          ...(result.skipped_inner_zones && result.placed
+            ? [`Skipped because of inner planes of other nets: ${result.skipped_inner_zones}.`]
+            : []),
+        ],
         'Every position collides with something. Change the values and try again.',
       ),
     );

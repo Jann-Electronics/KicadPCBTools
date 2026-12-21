@@ -1,26 +1,31 @@
 """The preview of the via tools, on hand-made boards."""
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import shapely
 from kipy.errors import ApiError
 from kipy.proto.common.envelope_pb2 import ApiStatusCode
+from shapely.geometry import Point
 
+from host.errors import UserError
 from host.session import Settings
 from pcb.design_rules import rules_from_mapping
 from pcb.geometry import mm_to_nm
 from pcb.scene import draw_board
-from pcb.snapshot import TrackData, ViaData
+from pcb.snapshot import GroupData, TrackData, ViaData
 from tools.route_shielding.tool import RouteShieldingTool
+from tools.via_stitching.storage import FILENAME, read_groups, save_group
 from tools.via_stitching.tool import ViaStitchingTool
 
 from .test_via_stitching import B, F, IN1, nm, snapshot, zone
 
 SHIELDING = {"copper": 0.6, "drill": 0.3, "clearance": 0.2, "refill": True, "cross": False, "net": "GND",
              "pitch": 2, "offset": 0.5, "side": "both"}
-STITCHING = {"copper": 0.6, "drill": 0.3, "clearance": 0.2, "refill": True, "cross": False, "net": "GND",
-             "grid": 5, "pattern": "rectangular"}
+STITCHING = {"copper": 0.6, "drill": 0.3, "clearance": 0.2, "refill": True, "net": "GND",
+             "grid": 5, "pattern": "rectangular", "skipZones": [], "crossZones": [], "singleZones": []}
 
 
 def track(uid, a, b, selected=False, layer=F):
@@ -107,20 +112,65 @@ class Previewing(unittest.TestCase):
         self.assertEqual((answer["zones"], answer["focus"]), (["ground"], None))
         self.assertGreater(len(answer["vias"]), 100)
         self.assertEqual([(z["side"], bool(z["fill"])) for z in answer["board"]["zones"]], [("front", True)] * 2)
+        self.assertEqual([(z["id"], z["layers"], z["size"]) for z in answer["targets"]],
+                         [("ground", ["F.Cu", "B.Cu"], [100, 60])])
+        self.assertEqual(answer["inTheWay"], [])
 
-        self.reader.selected = {"power"}
-        answer = self.preview(STITCHING)
-        self.assertEqual((answer["zones"], answer["focus"]), (["power"], (210, 100, 230, 120)))
-        self.assertIn("belong to VCC", answer["problem"])
+        answer = self.preview({**STITCHING, "skipZones": ["ground"]})
+        self.assertEqual((answer["zones"], len(answer["targets"])), ([], 1))
+        self.assertIn("at least one zone", answer["problem"])
+
+    def test_a_zone_without_vias_says_why(self):
+        lone, empty, both = zone(layers=(F,)), zone(area=(210, 100, 220, 110), fills={}), zone(area=(230, 100, 240, 110))
+        both.name = "Main"
+        self.open(ViaStitchingTool, snapshot(lone, empty, both))
+        answer = self.preview(STITCHING, reload=True)
+        main, first, second = answer["targets"]
+        self.assertEqual((main["name"], main["problem"], main["oneLayer"]), ("Main", "", False))
+        self.assertGreater(main["vias"], 0)
+        self.assertEqual((first["name"], first["vias"], first["oneLayer"]), ("Zone 2", 0, True))
+        self.assertIn("GND has copper only on F.Cu", first["advice"])
+        self.assertEqual((main["copper"], first["copper"], second["copper"]), (200, 6000, 0))
+        self.assertEqual(second["problem"], "Not filled")
+        self.assertEqual(answer["netZones"], {"GND": 3})
+        self.assertEqual(sum(s["count"] for s in answer["skips"]), answer["skipped"])
+        first = self.preview({**STITCHING, "singleZones": [lone.id]})["targets"][1]
+        self.assertEqual((first["problem"], first["oneLayer"], first["vias"] > 0), ("", True, True))
 
     def test_an_inner_plane_is_reported_and_can_be_crossed(self):
-        self.open(ViaStitchingTool, snapshot(zone(), zone(net="VCC", layers=(IN1,))))
+        power = zone(net="VCC", layers=(IN1,))
+        self.open(ViaStitchingTool, snapshot(zone(), power))
         answer = self.preview(STITCHING, reload=True)
         self.assertEqual((answer["vias"], answer["problem"]), ([], ""))
-        self.assertGreater(answer["skipped_inner_zones"], 100)
-        answer = self.preview({**STITCHING, "cross": True})
-        self.assertGreater(len(answer["vias"]), 100)
-        self.assertEqual(answer["skipped_inner_zones"], 0)
+        self.assertIn("in the way", answer["reason"])
+        self.assertEqual([(z["id"], z["net"], z["layers"]) for z in answer["inTheWay"]], [(power.id, "VCC", ["In1.Cu"])])
+        blocked = answer["inTheWay"][0]["vias"]
+        answer = self.preview({**STITCHING, "crossZones": [power.id]})
+        self.assertEqual((len(answer["vias"]), answer["reason"]), (blocked, ""))
+        self.assertEqual(answer["inTheWay"][0]["vias"], blocked)
+
+    def test_a_group_is_planned_again_as_if_it_was_not_there(self):
+        board = snapshot(zone(), zone(net="VCC"))
+        ground, power = board.zones
+        self.open(ViaStitchingTool, board)
+        options = {**STITCHING, "crossZones": [power.id]}
+        first = self.preview(options, reload=True)["vias"]
+        board.vias = [ViaData(str(i), nm(*p), mm_to_nm(0.6), mm_to_nm(0.3), "GND", 0) for i, p in enumerate(first)]
+        gaps = shapely.union_all([Point(v.position).buffer(mm_to_nm(0.5)) for v in board.vias])
+        power.fills = {layer: fill.difference(gaps) for layer, fill in power.fills.items()}
+        board.groups = [GroupData("g", "ViaStitching_1", [v.id for v in board.vias])]
+
+        def again(options):
+            return self.tool.preview(options["net"], options, False, lambda *_a, **_k: True, replaced="g")
+
+        after = self.preview(options)
+        self.assertEqual((after["vias"], after["targets"][0]["done"]), ([], True))
+        self.assertEqual(again(options)["vias"], first)
+        # On the other net the vias left a gap in the fill, which must not count.
+        self.assertEqual(again({**options, "net": "VCC", "crossZones": [ground.id]})["vias"], first)
+        self.assertGreater(len(again({**options, "grid": 2})["vias"]), len(first))
+        board.groups = []
+        self.assertIn("no longer on the board", again(options)["problem"])
 
     def test_waits_while_kicad_is_busy(self):
         self.open(ViaStitchingTool, snapshot(zone()))
@@ -157,7 +207,7 @@ class Remembering(unittest.TestCase):
         return tool_type(host)
 
     def test_the_last_options_come_back_and_fit_the_board(self):
-        for tool_type, used in ((ViaStitchingTool, {**STITCHING, "grid": 1.5, "pattern": "concentric", "cross": True}),
+        for tool_type, used in ((ViaStitchingTool, {**STITCHING, "grid": 1.5, "pattern": "concentric"}),
                                 (RouteShieldingTool, {**SHIELDING, "side": "left"})):
             with self.subTest(tool_type.id), tempfile.TemporaryDirectory() as folder, \
                     mock.patch("pcb.via_manager.read_board_rules") as rules:
@@ -176,6 +226,23 @@ class Remembering(unittest.TestCase):
                 for broken in ({"copper": "x"}, {"copper": None}, {"copper": -1}, "x"):
                     tool.host.settings.update(vias={tool_type.id: broken})
                     self.assertEqual(self.open(tool_type, folder).defaults()["options"], first, broken)
+
+
+class SavedGroups(unittest.TestCase):
+
+    def test_options_are_kept_by_group(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(read_groups(folder), {})
+            save_group(folder, "a", STITCHING)
+            save_group(folder, "b", {**STITCHING, "grid": 2, "skipZones": ["z"]})
+            saved = read_groups(folder)
+            self.assertEqual((saved["a"]["grid"], saved["b"]["grid"], saved["b"]["skipZones"]), (5, 2, ["z"]))
+            self.assertNotIn("net", saved["a"])
+
+            (Path(folder) / FILENAME).write_text("{}", encoding="utf-8")
+            with self.assertRaises(UserError):
+                save_group(folder, "c", STITCHING)
+            self.assertEqual((Path(folder) / FILENAME).read_text(encoding="utf-8"), "{}")
 
 
 class Drawing(unittest.TestCase):

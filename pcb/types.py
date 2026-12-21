@@ -46,6 +46,8 @@ class ViaGroupInfo:
     net_name: str
     via_ids: list[str]
     created_timestamp: int  # 0 if name has no timestamp suffix
+    copper_diameter: int = 0  # Of its first via, in nm.
+    drill_diameter: int = 0
 
     @property
     def via_count(self) -> int:

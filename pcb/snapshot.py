@@ -23,6 +23,8 @@ class ZoneData:
     clearance: int
     thermal_gap: int
     selected: bool = False
+    name: str = ""
+    is_teardrop: bool = False
 
     @property
     def first_layer(self) -> int:

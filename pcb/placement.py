@@ -9,7 +9,7 @@ from shapely.geometry import Polygon
 
 from .geometry import MAX_CHORD_ERROR_NM, flatten_arc, mm_to_nm, nm_to_mm
 from .obstacles import ArcObstacle, CircleObstacle, ObstacleIndex, SegmentObstacle, ShapeObstacle, ZoneObstacle
-from .snapshot import BoardSnapshot
+from .snapshot import BoardSnapshot, ViaData
 from .types import DesignRules, ViaSpec
 
 
@@ -91,6 +91,14 @@ def via_rules(snapshot: BoardSnapshot, via: ViaSpec, net_name: str) -> ViaRules:
     )
 
 
+def via_distance(rules: ViaRules, via: ViaData) -> int:
+    """Centre-to-centre distance from a new via to one on the board."""
+    return max(
+        rules.required_from_copper(via.diameter // 2, max(rules.clearance, via.clearance)),
+        rules.required_from_hole(via.drill // 2),
+    )
+
+
 def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "") -> ObstacleIndex:
     """Everything a new via must keep away from.
 
@@ -117,12 +125,7 @@ def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "")
 
     # Vias of any net: two holes must not be stacked.
     for via in snapshot.vias:
-        clearance = max(rules.clearance, via.clearance)
-        required = max(
-            rules.required_from_copper(via.diameter // 2, clearance),
-            rules.required_from_hole(via.drill // 2),
-        )
-        index.add(CircleObstacle(*via.position, required))
+        index.add(CircleObstacle(*via.position, via_distance(rules, via)))
 
     for track in snapshot.tracks:
         if same_net(track.net):
@@ -167,5 +170,7 @@ def build_zone_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str)
         required = rules.required_from_copper(0, max(rules.clearance, zone.clearance))
         for layer in zone.layers:
             index = outer if layer in _OUTER_LAYERS else inner
-            index.add(ZoneObstacle(zone.outline, zone.fills.get(layer, Polygon()), own_fills.get(layer, []), required))
+            index.add(ZoneObstacle(
+                zone.id, zone.outline, zone.fills.get(layer, Polygon()), own_fills.get(layer, []), required,
+            ))
     return outer, inner

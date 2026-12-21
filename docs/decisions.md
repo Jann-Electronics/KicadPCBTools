@@ -21,7 +21,7 @@ Each point below is a decision that should not be reverted without reading why i
 - The previews of Zone Corner Rounding and of the via tools are computed in Python, so they match what is written.
 - The via preview does keep the board it read, because it is recalculated on every change. Placing vias always reads it again, and drops the one that was kept.
 - If KiCad is busy, as it can be after a refill, the via preview tries again for 10 s. If it still fails, it says so and removes the drawing: the old one would hide the new vias.
-- The last options of the via tools are kept in the plugin settings, without the net, and raised to the minimums of the open board.
+- The last options of the via tools are kept in the plugin settings, without the net or the zones, and raised to the minimums of the open board.
 - If reading the board takes more than 1.5 s, the preview does not read it again on its own when you come back to the window: there is Reload board.
 
 ## Reading
@@ -43,7 +43,12 @@ Each point below is a decision that should not be reverted without reading why i
 - A pad with a drill and no copper only adds the drill circle. An empty polygon has NaN bounds.
 - Rule areas without copper layers do not block vias.
 - Via Stitching skips a spot closer than half the grid to a via of the same net. With only the clearance, another grid over a filled zone put new vias between the old ones. Route Shielding does not do it: its row of vias is meant to be there.
-- Vias never go through zones of other nets on the outer layers: each gap takes copper from a zone that is often carrying current. On the inner layers it is an option, off by default, because with a full power plane every through via has to cross it.
+- A zone that is not marked still counts as copper to connect to. Making it block left a small zone over a plane without any via.
+- Zones that overlap share one grid: with one each, two zones of different size on two layers got twice the vias. The grid moves only where few vias fit, because every position is tried, and it ignores the vias of the net, or a second run would move away from the first.
+- A zone with copper on one layer gets vias only if asked: they connect nothing and the DRC reports them.
+- Zones of other nets block vias on every layer: each gap takes copper from a zone that is often carrying current. Via Stitching lets the user allow them one by one, because a ground plane inside can be covered by other nets on both sides. Route Shielding keeps one option for all the inner planes.
+- Via Stitching keeps the options of each group in `via_groups.json`, next to the board, to edit it later. Groups that are no longer on the board stay in the file, because Ctrl+Z can bring them back.
+- Replacing a group deletes its vias in the same commit that creates the new ones.
 - The inside of the outline of those zones blocks, not only their fill: a deleted via leaves its gap until the next refill.
 
 ## Board Rotate
@@ -144,3 +149,10 @@ Each point below is a decision that should not be reverted without reading why i
 - Board Rotate: test a real board with tables, images or length tuning patterns.
 - Label Editor: free curves and images, if they are needed.
 - Not tested: writing with the schematic editor open, Linux and macOS.
+
+## Left for later in Via Stitching
+
+- A row of vias along the edge of a zone or of the board.
+- A staggered grid.
+- Vias in pads, for the heat of a part. Off by default, because open holes take the solder.
+- Blind and buried vias.

@@ -1,33 +1,50 @@
 <app-tool-page [toolId]="session.toolId" [loader]="session.loader">
-  <app-segmented
-    views
-    label="View"
-    [options]="session.views"
-    [value]="session.view()"
-    (valueChange)="session.view.set($event); session.job.dismiss()"
-  />
-
-  @if (session.view() === 'place') {
-    <app-split>
-      <app-via-options
-        options
-        placement="Fill"
-        [session]="session"
-        (input)="session.job.dismiss()"
-        (change)="session.job.dismiss()"
-      >
+  <app-split>
+    <div options>
+      <app-via-groups [session]="session" />
+      <app-via-options placement="Fill" [session]="session" (input)="session.job.dismiss()" (change)="session.job.dismiss()">
+        <ng-container zones>
+          @if (session.plan().targets; as zones) {
+            @if (zones.length) {
+              <app-zone-list
+                heading="Zones to stitch"
+                [inverted]="true"
+                [session]="session"
+                [zones]="zones"
+                [(listed)]="skipZones"
+                [(forced)]="singleZones"
+              />
+            }
+          }
+          @if (session.plan().inTheWay; as zones) {
+            @if (zones.length) {
+              <app-zone-list
+                heading="Other nets in the way"
+                hint="They block the vias. Mark the ones the vias can cross."
+                [session]="session"
+                [zones]="zones"
+                [(listed)]="crossZones"
+              />
+            }
+          }
+        </ng-container>
         <app-number-field label="Grid" [step]="0.1" [(value)]="grid" [error]="gridError()" />
         <app-segmented label="Pattern" [options]="patterns" [(value)]="pattern" />
-        <p note class="hint">
-          Select zones in KiCad to fill only those. With no selection, every zone of {{ session.net() || 'the net' }} is filled.
-        </p>
       </app-via-options>
+      @if (session.plan().skips?.length) {
+        <details class="skips">
+          <summary>Why {{ session.plan().skipped }} spots are skipped</summary>
+          <ul>
+            @for (skip of session.plan().skips; track skip.text) {
+              <li><strong class="num">{{ skip.count }}</strong> <span>{{ skip.text }}</span></li>
+            }
+          </ul>
+        </details>
+      }
+    </div>
 
-      <app-via-preview preview [session]="session" />
-    </app-split>
-  } @else {
-    <app-via-groups [session]="session" />
-  }
+    <app-via-preview preview [session]="session" (zoneClick)="toggleZone($event)" />
+  </app-split>
 
   <app-via-actions actions [session]="session" [hint]="session.net() ? '' : 'Choose the net to fill.'" (place)="place()" />
 </app-tool-page>

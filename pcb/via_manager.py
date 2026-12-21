@@ -1,6 +1,10 @@
 """What the tools that place vias share: the run itself and the groups it leaves on the board."""
 import time
+from dataclasses import replace
 from typing import Callable
+
+import shapely
+from shapely.geometry import Point
 
 from .board_reader import BoardReader
 from .board_writer import BoardWriter
@@ -22,6 +26,35 @@ def read_board_rules(board) -> DesignRules:
     if not project.path or not project.name:
         return read_design_rules("")
     return read_design_rules(project_file(project.path, project.name))
+
+
+# The gap that KiCad leaves around a via is a polygon, slightly larger than the clearance.
+_GAP_TOLERANCE_NM = mm_to_nm(0.05)
+
+
+def without_group(snapshot: BoardSnapshot, group_id: str) -> BoardSnapshot:
+    """The board as if the vias of the group were not there, to plan the ones that replace them."""
+    group = next((g for g in snapshot.groups if g.id == group_id), None)
+    if group is None:
+        raise GroupNotFoundError("That group is no longer on the board.")
+    members = set(group.item_ids)
+    removed = [v for v in snapshot.vias if v.id in members]
+
+    def closed(zone, fill):
+        """The fill without the gaps of the removed vias of other nets."""
+        discs = []
+        for via in removed:
+            reach = via.diameter // 2 + max(zone.clearance, via.clearance) + _GAP_TOLERANCE_NM
+            center = Point(via.position)
+            if via.net != zone.net and not fill.is_empty and shapely.dwithin(fill, center, reach):
+                discs.append(center.buffer(reach))
+        return shapely.union_all([fill, *discs]).intersection(zone.outline) if discs else fill
+
+    return replace(
+        snapshot,
+        vias=[v for v in snapshot.vias if v.id not in members],
+        zones=[replace(z, fills={layer: closed(z, fill) for layer, fill in z.fills.items()}) for z in snapshot.zones],
+    )
 
 
 class ViaManager:
@@ -76,14 +109,15 @@ class ViaManager:
     def list_net_names(self) -> list[str]:
         return sorted(n.name for n in self._get_board().get_nets() if n.name)
 
-    def apply(self, progress: ProgressCallback | None = None):
+    def apply(self, progress: ProgressCallback | None = None, replaced_group: str = ""):
+        """With replaced_group, the new vias take the place of that group in the same undo step."""
         self.options.validate()
         board = self._get_board()
         rules = read_board_rules(board)
         if progress:
             progress("Reading the board...")
         snapshot = BoardReader(board).read(rules)
-        plan = self.plan(snapshot, progress)
+        plan = self.plan(without_group(snapshot, replaced_group) if replaced_group else snapshot, progress)
         result = plan.result
         if progress and not progress("Adding vias...", can_cancel=False):
             result.cancelled = True
@@ -96,22 +130,24 @@ class ViaManager:
 
         self._preview = None
         writer = BoardWriter(board, self.LABEL)
-        self._write(writer, board, snapshot, plan.positions, result)
+        self._write(writer, board, snapshot, plan.positions, result, replaced_group)
         if self.options.refill_zones:
             self._refill(writer, result, progress)
         return result
 
-    def _write(self, writer: BoardWriter, board, snapshot: BoardSnapshot, positions: list[XY], result) -> None:
+    def _write(self, writer: BoardWriter, board, snapshot: BoardSnapshot, positions: list[XY], result,
+               replaced_group: str) -> None:
         net = next(n for n in board.get_nets() if n.name == self.options.net_name)
         via_ids = writer.place_vias(
             positions,
             net,
             mm_to_nm(self.options.via.copper_diameter_mm),
             mm_to_nm(self.options.via.drill_diameter_mm),
+            self._current(replaced_group).via_ids + [replaced_group] if replaced_group else [],
         )
         self._highlighted = False
         try:
-            writer.group_items(self.unique_group_name({g.name for g in snapshot.groups}), via_ids)
+            result.group_id = writer.group_items(self.unique_group_name({g.name for g in snapshot.groups}), via_ids)
         except WriteError as e:
             # The vias are already on the board and work without the group.
             result.group_error = str(e)
@@ -145,19 +181,22 @@ class ViaManager:
 
     def list_groups(self) -> list[ViaGroupInfo]:
         board = self._get_board()
-        via_nets = {v.proto.id.value: v.proto.net.name for v in board.get_vias()}
+        vias = {v.id.value: v for v in board.get_vias()}
         infos = []
         for group in read_groups(board):
             name = group.name
             if not self.is_own_group(name):
                 continue
-            via_ids = [i.value for i in group.items if i.value in via_nets]
+            via_ids = [i.value for i in group.items if i.value in vias]
+            first = vias[via_ids[0]] if via_ids else None
             infos.append(ViaGroupInfo(
                 group_id=group.id.value,
                 name=name,
-                net_name=via_nets[via_ids[0]] if via_ids else "",
+                net_name=first.net.name if first else "",
                 via_ids=via_ids,
                 created_timestamp=self.parse_group_timestamp(name),
+                copper_diameter=first.diameter if first else 0,
+                drill_diameter=first.drill_diameter if first else 0,
             ))
         infos.sort(key=lambda i: i.created_timestamp, reverse=True)
         return infos
@@ -168,10 +207,13 @@ class ViaManager:
                 return info
         raise GroupNotFoundError("That group is no longer on the board.")
 
-    def highlight_group(self, group_id: str) -> None:
-        """Selects the group's vias in the editor, so they are easy to see."""
-        BoardWriter(self._get_board(), self.LABEL).select_only(self._current(group_id).via_ids)
+    def highlight_group(self, group_id: str) -> list[XY]:
+        """Selects the group's vias in the editor, so they are easy to see. Returns where they are."""
+        via_ids = set(self._current(group_id).via_ids)
+        board = self._get_board()
+        BoardWriter(board, self.LABEL).select_only(list(via_ids))
         self._highlighted = True
+        return [(v.position.x, v.position.y) for v in board.get_vias() if v.id.value in via_ids]
 
     def clear_highlight(self) -> None:
         if self._highlighted:

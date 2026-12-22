@@ -12,6 +12,7 @@ import { Option, Segmented } from '../../shared/segmented';
 import { Split } from '../../shared/split';
 import { ToolPage } from '../../shared/tool-page';
 import { stepsOf } from './artwork';
+import { Clash, clashWarnings, fineWarning } from './checks';
 import { labelFor, pinTextSize, rowOf, Side as RowSide, titleOf } from './connector';
 import { boundsOfAll, Box, boxOf, follow, Item, newId, Pose, resolve, Text, text } from './design';
 import { Drawing, Part } from './drawing';
@@ -33,8 +34,15 @@ interface Opened {
   folder: string;
   fonts: string[];
   templates: Template[];
+  /** Those kept for every project. */
+  shared: Template[];
   grid: { step: number; own: number[] };
+  /** The board file, or '' if it has not been saved. */
+  path: string;
+  draft: Draft | null;
 }
+
+type Scope = 'project' | 'all';
 
 /** The KiCad label that belongs to a design, and where it was the last time it was read. */
 interface Placed {
@@ -42,7 +50,19 @@ interface Placed {
   pose: Pose;
 }
 
+/** A label that was not placed, kept in case the window closes. */
+interface Draft {
+  items: readonly Item[];
+  origin: Point;
+  back: boolean;
+  reference: string;
+  /** The one that was being changed, if it was already on the board. */
+  label: Placed | null;
+}
+
 const ID = 'label-editor';
+const CHECK_MS = 300;
+const KEEP_MS = 500;
 
 @Component({
   selector: 'app-label-editor',
@@ -66,7 +86,17 @@ export class LabelEditor {
   private boardKey = '';
 
   protected readonly folder = signal('');
-  protected readonly templates = signal<Template[]>([]);
+  private readonly ownTemplates = signal<Template[]>([]);
+  private readonly sharedTemplates = signal<Template[]>([]);
+  protected readonly templates = computed(() => [
+    ...this.ownTemplates().map((template) => ({ ...template, shared: false })),
+    ...this.sharedTemplates().map((template) => ({ ...template, shared: true })),
+  ]);
+  protected readonly scopes: Option<Scope>[] = [
+    { value: 'project', label: 'This project' },
+    { value: 'all', label: 'All projects' },
+  ];
+  protected readonly scope = linkedSignal<Scope>(() => (this.folder() ? 'project' : 'all'));
   protected readonly templateName = signal('');
   protected readonly deleting = signal('');
   protected readonly saveError = signal('');
@@ -80,7 +110,43 @@ export class LabelEditor {
       return { template, steps, bounds, viewBox: `${x0} ${y0} ${x1 - x0} ${y1 - y0}` };
     }),
   );
-  protected readonly nameIsTaken = computed(() => this.templates().some((t) => t.name === this.templateName().trim()));
+  /** The one that would be replaced when saving. */
+  protected readonly namesake = computed(() => {
+    const templates = this.scope() === 'all' ? this.sharedTemplates() : this.ownTemplates();
+    return templates.find((t) => t.name === this.templateName().trim());
+  });
+
+  private readonly clash = signal<{ key: string; found: Clash } | null>(null);
+  private readonly drawn = computed(() => {
+    const { origin, back } = this.editor.design();
+    return { steps: this.editor.steps().map(({ item, ...step }) => step), origin, back };
+  });
+  private readonly drawnKey = computed(() => JSON.stringify(this.drawn()));
+  /** Hidden while the label changes: it would stay behind. */
+  protected readonly clashMark = computed(() => {
+    const clash = this.clash();
+    return clash?.key === this.drawnKey() ? clash.found.mark : '';
+  });
+  protected readonly warnings = computed(() => {
+    const clash = this.clash();
+    return [
+      this.editor.crowded().size ? 'Some texts do not fit: they are marked in orange.' : '',
+      ...(clash ? clashWarnings(clash.found) : []),
+      fineWarning(this.editor.items()),
+    ].filter(Boolean);
+  });
+
+  private readonly path = signal('');
+  /** Label left without placing the last time this board was open. */
+  protected readonly offer = signal<Draft | null>(null);
+  protected readonly offerTexts = computed(() => wordsIn(this.offer()?.items ?? []));
+  /** An offer that was not answered is still kept once there is nothing newer. */
+  private readonly draft = computed((): Draft | null => {
+    if (!this.editor.pending()) return this.offer();
+    const { items, origin, back, reference } = this.editor.design();
+    return { items, origin, back, reference, label: this.current() };
+  });
+  private kept = '';
 
   protected readonly selectedPart = computed(() => {
     const ids = this.selectedIds();
@@ -120,17 +186,22 @@ export class LabelEditor {
   );
 
   protected readonly loader = boardLoader(async () => {
-    const { folder, fonts, templates, grid } = await this.bridge.call<Opened>(ID, 'open');
+    const { folder, fonts, templates, shared, grid, path, draft } = await this.bridge.call<Opened>(ID, 'open');
     await this.draw();
     this.folder.set(folder);
     this.editor.fonts.set(fonts);
     this.editor.step.set(grid.step);
     this.editor.ownSteps.set(grid.own);
-    this.templates.set(templates);
+    this.ownTemplates.set(templates);
+    this.sharedTemplates.set(shared);
     this.saveError.set('');
     const key = this.kicad.key();
     if (key === this.boardKey) return;
+    this.keepDraft();
     this.boardKey = key;
+    this.kept = JSON.stringify(draft);
+    this.path.set(path);
+    this.offer.set(draft);
     this.placed.set(new Map());
     // The drawing is kept, but it is no longer the label that was on the other board.
     const [x0, y0, x1, y1] = this.frame();
@@ -161,6 +232,24 @@ export class LabelEditor {
         if (id) this.remove(id);
       });
     });
+    effect((onCleanup) => {
+      this.drawnKey();
+      this.board();
+      this.current();
+      if (this.busy() || !this.loader.ready()) return;
+      if (!this.editor.items().length) {
+        this.clash.set(null);
+        return;
+      }
+      const timer = setTimeout(() => void this.check(), CHECK_MS);
+      onCleanup(() => clearTimeout(timer));
+    });
+    effect((onCleanup) => {
+      this.draft();
+      const timer = setTimeout(() => this.keepDraft(), KEEP_MS);
+      onCleanup(() => clearTimeout(timer));
+    });
+    inject(DestroyRef).onDestroy(() => this.keepDraft());
     effect((onCleanup) => {
       const texts = this.templates().flatMap((t) => textsOf(t.items));
       const load = () => this.editor.letters.load(texts).catch(() => (timer = setTimeout(load, 1000)));
@@ -225,6 +314,18 @@ export class LabelEditor {
     });
   }
 
+  protected restore(): void {
+    const { items, origin, back, reference, label } = this.offer()!;
+    this.leave(() => {
+      this.offer.set(null);
+      this.editor.load(items, origin, reference, back);
+      if (label) this.remember(this.editor.design().key, label);
+      // The label may have been moved or deleted since then.
+      this.show(this.board());
+      this.look();
+    });
+  }
+
   protected remove(id: string): void {
     void this.job.run('Deleting the label...', async (job) => {
       await this.bridge.call(ID, 'remove', { label: id }, job);
@@ -259,14 +360,12 @@ export class LabelEditor {
   protected place(): void {
     void this.job.run(this.current() ? 'Updating the label...' : 'Placing the label...', async (job) => {
       const updated = await this.write(job, true);
-      const crowded = this.editor.crowded().size;
+      await this.check();
+      const warnings = this.warnings();
       return {
         title: updated ? 'Label updated' : 'Label placed',
-        detail: [
-          crowded ? 'Some texts do not fit: they are marked in orange.' : '',
-          'In KiCad it moves as one piece. Press Ctrl+Z there to undo.',
-        ].filter(Boolean).join('\n'),
-        tone: crowded ? 'warn' : 'ok',
+        detail: [...warnings, 'In KiCad it moves as one piece. Press Ctrl+Z there to undo.'].join('\n'),
+        tone: warnings.length ? 'warn' : 'ok',
       };
     });
   }
@@ -293,17 +392,23 @@ export class LabelEditor {
     const name = this.templateName().trim();
     if (!name || !this.editor.items().length) return;
     const items = this.editor.items();
-    const known = this.templates().find((t) => t.name === name);
-    void this.save(
-      known
-        ? this.templates().map((t) => (t === known ? { ...t, items } : t))
-        : [...this.templates(), { id: newId(), name, items }],
-    );
+    const known = this.namesake();
+    const template = { id: known?.id ?? newId(), name, items };
+    if (this.scope() === 'all') {
+      void this.saving(async () => this.sharedTemplates.set(await this.bridge.call<Template[]>(ID, 'share', { template })));
+      return;
+    }
+    const templates = this.ownTemplates();
+    void this.save(known ? templates.map((t) => (t === known ? template : t)) : [...templates, template]);
   }
 
-  protected deleteTemplate(template: Template): void {
+  protected deleteTemplate({ id, shared }: Template & { shared: boolean }): void {
     this.deleting.set('');
-    void this.save(this.templates().filter((t) => t !== template));
+    if (shared) {
+      void this.saving(async () => this.sharedTemplates.set(await this.bridge.call<Template[]>(ID, 'unshare', { template: id })));
+    } else {
+      void this.save(this.ownTemplates().filter((t) => t.id !== id));
+    }
   }
 
   protected valueOf(event: Event): string {
@@ -314,14 +419,37 @@ export class LabelEditor {
     (event.target as HTMLElement).blur();
   }
 
-  private async save(templates: Template[]): Promise<void> {
-    try {
+  private save(templates: Template[]): Promise<void> {
+    return this.saving(async () => {
       await this.bridge.call(ID, 'save', { folder: this.folder(), templates });
-      this.templates.set(templates);
+      this.ownTemplates.set(templates);
+    });
+  }
+
+  private async saving(work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
       this.saveError.set('');
     } catch (error) {
       this.saveError.set(messageOf(error));
     }
+  }
+
+  private async check(): Promise<void> {
+    const key = this.drawnKey();
+    const args = { ...this.drawn(), own: this.current()?.id ?? '' };
+    // It is only a warning: if KiCad does not answer, the next change asks again.
+    const found = await this.bridge.call<Clash>(ID, 'check', args).catch(() => null);
+    if (key === this.drawnKey()) this.clash.set(found && { key, found });
+  }
+
+  private keepDraft(): void {
+    const path = this.path();
+    const draft = this.draft();
+    const content = JSON.stringify(draft);
+    if (!path || content === this.kept) return;
+    this.kept = content;
+    this.bridge.call(ID, 'keep_draft', { path, draft }).catch(() => (this.kept = ''));
   }
 
   /** Switches to another design. The one left goes to the board first, unless `replaces` says it is not needed. */
@@ -354,10 +482,9 @@ export class LabelEditor {
     // If the label moved in KiCad, it is updated where it is now.
     if (this.current()) await this.draw();
     await editor.letters.load(editor.texts());
-    const { key, origin, back } = editor.design();
+    const { key } = editor.design();
     const settle = editor.settleLater();
-    const steps = editor.steps().map(({ item, ...step }) => step);
-    const args = { steps, items: editor.items(), origin, back, replace: this.current()?.id ?? '', select };
+    const args = { ...this.drawn(), items: editor.items(), replace: this.current()?.id ?? '', select };
     const { id, updated } = await this.bridge.call<{ id: string; updated: boolean }>(ID, 'place', args, job);
     settle();
     const board = await this.bridge.call<Drawing>(ID, 'drawing');
@@ -424,7 +551,11 @@ export class LabelEditor {
 }
 
 function wordsOf(part: Part | null): string {
-  return textsOf(part?.label?.items ?? []).map((t) => t.text.trim()).filter(Boolean).join(', ');
+  return wordsIn(part?.label?.items ?? []);
+}
+
+function wordsIn(items: readonly Item[]): string {
+  return textsOf(items).map((t) => t.text.trim()).filter(Boolean).join(', ');
 }
 
 function textsOf(items: readonly Item[]): Text[] {

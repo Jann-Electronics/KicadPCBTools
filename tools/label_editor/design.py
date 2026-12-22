@@ -14,6 +14,7 @@ ITEMS = {
              "look": str, "margin": float},
 }
 FIT = {"text": str, "margin": float}
+POSE = {"x": float, "y": float, "angle": float, "back": bool}
 OPTIONAL = {"fit", "group", "turned"}
 CHOICES = {"fill": ("solid", "hatch", "outline", "cut"), "look": ("boxed", "cut", "plain")}
 
@@ -50,6 +51,22 @@ def _check_item(item) -> dict:
 
 def _is_point(point) -> bool:
     return isinstance(point, list) and len(point) == 2 and all(is_number(v) for v in point)
+
+
+def check_draft(data) -> dict | None:
+    """A label that was not placed, or None if it cannot be read."""
+    try:
+        draft = check_fields(
+            data, {"items": list, "origin": list, "back": bool, "reference": str, "label": dict}, "a draft", {"label"}
+        )
+        if not _is_point(draft["origin"]):
+            return None
+        if draft["label"] is not None:
+            draft["label"] = check_fields(draft["label"], {"id": str, "pose": dict}, "a draft")
+            draft["label"]["pose"] = check_fields(draft["label"]["pose"], POSE, "a draft")
+        return {**draft, "items": check_items(draft["items"])}
+    except ValueError:
+        return None
 
 
 def read_templates(folder: str) -> list[dict]:

@@ -126,13 +126,16 @@ Each point below is a decision that should not be reverted without reading why i
 - The grid step and the steps the user adds are kept in the plugin settings, not in the project.
 - While dragging, the center snaps to pads closer than 5 mm, to the center of their component and to the other labels, even off the grid.
 - One label is edited at a time. When you switch to another, the one you leave is saved to the board on its own. An untouched template is replaced by the next one. Deleting every item deletes the label from the board. A label copied whole from the board is pasted as another label; a part of it, into the one being edited.
-- Templates are kept in `label_templates.json`, next to the project. Changing one does not change labels already placed, and a label does not follow its connector.
+- Templates are kept in `label_templates.json`, next to the project or, for all projects, in the plugin settings folder. Changing one does not change labels already placed, and a label does not follow its connector.
+- What the label runs into is found with exact shapes, in `collisions.py`: pads with an opening in the solder mask on that side, all visible silkscreen, and the edge of the board. It only warns: placing over something can be on purpose. Vias are not checked: most are covered with solder mask, and the ones that follow the board rules do not say which it is.
+- 0.15 mm lines and 0.8 mm texts are common limits, not a rule. They are shown as a warning.
+- A label that was not placed is kept in the plugin settings, by board file, for the last 10 boards. It is offered and not opened by itself, because the board may have changed. A board that was never saved has no file to tell it apart, so nothing is kept.
 
 ## Detach Silkscreen
 
 - The silkscreen is deleted by sending the footprint again without it. `DeleteItems` answers OK but leaves part of it inside the footprint.
 - Sending a footprint again loses its inner groups. The DRC result does not change.
-- It also empties hatched fills and deletes dimensions, and the API does not say that they are there. Detach Silkscreen and Toggle References skip those components; Pad Rounding only warns. Label Editor does not check it yet.
+- It also empties hatched fills and deletes dimensions, and the API does not say that they are there. Detach Silkscreen and Toggle References skip those components; Pad Rounding only warns. Label Editor is not affected: it only writes its own labels.
 - Sending only the reference instead of the footprint does not work: KiCad 10.0.9 refuses a field, and with its text it answers OK but changes nothing.
 - Text boxes and barcodes are not copied: the API does not give the border or margins of a text box.
 - The groups go in a second commit, as in the via tools. They are optional and off at first, because a group makes it harder to edit one drawing.

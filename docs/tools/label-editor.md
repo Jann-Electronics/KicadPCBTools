@@ -23,13 +23,25 @@ Draws silkscreen labels with exact sizes: shapes, text and text cut out of a fil
 
 Front and Back, or F, move the whole label to the other side. The design is mirrored so every item stays beside its pad, and the texts still read right.
 
+## Warnings
+
+The editor checks the label while you draw. It never stops you from placing it.
+
+- **Pads:** silkscreen over a pad is not printed. The components are named and the overlap is marked in red.
+- **Other silkscreen:** drawings, references, loose texts and other labels.
+- **Edge:** the part that is outside the board.
+- **Small details:** lines under 0.15 mm and texts under 0.8 mm. These are common limits; your manufacturer may have others.
+
+Vias are not checked, even if they are not covered with solder mask.
+
 ## Templates
 
-Save a design as a template to use it again in the same project with other texts. Templates are saved next to the project in `label_templates.json`. Changing a template does not change labels already placed.
+Save a design as a template to use it again with other texts. Choose if it is kept for this project, next to it in `label_templates.json`, or for all your projects. Changing a template does not change labels already placed.
 
 ## Good to know
 
 - Each label is one footprint with only silkscreen, left out of the BOM and the Pick and Place. It moves as one piece and one Ctrl+Z undoes it.
 - Select a placed label in KiCad to edit it again. The design is stored inside it, so it survives turning, flipping and saving.
+- If you close the window without placing a label, it is offered the next time you open the editor on that board. The board has to be saved in KiCad.
 - A label does not follow its connector if you move the connector.
 - If a font is not installed, KiCad uses another one. The editor warns about it.

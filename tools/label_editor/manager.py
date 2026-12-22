@@ -1,6 +1,6 @@
 """Draws the background board and places the labels."""
 import shapely
-from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, FootprintInstance
+from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, Field, FootprintInstance
 from kipy.proto.common.types import KIID
 
 from host.errors import UserError
@@ -11,10 +11,11 @@ from pcb.geometry import nm_to_mm
 from pcb.items import create_items
 from pcb.outline import bounds_mm, read_edges, svg_path
 from pcb.pads import draw_pad, pads_in
-from pcb.silkscreen import BACK, FRONT, draw_groups, graphics_in, read_loose
+from pcb.silkscreen import BACK, FRONT, draw_items, graphics_in, read_loose, side_strokes, straighten
 
 from . import label, lettering
 from .artwork import compose
+from .collisions import Obstacles
 from .design import check_items
 
 
@@ -22,16 +23,18 @@ class LabelManager:
     def __init__(self, get_board):
         """get_board returns the board open now; it is requested again on each operation."""
         self._get_board = get_board
+        self._obstacles: Obstacles | None = None
 
     def read_drawing(self) -> dict:
         board = self._get_board()
         footprints = read_footprints(board)
         edges = read_edges(board, footprints)
         groups = [_silk_of(fp) for fp in footprints]
-        *drawn, loose = draw_groups(board, [*groups, _visible(read_loose(board))])
+        *drawn, loose = draw_items(board, [*groups, _visible(read_loose(board))])
+        self._obstacles = Obstacles(board, footprints, drawn, loose, edges)
         return {
-            "parts": [self._part(fp, silk, strokes) for fp, silk, strokes in zip(footprints, groups, drawn)],
-            "loose": loose,
+            "parts": [self._part(fp, silk, side_strokes(items)) for fp, silk, items in zip(footprints, groups, drawn)],
+            "loose": side_strokes(loose),
             "outline": svg_path(edges),
             "bounds": bounds_mm(edges),
         }
@@ -46,13 +49,23 @@ class LabelManager:
             for t in lettering.letter(self._get_board(), texts)
         ]
 
+    def check(self, steps: list[dict], origin: list[float], back: bool, own: str) -> dict:
+        """What the label would run into where it is now, as of the last read_drawing. 'own' is as in 'replace'."""
+        if self._obstacles is None:
+            self.read_drawing()
+        return self._obstacles.check(self._compose(self._get_board(), steps), origin, back, own)
+
+    @staticmethod
+    def _compose(board, steps: list[dict]) -> list:
+        texts = lettering.letter(board, [s for s in steps if s["kind"] == "text"])
+        return compose(steps, [t.shape for t in texts])
+
     def place(
         self, steps: list[dict], items: list[dict], origin: list[float], back: bool, replace: str, select: bool = True
     ) -> dict:
         """'replace' is the id of the label being edited, or ''."""
         board = self._get_board()
-        texts = lettering.letter(board, [s for s in steps if s["kind"] == "text"])
-        art = compose(steps, [t.shape for t in texts])
+        art = self._compose(board, steps)
         if not art:
             raise UserError("There is nothing to print. What you cut out needs a filled shape behind it.")
         footprint = label.build(art, check_items(items), origin, back)
@@ -112,10 +125,24 @@ def _visible(graphics: list) -> list:
 
 def _silk_of(footprint: FootprintInstance) -> list:
     # ${REFERENCE} and ${VALUE} only resolve inside the component.
-    return [
+    graphics = [
         g for g in _visible(graphics_in(footprint.definition.items))
         if not (isinstance(g, BoardText) and "${" in g.text.text)
     ]
+    graphics += [f.text for f in _fields_of(footprint) if f.visible and f.text.layer in (FRONT, BACK)]
+    for graphic in graphics:
+        straighten(graphic)
+    return graphics
+
+
+def _fields_of(footprint: FootprintInstance) -> list[Field]:
+    """The reference, the value and those added by the user."""
+    fields = [footprint.reference_field, footprint.value_field]
+    for item in footprint.definition.items:
+        field = Field()
+        if item.Unpack(field):
+            fields.append(field)
+    return fields
 
 
 def _bounds(graphics: list) -> list[float] | None:

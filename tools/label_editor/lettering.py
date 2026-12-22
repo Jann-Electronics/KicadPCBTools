@@ -54,9 +54,12 @@ def _text(spec: dict, content: str) -> Text:
 
 
 def _geometry(shapes) -> BaseGeometry:
+    return shapely.transform(letters_area(shapes), lambda xy: xy / MM_TO_NM)
+
+
+def letters_area(shapes) -> BaseGeometry:
+    """Area of what KiCad answers for a text, in nm."""
     # KiCad gives the letters of a normal font as unfilled polygons, and its own as strokes.
     parts = [polyset_area(s.polygon) if s.HasField("polygon") else copper_geometry(s) for s in shapes]
     parts = [p for p in parts if p is not None]
-    if not parts:
-        return Polygon()
-    return shapely.transform(areas_only(shapely.union_all(parts)), lambda xy: xy / MM_TO_NM)
+    return areas_only(shapely.union_all(parts)) if parts else Polygon()

@@ -157,6 +157,22 @@ def footprint_items(footprints) -> dict[str, list]:
 
 # --- reader --------------------------------------------------------------------
 
+def pad_shapes(board, pad_ids: list, layer: int) -> dict[str, BaseGeometry]:
+    """Exact shape of some pads on a layer, keyed by pad id."""
+    if not pad_ids:
+        return {}
+    cmd = board_commands_pb2.GetPadShapeAsPolygon()
+    cmd.board.CopyFrom(board.document)
+    cmd.layer = layer
+    cmd.pads.extend(pad_ids)
+    response = board.client.send(cmd, board_commands_pb2.PadShapeAsPolygonResponse)
+    areas = {
+        pad_id.value: make_polygon(polyline_points(polygon.outline), [polyline_points(h) for h in polygon.holes])
+        for pad_id, polygon in zip(response.pads, response.polygons)
+    }
+    return {pad_id: area for pad_id, area in areas.items() if not area.is_empty}
+
+
 class BoardReader:
 
     def __init__(self, board):
@@ -283,15 +299,8 @@ class BoardReader:
                     by_layer.setdefault(layer, []).append(pad.proto.id)
         parts: dict[str, list] = {}
         for layer, ids in by_layer.items():
-            cmd = board_commands_pb2.GetPadShapeAsPolygon()
-            cmd.board.CopyFrom(self.board.document)
-            cmd.layer = layer
-            cmd.pads.extend(ids)
-            response = self.board.client.send(cmd, board_commands_pb2.PadShapeAsPolygonResponse)
-            for pad_id, polygon in zip(response.pads, response.polygons):
-                area = make_polygon(polyline_points(polygon.outline), [polyline_points(h) for h in polygon.holes])
-                if not area.is_empty:
-                    parts.setdefault(pad_id.value, []).append(area)
+            for pad_id, area in pad_shapes(self.board, ids, layer).items():
+                parts.setdefault(pad_id, []).append(area)
         return {k: (v[0] if len(v) == 1 else shapely.union_all(v)) for k, v in parts.items()}
 
     def _add_tracks(self, snapshot: BoardSnapshot, tracks) -> None:

@@ -5,16 +5,18 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import shapely
-from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, Field
-from shapely.geometry import box
+from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, Field, FootprintInstance, Pad
+from shapely.geometry import LineString, box
 
 from host.errors import UserError
 from host.session import Settings
-from tools.label_editor import label
+from tools.label_editor import collisions, label
 from tools.label_editor.artwork import compose
-from tools.label_editor.design import FILENAME, check_items, read_templates, write_templates
+from tools.label_editor.design import FILENAME, check_draft, check_items, read_templates, write_templates
+from tools.label_editor.manager import _silk_of
 from tools.label_editor.tool import LabelEditorTool
 
 SQUARE = [[0, 0], [10, 0], [10, 4], [0, 4]]
@@ -73,6 +75,71 @@ class Grid(unittest.TestCase):
             self.assertEqual((saved["labelGrid"], saved["labelGrids"]), (1, [0.2, 3]))
 
 
+def line(x0, x1, y, layer=BoardLayer.BL_F_SilkS):
+    drawing = BoardGraphicShape(layer=layer)
+    segment = drawing.shape.segment
+    segment.start.x_nm, segment.end.x_nm = int(x0 * 1e6), int(x1 * 1e6)
+    segment.start.y_nm = segment.end.y_nm = int(y * 1e6)
+    drawing.shape.attributes.stroke.width.value_nm = 200_000
+    return drawing, [drawing.shape]
+
+
+class Collisions(unittest.TestCase):
+    """A board from 0 to 50 by 30 mm, with a pad of J1 from 10 to 12 on X and Y."""
+
+    def setUp(self):
+        j1 = FootprintInstance()
+        j1.id.value = "j1"
+        j1.reference_field.text.text.text = "J1"
+        pad = Pad()
+        pad.id.value = "pad"
+        pad.pad_stack.layers.append(BoardLayer.BL_F_Mask)
+        j1.definition.items.add().Pack(pad)
+        self.made = label.build([box(0, 0, 4, 2)], [RECT], [30, 10], False)
+        self.made.id.value = "made"
+        self.edges = [LineString([(0, 0), (50e6, 0), (50e6, 30e6), (0, 30e6), (0, 0)])]
+        self.footprints = [j1, self.made]
+        self.silk = [[line(9, 13, 14), line(9, 13, 20, BoardLayer.BL_B_SilkS)], [line(30, 34, 11)]]
+        self.loose = [line(20, 24, 25)]
+
+    def check(self, *corners, back=False, own=""):
+        copper = {"pad": box(10e6, 10e6, 12e6, 12e6)}
+        with mock.patch.object(collisions, "pad_shapes", lambda _board, ids, _layer: copper if ids else {}):
+            obstacles = collisions.Obstacles(None, self.footprints, self.silk, self.loose, self.edges)
+            x0, y0, x1, y1 = corners
+            return obstacles.check([box(0, 0, x1 - x0, y1 - y0)], [x0, y0], back, own)
+
+    def test_a_free_place_has_nothing_to_say(self):
+        self.assertEqual(self.check(15, 2, 20, 5), {
+            "pads": [], "silk": [], "label": False, "loose": False, "outside": False, "openEdge": False, "mark": ""})
+
+    def test_it_names_what_is_below_and_marks_only_that(self):
+        found = self.check(11, 9, 13, 14)
+        self.assertEqual((found["pads"], found["silk"]), (["J1"], ["J1"]))
+        self.assertIn("12.0000 10.0000", found["mark"])
+        self.assertNotIn("9.0000 ", found["mark"])
+        self.assertTrue(self.check(20, 24, 22, 26)["loose"])
+
+    def test_touching_is_not_covering(self):
+        self.assertEqual(self.check(12, 10, 14, 12)["pads"], [])
+
+    def test_the_label_being_edited_does_not_run_into_itself(self):
+        self.assertTrue(self.check(30, 10, 34, 12)["label"])
+        self.assertFalse(self.check(30, 10, 34, 12, own="made")["label"])
+
+    def test_the_back_is_seen_mirrored_and_has_its_own_silkscreen(self):
+        found = self.check(-13, 9, -9, 21, back=True)
+        self.assertEqual((found["pads"], found["silk"], found["outside"]), ([], ["J1"], False))
+
+    def test_it_says_what_is_outside_and_when_the_edge_is_open(self):
+        self.assertTrue(self.check(48, 2, 52, 4)["outside"])
+        self.edges = [LineString([(0, 0), (50e6, 0)])]
+        found = self.check(48, 2, 52, 4)
+        self.assertEqual((found["outside"], found["openEdge"]), (False, True))
+        self.edges = []
+        self.assertFalse(self.check(48, 2, 52, 4)["openEdge"])
+
+
 class Label(unittest.TestCase):
     ART = [box(0, 0, 4, 2).difference(box(1, 0.5, 2, 1.5))]
 
@@ -107,6 +174,72 @@ class Label(unittest.TestCase):
             field.text.text.text = text
             footprint.definition.items[0].Pack(field)
             self.assertIsNone(label.read(footprint), text)
+
+
+class Background(unittest.TestCase):
+    def test_component_texts_are_seen_as_kicad_draws_them(self):
+        footprint = FootprintInstance()
+        text = BoardText(layer=BoardLayer.BL_F_SilkS)
+        text.text.text = "USB"
+        text.text.attributes.visible = text.text.attributes.keep_upright = True
+        text.text.attributes.angle.value_degrees = 180
+        footprint.definition.items.add().Pack(text)
+        for field, name, visible in ((footprint.reference_field, "J1", True), (footprint.value_field, "Conn", False)):
+            field.visible = visible
+            field.text.layer = BoardLayer.BL_F_SilkS
+            field.text.text.text = name
+        drawn = [(t.text.text, t.text.attributes.angle.value_degrees) for t in _silk_of(footprint)]
+        self.assertEqual(drawn, [("USB", 0), ("J1", 0)])
+
+
+class Kept(unittest.TestCase):
+    """What is left in the folder of the plugin."""
+
+    DRAFT = {"items": [RECT], "origin": [1.5, 2], "back": False, "reference": "J1",
+             "label": {"id": "x", "pose": {"x": 1, "y": 2, "angle": 0, "back": False}}}
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = os.path.join(folder.name, "plugin")
+        self.project = os.path.join(folder.name, "project")
+        os.makedirs(self.project)
+
+    def tool(self, file="a.kicad_pcb"):
+        board = SimpleNamespace(name=file, get_project=lambda: SimpleNamespace(path=self.project))
+        host = SimpleNamespace(
+            get_board=lambda: board, kicad=SimpleNamespace(get_plugin_settings_path=lambda _id: self.folder))
+        host.settings = Settings(host)
+        return LabelEditorTool(host)
+
+    def test_a_draft_comes_back_only_on_its_board(self):
+        opened = self.tool().open()
+        self.assertIsNone(opened["draft"])
+        self.tool().keep_draft(opened["path"], self.DRAFT)
+        self.assertEqual(self.tool().open()["draft"], self.DRAFT)
+        self.assertIsNone(self.tool("b.kicad_pcb").open()["draft"])
+        self.tool().keep_draft(opened["path"], None)
+        self.assertIsNone(self.tool().open()["draft"])
+
+    def test_only_the_last_drafts_are_kept(self):
+        tool = self.tool()
+        for n in range(12):
+            tool.keep_draft(f"{n}", self.DRAFT)
+        self.assertEqual(list(Settings(tool.host)["labelDrafts"]), [str(n) for n in range(2, 12)])
+
+    def test_a_damaged_draft_is_ignored(self):
+        self.assertIsNone(check_draft(None))
+        for change in ({"origin": [1]}, {"items": [{}]}, {"label": {"id": "x"}}, {"back": 1}):
+            self.assertIsNone(check_draft({**self.DRAFT, **change}), change)
+
+    def test_templates_for_every_project(self):
+        template = {"id": "t", "name": "Two pins", "items": [RECT]}
+        self.tool().share(template)
+        changed = {**template, "id": "u", "items": [TEXT]}
+        self.assertEqual(self.tool().share(changed), [changed])
+        opened = self.tool().open()
+        self.assertEqual((opened["shared"], opened["templates"]), ([changed], []))
+        self.assertEqual(self.tool().unshare("u"), [])
 
 
 class Design(unittest.TestCase):

@@ -20,6 +20,10 @@ STEPS = [
 ]
 
 
+def square(size):
+    return [{"kind": "area", "add": True, "points": [[0, 0], [size, 0], [size, size], [0, size]]}]
+
+
 class LabelEditor(KiCadTestCase):
     SCRIPT = "pads"
     BOARD = "pads"
@@ -47,6 +51,20 @@ class LabelEditor(KiCadTestCase):
         self.assertEqual((part["label"]["x"], part["label"]["y"]), (21, 24))
         undo(self.kicad)
         self.assertEqual(len(read_footprints(self.board)), before)
+
+    def test_it_warns_about_what_is_below(self):
+        """U1 has a 1 x 0.5 mm pad at 10.2, 8.1; the board goes from 0 to 50 by 30 mm."""
+        check = self.tool.check
+        self.assertEqual(check(square(1), [40, 24], False, "")["mark"], "")
+        self.assertEqual(check(square(1), [10, 8], False, "")["pads"], ["U1"])
+        self.assertTrue(check(square(2), [49, 29], False, "")["outside"])
+        self.assertFalse(check(square(2), [-49, 24], True, "")["outside"])
+        self.assertTrue(check(square(2), [2, 24], True, "")["outside"])
+        uid = self.tool.place(STEPS, ITEMS, [20, 24], False, "")["id"]
+        self.tool.drawing()
+        self.assertTrue(check(STEPS, [20, 24], False, "")["label"])
+        self.assertFalse(check(STEPS, [20, 24], False, uid)["label"])
+        undo(self.kicad)
 
     def test_turning_and_flipping_it_in_kicad_is_seen(self):
         uid = self.tool.place(STEPS, ITEMS, [20, 24], False, "")["id"]

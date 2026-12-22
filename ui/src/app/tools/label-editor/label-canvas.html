@@ -54,6 +54,13 @@
     }
 
     <g class="art" appLabelArt [steps]="editor.steps()" [metricOf]="metricOf" [bounds]="bounds()" />
+    @if (clash()) {
+      <path
+        class="mark clash"
+        [attr.transform]="'translate(' + -design.origin[0] + ' ' + -design.origin[1] + ')'"
+        [attr.d]="clash()"
+      />
+    }
 
     @for (shape of shapes(); track shape.id) {
       <path

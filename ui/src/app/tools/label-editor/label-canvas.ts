@@ -91,6 +91,8 @@ export class LabelCanvas {
   readonly board = input.required<Drawing>();
   readonly zoom = input.required<ZoomView>();
   readonly hidden = input('');
+  /** Where the label runs into something, as path data. */
+  readonly clash = input('');
   /** Click on a label that is already on the board. */
   readonly openLabel = output<Part>();
   readonly removeLabel = output<Part>();

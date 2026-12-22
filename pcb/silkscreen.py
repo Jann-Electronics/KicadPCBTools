@@ -52,17 +52,27 @@ def text_shapes(board, texts: list) -> list:
     return [entry.shapes.shapes for entry in reply.text_with_shapes]
 
 
-def draw_groups(board, groups: list[list]) -> list[dict]:
-    """For each group, its strokes on each side."""
+def draw_items(board, groups: list[list]) -> list[list[tuple]]:
+    """For each group, its items with the shapes KiCad draws them with."""
     texts = [item for group in groups for item in group if isinstance(item, BoardText)]
     shapes_of = {id(item): shapes for item, shapes in zip(texts, text_shapes(board, [t.text for t in texts]))}
-    drawn = []
-    for group in groups:
-        sides = {FRONT: [], BACK: []}
-        for item in group:
-            sides[item.layer].extend([item.shape] if isinstance(item, BoardGraphicShape) else shapes_of[id(item)])
-        drawn.append({"front": strokes(sides[FRONT]), "back": strokes(sides[BACK])})
-    return drawn
+    return [
+        [(item, [item.shape] if isinstance(item, BoardGraphicShape) else shapes_of[id(item)]) for item in group]
+        for group in groups
+    ]
+
+
+def draw_groups(board, groups: list[list]) -> list[dict]:
+    """For each group, its strokes on each side."""
+    return [side_strokes(drawn) for drawn in draw_items(board, groups)]
+
+
+def side_strokes(drawn: list[tuple]) -> dict:
+    """'drawn' is one group of draw_items."""
+    sides = {FRONT: [], BACK: []}
+    for item, shapes in drawn:
+        sides[item.layer].extend(shapes)
+    return {"front": strokes(sides[FRONT]), "back": strokes(sides[BACK])}
 
 
 def strokes(shapes) -> list[dict]:

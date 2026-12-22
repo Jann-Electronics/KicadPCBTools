@@ -62,7 +62,7 @@ class Settings:
     """Window preferences, in the folder KiCad gives each plugin."""
 
     DEFAULTS = {"theme": "kicad", "width": 1180, "height": 800, "panel": 350, "labelGrid": 0.5, "labelGrids": [],
-                "vias": {}, "viaAdvanced": [], "zoneRounding": {}, "groupSilkscreen": False}
+                "vias": {}, "viaAdvanced": [], "zoneRounding": {}, "groupSilkscreen": False, "labelDrafts": {}}
 
     def __init__(self, host: Host):
         self._values = dict(self.DEFAULTS)
@@ -74,6 +74,11 @@ class Settings:
             self._values.update({k: v for k, v in saved.items() if type(v) is type(self.DEFAULTS.get(k))})
         except (ApiError, ConnectionError, OSError, ValueError, AttributeError):
             pass  # Without saved settings the defaults are used.
+
+    @property
+    def folder(self) -> str:
+        """Where the plugin keeps its files, or '' if KiCad does not say. It may not exist yet."""
+        return os.path.dirname(self._path)
 
     def __getitem__(self, key: str):
         return self._values[key]

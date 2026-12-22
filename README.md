@@ -66,7 +66,7 @@ Shows or hides the reference designators of the selected components, or of every
 
 ### Label Editor
 
-Draws silkscreen labels with exact sizes: shapes, text and cut-out text. Select a connector and it starts from its pins, with one text for each net. Templates are saved in the project, and a label can be placed on the front or the back.
+Draws silkscreen labels with exact sizes: shapes, text and cut-out text. Select a connector and it starts from its pins, with one text for each net. It warns if the label covers a pad or other silkscreen. Templates are kept for the project or for all of them, and a label can be placed on the front or the back.
 
 ![Label Editor builds a label from the pins of a 4-pin connector](docs/images/label-editor.png)
 

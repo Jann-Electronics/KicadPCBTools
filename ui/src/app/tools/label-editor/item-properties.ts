@@ -2,6 +2,7 @@ import { Component, inject } from '@angular/core';
 
 import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
+import { FINE_LINE_MM, FINE_TEXT_MM, isFine } from './checks';
 import { Fill, holderOf, Item, Look, Rect } from './design';
 import { Editor } from './editor';
 
@@ -17,6 +18,9 @@ import { Editor } from './editor';
 })
 export class ItemProperties {
   protected readonly editor = inject(Editor);
+  protected readonly isFine = isFine;
+  protected readonly fineLine = FINE_LINE_MM;
+  protected readonly fineText = FINE_TEXT_MM;
   protected readonly names: Record<Item['kind'], string> = { rect: 'Rectangle', poly: 'Polygon', line: 'Line', text: 'Text' };
   protected readonly fills: Option<Fill>[] = [
     { value: 'solid', label: 'Filled' },

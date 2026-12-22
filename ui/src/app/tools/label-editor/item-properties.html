@@ -54,6 +54,9 @@
           [value]="item.size"
           (valueChange)="set(item.id, { size: $event }, 0.3)"
         />
+        @if (isFine(item)) {
+          <p class="hint warn">Many manufacturers ask for {{ fineText }} mm or more.</p>
+        }
         @if (item.look === 'boxed') {
           <app-number-field
             label="Space around"
@@ -83,6 +86,9 @@
           [value]="item.width"
           (valueChange)="set(item.id, { width: $event }, 0.1)"
         />
+        @if (isFine(item)) {
+          <p class="hint warn">Many manufacturers ask for {{ fineLine }} mm or more.</p>
+        }
       }
       @default {
         @if (item.kind === 'rect') {
@@ -137,6 +143,9 @@
             [value]="item.stroke"
             (valueChange)="set(item.id, { stroke: $event }, 0.1)"
           />
+          @if (isFine(item)) {
+            <p class="hint warn">Many manufacturers ask for {{ fineLine }} mm or more.</p>
+          }
         }
       }
     }

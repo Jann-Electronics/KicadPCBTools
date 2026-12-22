@@ -23,6 +23,7 @@
 .mark.crowded { stroke: #ff8a5c; stroke-dasharray: 5 3; }
 .mark.selected { stroke: #2b95ff; stroke-width: 2px; }
 .mark.selected.crowded { stroke: #ff6a2b; }
+.mark.clash { fill: #ff3b4e; stroke: #ff3b4e; }
 
 .handle { fill: var(--kc-bg); stroke: #7cc0ff; stroke-width: 1.5px; }
 .canvas:not(.drawing) .handle { cursor: crosshair; }

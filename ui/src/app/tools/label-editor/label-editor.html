@@ -1,6 +1,19 @@
 <app-tool-page toolId="label-editor" [loader]="loader">
   <app-split>
     <div options (input)="job.dismiss()">
+      @if (offer()) {
+        <section class="group">
+          <h2>Label not placed</h2>
+          <p class="hint">
+            {{ offerTexts() ? 'You left ' + offerTexts() : 'You left a label' }} without placing it on this board.
+          </p>
+          <div class="buttons">
+            <button class="btn small" type="button" [disabled]="busy()" (click)="restore()">Restore it</button>
+            <button class="btn small" type="button" [disabled]="busy()" (click)="offer.set(null)">Discard it</button>
+          </div>
+        </section>
+      }
+
       <section class="group">
         <h2>From KiCad</h2>
         @if (selectedPart(); as part) {
@@ -103,7 +116,12 @@
                     <svg [attr.viewBox]="entry.viewBox" aria-hidden="true">
                       <g appLabelArt [steps]="entry.steps" [metricOf]="metricOf" [bounds]="entry.bounds" />
                     </svg>
-                    <span>{{ entry.template.name }}</span>
+                    <span>
+                      {{ entry.template.name }}
+                      @if (entry.template.shared) {
+                        <span class="hint">All projects</span>
+                      }
+                    </span>
                   </button>
                   <button
                     class="btn small"
@@ -117,12 +135,18 @@
               </li>
             }
           </ul>
-        } @else if (folder()) {
-          <p class="hint">Save a design here to use it again in this project with other texts.</p>
+        } @else {
+          <p class="hint">Save a design here to use it again with other texts.</p>
         }
-        @if (!folder()) {
-          <p class="hint warn">Save the board in KiCad to keep templates in its project.</p>
-        } @else if (editor.items().length) {
+        @if (editor.items().length) {
+          @if (folder()) {
+            <div class="row wide">
+              <span>Keep it for</span>
+              <app-segmented label="Where to keep the template" [options]="scopes" [(value)]="scope" />
+            </div>
+          } @else {
+            <p class="hint">It is kept for all projects. To keep it only in this one, save the board in KiCad first.</p>
+          }
           <form class="save" (submit)="saveTemplate($event)">
             <input
               class="input"
@@ -132,7 +156,7 @@
               [value]="templateName()"
               (input)="templateName.set(valueOf($event))"
             />
-            <button class="btn" type="submit" [disabled]="!templateName().trim()">{{ nameIsTaken() ? 'Replace' : 'Save' }}</button>
+            <button class="btn" type="submit" [disabled]="!templateName().trim()">{{ namesake() ? 'Replace' : 'Save' }}</button>
           </form>
         }
         @if (saveError()) {
@@ -143,7 +167,7 @@
 
     <div preview class="preview">
       <app-label-toolbar />
-      <app-label-canvas [board]="board()" [zoom]="zoom" [hidden]="current()?.id ?? ''" (openLabel)="edit($event, false)" (removeLabel)="remove($event.id)" (pasteLabel)="paste($event)" />
+      <app-label-canvas [board]="board()" [zoom]="zoom" [hidden]="current()?.id ?? ''" [clash]="clashMark()" (openLabel)="edit($event, false)" (removeLabel)="remove($event.id)" (pasteLabel)="paste($event)" />
     </div>
   </app-split>
 
@@ -151,8 +175,13 @@
     <app-job-status [job]="job">
       @if (!editor.items().length) {
         <p>Draw something, or start from a connector or a template.</p>
-      } @else if (editor.crowded().size) {
-        <p class="warn">Some texts do not fit: they are marked in orange.</p>
+      } @else if (warnings().length) {
+        @for (warning of warnings(); track warning) {
+          <p class="warn">{{ warning }}</p>
+        }
+        @if (clashMark()) {
+          <p class="hint">The overlap is marked in red. You can place it anyway.</p>
+        }
       } @else if (current() && editor.pending()) {
         <p>This label has changes. They are saved when you update it or go to another label.</p>
       } @else if (current()) {

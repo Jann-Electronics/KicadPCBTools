@@ -111,6 +111,9 @@ const LARGEST_STEP = 25;
       >
         <app-glyph path="M3 12h18M7 8.500h10V3ZM7 15.500h10V21Z" />
       </button>
+      <button type="button" aria-label="Merge" title="Merge the selected shapes into one, with a single outline" [disabled]="!editor.canMerge()" (click)="merge.emit()">
+        <app-glyph path="M4 4h11v5h5v11H9v-5H4Z" />
+      </button>
       <button type="button" aria-label="Delete" title="Delete (Del)" [disabled]="!editor.selected().length" (click)="editor.remove()">
         <app-glyph path="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" />
       </button>
@@ -159,8 +162,8 @@ const LARGEST_STEP = 25;
     <app-segmented label="Side of the board" title="Side you are looking at. F moves what is selected to the other side" [options]="sides" [value]="editor.design().back" (valueChange)="editor.view($event)" />
   `,
   styles: `
-    :host { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
-    .tools { display: flex; gap: 2px; }
+    :host { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+    .tools { display: flex; gap: 1px; }
     button {
       display: grid;
       place-items: center;
@@ -191,7 +194,7 @@ const LARGEST_STEP = 25;
     }
     .snaps { position: relative; display: flex; align-items: center; gap: 12px; margin-left: auto; }
     .step { display: flex; align-items: center; gap: 8px; }
-    .step :is(.select, .input) { width: 104px; }
+    .step :is(.select, .input) { width: 88px; padding-left: 8px; }
     .hint {
       position: absolute;
       z-index: 2;
@@ -213,6 +216,7 @@ const LARGEST_STEP = 25;
 })
 export class LabelToolbar {
   readonly importSvg = output<void>();
+  readonly merge = output<void>();
   protected readonly editor = inject(Editor);
   protected readonly tools: Entry[] = [
     { name: 'select', label: 'Select and move (V)', glyph: 'M6 4l13 8-6 1.500L10 19Z' },

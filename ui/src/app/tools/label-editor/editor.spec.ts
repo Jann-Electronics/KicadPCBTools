@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
+import { vi } from 'vitest';
 
 import { Bridge } from '../../core/bridge';
-import { art, Item, rect, text } from './design';
+import { art, Item, line, rect, text } from './design';
 import { Editor } from './editor';
 import { contentOf } from './pieces';
 
@@ -50,6 +51,42 @@ describe('Editor', () => {
     editor.add(text({ id: 'c', x: 21, look: 'cut' }));
     editor.groupAll([new Set(['b', 't'])]);
     expect(editor.items().map(({ id }) => id)).toEqual(['a', 'b', 'c', 't']);
+  });
+
+  it('merges shapes into one, and leaves the texts over it', async () => {
+    const call = vi.spyOn(TestBed.inject(Bridge), 'call');
+    call.mockImplementation(async (_tool, command) => (command === 'merge' ? { rings: [[[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5]]], width: 6, height: 2, x: 1, y: 0, heavy: false } : []) as any);
+    add(box('a', 0, { fill: 'outline', stroke: 0.3 }), box('b', 3));
+    editor.select('a');
+    expect(editor.canMerge()).toBe(false);
+    editor.select('a', 'b');
+    await editor.merge();
+    expect(editor.pieces()).toMatchObject([{ items: [{ kind: 'art', name: 'Merged shape', x: 1, width: 6, fill: 'outline', stroke: 0.3 }] }]);
+    expect(editor.pieces()[0].items[0].group).toBeUndefined();
+    editor.undo();
+    expect(keys()).toEqual(['a', 'b']);
+    add(text({ id: 't', x: 20, look: 'plain' }), { ...line([[0, 0], [5, 0]]), id: 'l' });
+    editor.select('l', 'b', 't');
+    expect(editor.canMerge()).toBe(true);
+    editor.select('a', 'b', 't', 'l');
+    await editor.merge();
+    expect(editor.pieces().map(({ items }) => items.map(({ kind }) => kind))).toEqual([['art', 'text']]);
+    expect(editor.selected()).toHaveLength(2);
+    contents();
+  });
+
+  it('merges a part of a group without what cuts it', async () => {
+    const call = vi.spyOn(TestBed.inject(Bridge), 'call');
+    call.mockImplementation(async (_tool, command) => (command === 'merge' ? { rings: [[[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5]]], width: 6, height: 2, x: 1, y: 0, heavy: false } : []) as any);
+    add(box('a', 0), box('b', 3), box('c', 6));
+    editor.selectPieces(['a', 'b', 'c']);
+    editor.group();
+    add(box('d', 0, { width: 1, height: 1, fill: 'cut' }));
+    editor.select('a', 'b', 'd');
+    await editor.merge();
+    expect(call.mock.calls.find(([, command]) => command === 'merge')![2]).toMatchObject({ pieces: [[{ add: true }, { add: true }]] });
+    expect(editor.items().map((item) => ('fill' in item ? [item.kind, item.fill] : []))).toEqual([['art', 'solid'], ['rect', 'solid'], ['rect', 'cut']]);
+    expect(keys()).toHaveLength(1);
   });
 
   it('joins what cuts to the shape behind it, and does not take it apart', () => {

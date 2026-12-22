@@ -11,7 +11,7 @@ from host.errors import UserError
 from tools.label_editor.artwork import compose, has_fine_art
 from tools.label_editor.design import check_items
 from tools.label_editor.tool import LabelEditorTool
-from tools.label_editor.tracing import MANY_POINTS, fill_rings, trace
+from tools.label_editor.tracing import MANY_POINTS, fill_rings, merge, trace
 
 
 def square(x, y, size, clockwise=True):
@@ -81,6 +81,36 @@ class Tracing(unittest.TestCase):
         for rings in ([], [[[0, 0], [1, 1]]], [[[0, 0], [1, 1], ["a", 0]]]):
             with self.assertRaises(ValueError):
                 check_items([{**item, "rings": rings}])
+
+
+class Merging(unittest.TestCase):
+    def merged(self, *pieces):
+        found = merge([[{"rings": [square(*box)], "width": None, "add": add} for add, *box in piece] for piece in pieces])
+        rings = [[[x * found["width"], y * found["height"]] for x, y in ring] for ring in found["rings"]]
+        return round(fill_rings(rings, True).area, 2), len(rings), found["x"], found["y"]
+
+    def test_shapes_become_one_outline(self):
+        self.assertEqual(self.merged([(True, 0, 0, 4)], [(True, 2, 2, 4)]), (28, 1, 3, 3))
+        # Side by side also counts.
+        self.assertEqual(self.merged([(True, 0, 0, 4)], [(True, 4, 0, 4)]), (32, 1, 4, 2))
+
+    def test_lines_are_merged_as_they_are_printed(self):
+        line = lambda *points: [{"rings": [list(points)], "width": 1, "add": True}]
+        found = merge([line([0, 0], [10, 0]), line([0, 0], [5, 5], [10, 0])])
+        # The outside and the triangle inside.
+        self.assertEqual(len(found["rings"]), 2)
+        self.assertAlmostEqual(found["width"], 11, 2)
+        with self.assertRaises(UserError):
+            merge([line([0, 0], [10, 0]), line([0, 2], [10, 2])])
+
+    def test_a_cut_is_a_hole_only_in_its_piece(self):
+        self.assertEqual(self.merged([(True, 0, 0, 4), (False, 1, 1, 2)]), (12, 2, 2, 2))
+        self.assertEqual(self.merged([(True, 0, 0, 4), (False, 1, 1, 2)], [(True, 1, 1, 1)]), (13, 2, 2, 2))
+
+    def test_what_does_not_touch_is_not_merged(self):
+        for pieces in ([[(True, 0, 0, 4)], [(True, 5, 0, 4)]], [[(True, 0, 0, 4), (False, 0, 0, 4)]]):
+            with self.assertRaises(UserError):
+                self.merged(*pieces)
 
 
 class Pasting(unittest.TestCase):

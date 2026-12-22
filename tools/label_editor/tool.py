@@ -9,7 +9,7 @@ from host.tool import Tool, command, poll
 from .design import check_cut, check_draft, read_templates, write_templates
 from .fonts import installed_fonts
 from .manager import LabelManager
-from .tracing import trace
+from .tracing import merge, trace
 
 
 DRAFTS_KEPT = 10
@@ -105,6 +105,10 @@ class LabelEditorTool(Tool):
     @command
     def trace(self, shapes: list[dict]) -> dict:
         return trace(shapes)
+
+    @command
+    def merge(self, pieces: list[list[dict]]) -> dict:
+        return merge(pieces)
 
     @command
     def check(self, drawings: list[dict], own: list[str]) -> dict:

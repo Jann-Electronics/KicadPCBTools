@@ -111,6 +111,7 @@ export class LabelCanvas {
   /** Where what is selected runs into something, as path data. */
   readonly clash = input('');
   readonly importSvg = output<Importing>();
+  readonly merge = output<void>();
 
   protected readonly editor = inject(Editor);
   protected readonly edit = inject(SpotEdit);
@@ -1094,14 +1095,22 @@ export class LabelCanvas {
         { label: 'Mirror vertically', hint: 'Shift+V', disabled: !editor.canMirror(), run: () => editor.mirror('y') },
       ],
       [
-        ...(editor.canGroup() ? [{ label: 'Group', hint: 'Ctrl+G', run: () => editor.group() }] : []),
-        ...(editor.canUngroup() ? [{ label: 'Ungroup', hint: 'Ctrl+Shift+G', run: () => editor.ungroup() }] : []),
+        ...this.joinMenu(),
         { label: 'Copy', hint: 'Ctrl+C', run: () => editor.copy() },
         { label: 'Duplicate', hint: 'Ctrl+D', run: () => editor.duplicate() },
         ...(editor.canReorder() && !isShort ? order : []),
         { label: `Move to the ${editor.design().back ? 'front' : 'back'}`, hint: 'F', run: () => editor.flip() },
       ],
       [{ label: 'Delete', hint: 'Del', danger: true, run: () => editor.remove() }],
+    ];
+  }
+
+  private joinMenu(): MenuEntry[] {
+    const { editor } = this;
+    return [
+      ...(editor.canGroup() ? [{ label: 'Group', hint: 'Ctrl+G', run: () => editor.group() }] : []),
+      ...(editor.canUngroup() ? [{ label: 'Ungroup', hint: 'Ctrl+Shift+G', run: () => editor.ungroup() }] : []),
+      ...(editor.canMerge() ? [{ label: 'Merge into one shape', run: () => this.merge.emit() }] : []),
     ];
   }
 
@@ -1112,6 +1121,8 @@ export class LabelCanvas {
       if (at) this.draw(at);
     };
     return [
+      // A click between thin lines misses them.
+      this.joinMenu(),
       [{ label: 'Paste', hint: 'Ctrl+V', run: () => void this.pasteLast(at) }],
       [
         { label: 'Text here', hint: 'T', run: add('text') },

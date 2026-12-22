@@ -201,8 +201,8 @@
     </div>
 
     <div preview class="preview" (pointerdown)="job.dismiss()" (keydown)="job.dismiss()">
-      <app-label-toolbar (importSvg)="importSvg({ at: null })" />
-      <app-label-canvas [zoom]="zoom" [clash]="clashMark()" (importSvg)="importSvg($event)" />
+      <app-label-toolbar (importSvg)="importSvg({ at: null })" (merge)="merge()" />
+      <app-label-canvas [zoom]="zoom" [clash]="clashMark()" (importSvg)="importSvg($event)" (merge)="merge()" />
     </div>
   </app-split>
 

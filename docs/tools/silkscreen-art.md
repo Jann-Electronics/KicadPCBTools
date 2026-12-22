@@ -14,6 +14,7 @@ Draws labels and other silkscreen art with exact sizes: rectangles, circles, ell
 
 - Everything you draw is a drawing of its own in KiCad: a rectangle, a logo, a text. Click one to change it, right where it is.
 - **Group:** select several and press Ctrl+G to make one drawing of them, which moves together. Double-click an item to change it on its own. Ctrl+Shift+G takes the group apart, and every item stays where it is.
+- **Merge:** the toolbar button makes one shape of the selected ones that touch, with a single outline and the fill of the one behind. What was cut out is a hole in it. Lines are merged with their width, and the result is filled if the one behind is a line. Texts are not merged: they stay over it, in the same drawing. Its corners and sides can no longer be edited, and it can only be taken apart with Ctrl+Z, so group them if you may need them apart.
 - What is cut out of a shape joins that shape by itself, and stays with it when you ungroup: alone it would not print anything. A shape that follows the length of a text joins it too.
 - **Saving:** what is selected is not on the board yet. It is saved when you select something else, click outside it, go back to KiCad or open another tool. The bar at the bottom says if everything is on the board. Each save is one Ctrl+Z in KiCad.
 - Labels and groups made with earlier versions open as one group. Nothing changes on the board until you change it.

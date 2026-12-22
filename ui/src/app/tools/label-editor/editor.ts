@@ -3,12 +3,12 @@ import { computed, effect, inject, Injectable, signal, untracked } from '@angula
 import { Bridge } from '../../core/bridge';
 import { Point } from '../../core/geometry';
 import {
-  addPoint, Around, Art, boundsOf, boundsOfAll, Boxed, boxOf, canRemovePoint, crowded, followsHeight, groupOf, isBoxed, isOutline, Item, mirrorAll, move, newId, pointsOf, removePoint, resolve, rotateAll, round, Text,
+  addPoint, Around, Art, art, boundsOf, boundsOfAll, Boxed, boxOf, canRemovePoint, crowded, followsHeight, groupOf, isBoxed, isOutline, Item, mirrorAll, move, newId, overlap, pathOf, pointsOf, removePoint, resolve, ringsOf, rotateAll, round, Shape, Text,
 } from './design';
 import { History } from './history';
 import { Letters } from './letters';
 import {
-  contentOf, grouped, joinedTo, keyFor, keyOf, measuredFrom, moveOver, partsOf, piecesOf, put, Scene, turnedOver, withCutsJoined, withFreshIds, withInk, without,
+  contentOf, grouped, isInk, joinedTo, keyFor, keyOf, measuredFrom, moveOver, partsOf, piecesOf, put, Scene, turnedOver, withCutsJoined, withFreshIds, withInk, without,
 } from './pieces';
 import { READY_SHAPES } from './ready-shapes';
 import { SvgFile } from './svg-file';
@@ -418,6 +418,58 @@ export class Editor {
     const ids = [...this.selectedIds()];
     this.change(sets.reduce(grouped, this.design()));
     this.select(...ids.flatMap((id) => groupOf(id, this.items())));
+  }
+
+  /** The shapes of each piece that would be merged. Of a part of a group, not what cuts: it also cuts the rest. */
+  private readonly merging = computed(() => {
+    const pieces = this.selectedPieces();
+    const chosen = this.selectedIds();
+    const isWhole = pieces.length > 1 || !!pieces[0]?.items.every((item) => chosen.has(item.id));
+    return pieces.map(({ items }) =>
+      resolve(items, this.letters.metricOf).filter((item): item is Shape => item.kind !== 'text' && (isWhole || (chosen.has(item.id) && isInk(item)))),
+    );
+  });
+  readonly canMerge = computed(() => {
+    const shapes = this.merging().flat();
+    return shapes.length > 1 && shapes.some(isInk);
+  });
+
+  /** Makes one shape of several, with the fill of the one behind. Texts stay over it. Says if it has too much detail. */
+  async merge(): Promise<boolean> {
+    if (!this.canMerge()) return false;
+    const before = this.design();
+    const [pieces, parts] = [this.selectedPieces(), this.merging()];
+    const outlines = parts.filter((shapes) => shapes.length).map((shapes) =>
+      shapes.map((item) => ({
+        rings: item.kind === 'art' ? ringsOf(item) : [pathOf(item)],
+        width: item.kind === 'line' ? item.width : null,
+        add: isInk(item),
+      })),
+    );
+    const { heavy, ...outline } = await this.bridge.call<Pick<Art, 'rings' | 'width' | 'height' | 'x' | 'y'> & { heavy: boolean }>('label-editor', 'merge', { pieces: outlines });
+    await this.released();
+    if (this.design() !== before) throw new Error('The drawing changed while it was being merged. Try again.');
+    const behind = parts.flat().find(isInk)!;
+    const look = behind.kind === 'line' ? {} : { fill: behind.fill, stroke: behind.stroke, hatch: behind.hatch };
+    const gone = new Set(parts.flat().map((item) => item.id));
+    // What cuts a text is still needed there.
+    for (const { items } of pieces) {
+      const sized = resolve(items, this.letters.metricOf);
+      sized.forEach((item, i) => {
+        const cuts = (other: Item) => !gone.has(other.id) && isInk(other) && overlap(boundsOf(item, this.letters.metricOf), boundsOf(other, this.letters.metricOf));
+        if (!isInk(item) && sized.slice(0, i).some(cuts)) gone.delete(item.id);
+      });
+    }
+    const scene = pieces.length > 1 ? grouped(before, this.selectedKeys()) : before;
+    const [first, ...others] = scene.items.filter((item) => gone.has(item.id));
+    const key = keyOf(first);
+    const isAlone = scene.items.every((item) => keyOf(item) !== key || gone.has(item.id));
+    const inner = others.every((item) => item.inner === first.inner) ? first.inner : undefined;
+    const merged: Item = { ...art({ ...outline, name: 'Merged shape', ...look }), ...(isAlone ? {} : { group: key, inner }) };
+    const items = scene.items.flatMap((item) => (item === first ? [merged] : gone.has(item.id) ? [] : [item]));
+    this.change({ ...scene, items, about: { ...scene.about, [keyOf(merged)]: scene.about[key] } });
+    this.select(...groupOf(merged.id, this.items()));
+    return heavy;
   }
 
   private readonly parts = computed(() => new Map(this.selectedPieces().map(({ key, items }) => [key, partsOf(items, this.letters.metricOf)])));

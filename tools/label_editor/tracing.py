@@ -15,6 +15,8 @@ from pcb.geometry import areas_only
 # Parts of the longest side. A 20 mm drawing changes less than 0.004 mm.
 FINEST = 1 / 5000
 COARSEST = 1 / 1000
+# Under what the editor already loses in a curve.
+MERGED_MM = 0.002
 MANY_POINTS = 8000
 MOST_POINTS = 30000
 DECIMALS = 5
@@ -29,18 +31,56 @@ def trace(shapes: list[dict]) -> dict:
     if art.is_empty:
         raise UserError("That file has nothing to print.")
     x0, y0, x1, y1 = art.bounds
+    return _to_rings(art, max(x1 - x0, y1 - y0) * FINEST)
+
+
+def merge(pieces: list[list[dict]]) -> dict:
+    """
+    As 'trace', in mm and with its center. Each piece has its shapes from back to front, that add ink or cut
+    what is behind them in the same piece. One with a width is a line.
+    """
+    inks, art = [], Polygon()
+    for piece in pieces:
+        own = Polygon()
+        for shape in piece:
+            is_line = shape["width"] is not None
+            area = LineString(shape["rings"][0]).buffer(shape["width"] / 2) if is_line else fill_rings(shape["rings"], evenodd=True)
+            if shape["add"]:
+                inks.append(area)
+            own = own.union(area) if shape["add"] else own.difference(area)
+        art = art.union(own)
+    if not _are_together(inks):
+        raise UserError("Some of them do not touch the others, so they cannot be merged. Group them instead.")
+    art = areas_only(art)
+    if art.is_empty:
+        raise UserError("Nothing would be left after cutting it, so it was not merged.")
+    x0, y0, x1, y1 = art.bounds
+    return {**_to_rings(art, min(MERGED_MM, max(x1 - x0, y1 - y0) * FINEST)), "x": (x0 + x1) / 2, "y": (y0 + y1) / 2}
+
+
+def _are_together(areas: list[BaseGeometry]) -> bool:
+    """One drawing can already come in several parts, so the parts of the result do not say it."""
+    pending, reached = areas[1:], areas[:1]
+    while reached:
+        area = reached.pop()
+        reached += [other for other in pending if other.intersects(area)]
+        pending = [other for other in pending if not other.intersects(area)]
+    return not pending
+
+
+def _to_rings(art: BaseGeometry, tolerance: float) -> dict:
+    x0, y0, x1, y1 = art.bounds
     width, height = x1 - x0, y1 - y0
     longest = max(width, height)
-    tolerance = longest * FINEST
     simple = _simplify(art, tolerance)
     while shapely.get_num_coordinates(simple) > MANY_POINTS and tolerance < longest * COARSEST:
         tolerance *= 2
         simple = _simplify(art, tolerance)
     count = int(shapely.get_num_coordinates(simple))
     if simple.is_empty or min(width, height) < longest / 1000:
-        raise UserError("That file has nothing to print.")
+        raise UserError("That drawing has nothing to print.")
     if count > MOST_POINTS:
-        raise UserError("That drawing has too much detail for a silkscreen. Simplify it in the program you made it with.")
+        raise UserError("That drawing has too much detail for a silkscreen. Use one with fewer points.")
     middle, size = np.array([(x0 + x1) / 2, (y0 + y1) / 2]), np.array([width, height])
     rings = [
         np.round((shapely.get_coordinates(ring)[:-1] - middle) / size, DECIMALS).tolist()

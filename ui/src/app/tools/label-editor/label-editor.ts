@@ -382,6 +382,12 @@ export class LabelEditor {
     });
   }
 
+  protected merge(): void {
+    void this.job.run('Merging the shapes...', async () =>
+      (await this.editor.merge()) ? { title: 'Shapes merged', detail: 'The shape has a lot of detail, so the editor may be slow.', tone: 'warn' } : null,
+    );
+  }
+
   protected measureFrom(part: Part): void {
     this.editor.measureFrom(this.row()!.centre, part.reference);
   }

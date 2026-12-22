@@ -31,6 +31,7 @@ describe('LabelEditor', () => {
       open: { folder: 'a', fonts: [], templates: [], shared: [], grid: { step: 0.5, own: [] }, cut: { pads: true, silk: true, loose: false, edge: false, clearance: 0.2 }, path: 'a/a.kicad_pcb', draft: DRAFT },
       drawing: { parts: [], loose: { front: [], back: [] }, exposed: { front: [{ d: 'M3 4h1v1Z', box: [3, 4, 4, 5] }, { d: 'M90 90h1v1Z', box: [90, 90, 91, 91] }], back: [] }, componentSilk: { front: [{ d: 'M5 4h1v1Z', box: [5, 4, 6, 5] }], back: [] }, looseSilk: { front: [{ d: 'M5.5 4h1v1Z', box: [5.5, 4, 6.5, 5] }], back: [] }, overlaps: [], outline: '', area: 'M0 0H10V10H0Z', bounds: [0, 0, 10, 10] },
       selection: [], measure: [], check: { ...FREE, pads: ['J1'], mark: 'M0 0Z' }, write: { ids: ['x'], refused: {} },
+      outdated: [],
       keep_template: [{ id: 's', name: 'Two pins', items: DRAWING.items }],
     };
     const bridge = {
@@ -136,6 +137,30 @@ describe('LabelEditor', () => {
     answers['write'] = { ids: ['z'], refused: {} };
     button('Group them').click();
     await vi.waitFor(() => expect(sent('write')).toMatchObject([{ drawings: [{ items: [{}, {}] }], remove: ['x', 'y'] }]));
+  });
+
+  it('marks the drawings with an old cut, and cuts them again as they are', async () => {
+    answers['open'] = { ...answers['open'], draft: null };
+    answers['drawing'] = { ...answers['drawing'], parts: [LABEL] };
+    answers['outdated'] = ['x'];
+    await vi.waitFor(() => expect(status()).toContain('1 drawing is not cut as the board is now'));
+    expect(page.querySelector('.labels')!.textContent).toContain('Old cut');
+    expect(sent('outdated')[0]).toMatchObject({ drawings: [{ replace: 'x', origin: [3, 4], cut: DRAWING.cut }] });
+    answers['outdated'] = [];
+    // KiCad gives it another center.
+    answers['drawing'] = { ...answers['drawing'], parts: [{ ...LABEL, label: { ...LABEL.label, anchor: [1, 0], x: 4 } }] };
+    button('Cut again').click();
+    await vi.waitFor(() => expect(status()).toBe('Everything is on the board.'));
+    expect(sent('write')).toMatchObject([{ drawings: [{ replace: 'x', items: [{ width: 5 }] }], remove: [] }]);
+    expect(page.querySelector<HTMLButtonElement>('[aria-label^="Undo"]')!.disabled).toBe(true);
+    // Refused, it says why.
+    answers['outdated'] = ['x'];
+    answers['write'] = { ids: [null], refused: { 0: 'Nothing is left.' } };
+    answers['drawing'] = { ...answers['drawing'] };
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(button('Cut again')).toBeTruthy());
+    button('Cut again').click();
+    await vi.waitFor(() => expect(status()).toContain('Rectangle: Nothing is left.'));
   });
 
   it('pastes what was copied last, here or in another program', async () => {

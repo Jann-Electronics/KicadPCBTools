@@ -56,7 +56,7 @@
                 <button type="button" [attr.aria-pressed]="isOn" (click)="choose(row.key)" (dblclick)="look()">
                   <svg appThumbnail [items]="row.items" [metricOf]="metricOf"></svg>
                   <span>{{ row.name }}</span>
-                  <span class="hint" [class.warn]="overlapped().has(row.key)">{{ overlapped().has(row.key) ? 'Overlaps, ' : '' }}{{ row.back ? 'Back' : 'Front' }}</span>
+                  <span class="hint" [class.warn]="row.marks.length">{{ row.marks.length ? row.marks.join(', ') + ', ' : '' }}{{ row.back ? 'Back' : 'Front' }}</span>
                 </button>
               </li>
             }
@@ -218,12 +218,18 @@
         @if (overlapText()) {
           <p class="warn">{{ overlapText() }}</p>
         }
+        @if (outdatedText()) {
+          <p class="warn">{{ outdatedText() }}</p>
+        }
         @if (clashMark()) {
           <p class="hint">The overlap is marked in red. You can leave it like this.</p>
         }
         <p>{{ state() }}</p>
       }
     </app-job-status>
+    @if (outdatedText() && !sync.failure()) {
+      <button class="btn" type="button" title="Cuts them again around what is there now. One Ctrl+Z in KiCad undoes it" [disabled]="busy()" (click)="cutAgain()">Cut again</button>
+    }
     @if (overlapText() && !sync.failure()) {
       <button class="btn" type="button" (click)="editor.groupAll(toGroup())">Group them</button>
     }

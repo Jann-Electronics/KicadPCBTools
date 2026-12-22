@@ -17,6 +17,8 @@ from .lettering import letters_area, svg_path
 SMALLEST_MM2 = 0.01
 # The DRC of KiCad warns about any overlap of two drawings.
 SMALLEST_LABEL_MM2 = 1e-5
+# What a cut can differ from the same one made again: a fixed part, and one that grows with the space of its arcs.
+SLACK_MM, SLACK_SHARE = 0.02, 0.01
 PADS, BARE, SILK, LABEL, LOOSE = "pads", "bare", "silk", "label", "loose"
 
 
@@ -48,6 +50,23 @@ class Obstacles:
         if shapely.area(art).sum() - shapely.area(inside).sum() < SMALLEST_MM2:
             return art, bool(found)
         return printable(inside), True
+
+    def is_outdated(self, art: list, origin: list[float], back: bool, cut: dict, uid: str) -> bool:
+        """
+        Whether what is printed of that label is not cut as it would be now: something came closer, or left a hole.
+        'art' is the whole label, or empty if its letters cannot be drawn again here: then a hole is not looked for.
+        """
+        tree, owners = self._side(back)
+        printed = [shape for (kind, own, _), shape in zip(owners, tree.geometries) if kind == LABEL and own == uid]
+        if not printed:
+            return False
+        slack = SLACK_MM + SLACK_SHARE * cut["clearance"]
+        left, _ = self.cut(printed, [0, 0], back, {**cut, "clearance": max(0, cut["clearance"] - slack)})
+        if shapely.area(printed).sum() - shapely.area(left).sum() > SMALLEST_MM2:
+            return True
+        wanted = [translate(piece, *origin) for piece in self.cut(art, origin, back, cut)[0]]
+        missing = shapely.difference(shapely.union_all(wanted), shapely.union_all(printed))
+        return missing.buffer(-slack).area > SMALLEST_MM2
 
     def component_silk(self, back: bool) -> list[Opening]:
         return self._silk_of(SILK, back)

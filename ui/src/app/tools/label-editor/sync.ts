@@ -5,7 +5,7 @@ import { stepsOf } from './artwork';
 import { follow as placeOf, Pose, resolve, Text } from './design';
 import { Drawing, Part } from './drawing';
 import { Editor } from './editor';
-import { contentOf, follow, has, keyFor, Piece, put, Scene, Stored, toStored, withFreshIds, without } from './pieces';
+import { contentOf, follow, has, keyFor, nameOf, Piece, put, Scene, Stored, toStored, withFreshIds, without } from './pieces';
 
 type Label = NonNullable<Part['label']>;
 
@@ -16,6 +16,12 @@ interface Bound {
   content: string;
   /** null until it is read after saving it. */
   read: { design: string; pose: Pose } | null;
+}
+
+interface Written {
+  ids: (string | null)[];
+  /** By position. */
+  refused: Record<number, string>;
 }
 
 /** What did not reach the board, kept in case the window closes. */
@@ -36,6 +42,9 @@ export class Sync {
 
   readonly board = signal<Drawing>(NOTHING);
   readonly saving = signal(false);
+  /** The drawings that would be cut in another way now, because something moved. */
+  private readonly outdatedIds = signal<readonly string[]>([]);
+  readonly outdated = computed((): ReadonlySet<string> => new Set([...this.shown()].filter(([, id]) => this.outdatedIds().includes(id)).map(([key]) => key)));
   /** Why the last save failed, or ''. */
   readonly failure = signal('');
   private readonly bound = signal<ReadonlyMap<string, Bound>>(new Map());
@@ -87,6 +96,7 @@ export class Sync {
 
   /** Starts with another board. */
   reset(path: string): void {
+    this.outdatedIds.set([]);
     this.path = path;
     this.former.clear();
     this.bound.set(new Map());
@@ -128,6 +138,46 @@ export class Sync {
     });
   }
 
+  /** Looks for drawings whose cut is no longer that of the board. */
+  async review(): Promise<void> {
+    const board = this.board();
+    const shown = this.shown();
+    const pieces = this.editor.pieces().filter(({ key, cut }) => shown.has(key) && (cut.pads || cut.silk || cut.loose || cut.edge));
+    await this.loadLetters(pieces);
+    const ids = pieces.length ? await this.bridge.call<string[]>(ID, 'outdated', { drawings: pieces.map((piece) => this.toWrite(piece)) }) : [];
+    if (board === this.board()) this.outdatedIds.set(ids);
+  }
+
+  /** Writes those that are outdated again, as they are. Gives why some of them could not be. */
+  cutAgain(): Promise<string[]> {
+    let reasons: string[] = [];
+    return this.enqueue(async () => {
+      if (this.isBehind) await this.follow();
+      const pieces = this.editor.pieces().filter(({ key }) => this.outdated().has(key));
+      if (!pieces.length) return;
+      await this.loadLetters(pieces);
+      const { refused } = await this.bridge.call<Written>(ID, 'write', { path: this.path, drawings: pieces.map((piece) => this.toWrite(piece)), remove: [] });
+      reasons = Object.entries(refused).map(([i, reason]) => `${nameOf(pieces[Number(i)].items)}: ${reason}`);
+      const kept = new Set(Object.keys(refused).map((i) => pieces[Number(i)].key));
+      const written = new Set(pieces.map(({ key }) => key).filter((key) => !kept.has(key)));
+      // What was written has another center: it is not a change made in KiCad.
+      this.bound.update((bound) => new Map([...bound].map(([key, own]) => [key, written.has(key) ? { ...own, read: null } : own])));
+      this.isBehind = true;
+      await this.follow();
+    }).then(() => reasons);
+  }
+
+  private loadLetters(pieces: readonly Piece[]): Promise<void> {
+    return this.editor.letters.load(pieces.flatMap(({ items }) => items.filter((item): item is Text => item.kind === 'text')));
+  }
+
+  /** As Python writes it. */
+  private toWrite(piece: Piece) {
+    const { metricOf } = this.editor.letters;
+    const stored = toStored(piece, metricOf);
+    return { ...stored, steps: stepsOf(resolve(stored.items, metricOf), metricOf), replace: this.labelOf(piece.key) };
+  }
+
   draft(): Draft | null {
     const { metricOf } = this.editor.letters;
     const drawings = this.pending().map((piece) => {
@@ -156,16 +206,14 @@ export class Sync {
 
   private async write(all: boolean): Promise<void> {
     const { editor } = this;
-    const { metricOf } = editor.letters;
-    await editor.letters.load(this.pending().flatMap(({ items }) => items.filter((item): item is Text => item.kind === 'text')));
+    await this.loadLetters(this.pending());
     const removed = this.removed();
     const refused = new Set(this.refusals().map(({ piece }) => piece.key));
     // What is deleted may be inside a piece that is selected, so they go together.
     const isReady = ({ key }: Piece) => !refused.has(key) && (all || removed.length > 0 || !editor.selectedKeys().has(key));
-    const sent = this.pending().filter(isReady).map((piece) => ({ key: piece.key, content: contentOf(piece), stored: toStored(piece, metricOf) }));
+    const sent = this.pending().filter(isReady).map((piece) => ({ key: piece.key, content: contentOf(piece), drawing: this.toWrite(piece) }));
     if (!sent.length && !removed.length) return;
-    const drawings = sent.map(({ key, stored }) => ({ ...stored, steps: stepsOf(resolve(stored.items, metricOf), metricOf), replace: this.labelOf(key) }));
-    const result = await this.bridge.call<{ ids: (string | null)[]; refused: Record<number, string> }>(ID, 'write', { path: this.path, drawings, remove: removed });
+    const result = await this.bridge.call<Written>(ID, 'write', { path: this.path, drawings: sent.map(({ drawing }) => drawing), remove: removed });
     const [reason] = Object.values(result.refused);
     const isBlocked = !!reason && removed.length > 0;
     this.refused.update((known) => {

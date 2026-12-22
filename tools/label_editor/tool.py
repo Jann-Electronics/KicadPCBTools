@@ -115,6 +115,10 @@ class LabelEditorTool(Tool):
         return self.manager.check(drawings, own)
 
     @command
+    def outdated(self, drawings: list[dict]) -> list[str]:
+        return self.manager.outdated(drawings)
+
+    @command
     def write(self, path: str, drawings: list[dict], remove: list[str]) -> dict:
         """'path' is the one 'open' gave: the drawings are saved on their own, and KiCad may have switched to another board."""
         if path != _path_of(self.host.get_board()):

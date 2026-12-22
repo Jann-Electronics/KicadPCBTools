@@ -153,6 +153,10 @@ export class LabelEditor {
     const count = this.toGroup().reduce((sum, set) => sum + set.size, 0);
     return count ? `${count} drawings overlap, and the DRC of KiCad warns about it. As a group it does not.` : '';
   });
+  protected readonly outdatedText = computed(() => {
+    const { size } = this.sync.outdated();
+    return size ? `${size === 1 ? '1 drawing is' : `${size} drawings are`} not cut as the board is now: something moved since then.` : '';
+  });
   protected readonly state = computed(() => {
     if (this.sync.saving()) return 'Saving...';
     if (this.sync.pending().length > this.sync.refusals().length || this.sync.removed().length) {
@@ -201,7 +205,9 @@ export class LabelEditor {
     ];
   });
   protected readonly rows = computed(() => {
-    const pieces = this.editor.pieces().map(({ key, back, items }) => ({ key, back, items, name: nameOf(items) }));
+    const pieces = this.editor.pieces().map(({ key, back, items }) => ({
+      key, back, items, name: nameOf(items), marks: [this.overlapped().has(key) ? 'Overlaps' : '', this.sync.outdated().has(key) ? 'Old cut' : ''].filter(Boolean),
+    }));
     return pieces.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   });
   /** The texts of what is selected. */
@@ -278,6 +284,13 @@ export class LabelEditor {
         return;
       }
       const timer = setTimeout(() => void this.check(), CHECK_MS);
+      onCleanup(() => clearTimeout(timer));
+    });
+    effect((onCleanup) => {
+      this.board();
+      if (this.busy() || !this.loader.ready()) return;
+      // It is only a warning: if KiCad does not answer, the next reading asks again.
+      const timer = setTimeout(() => void this.sync.review().catch(() => undefined), CHECK_MS);
       onCleanup(() => clearTimeout(timer));
     });
     effect((onCleanup) => {
@@ -379,6 +392,13 @@ export class LabelEditor {
       this.editor.addImported(art({ name: file.name, rings: traced.rings, width, height }), at ?? this.viewCentre());
       if (traced.heavy) notes.push('It has a lot of detail, so the editor may be slow.');
       return notes.length ? { title: 'Drawing imported', detail: notes.join('\n'), tone: 'warn' } : null;
+    });
+  }
+
+  protected cutAgain(): void {
+    void this.job.run('Cutting the drawings...', async () => {
+      const reasons = await this.sync.cutAgain();
+      return reasons.length ? { title: 'Some drawings were left as they were', detail: reasons.join('\n'), tone: 'warn' } : null;
     });
   }
 

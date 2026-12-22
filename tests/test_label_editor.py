@@ -226,6 +226,34 @@ class Collisions(unittest.TestCase):
         self.assertEqual(self.check(30, 10, 34, 12)["label"], ["made"])
         self.assertFalse(self.check(30, 10, 34, 12, own=["made"])["label"])
 
+    def test_it_finds_the_drawings_whose_cut_is_old(self):
+        cut = {**CUT, "silk": False}
+        whole = [box(0, 0, 6, 6)]
+
+        def is_outdated(pad, printed, art=whole, cut=cut):
+            """'printed' was cut with a pad there, and now it is in 'pad'."""
+            obstacles = lambda at, silk=(): collisions.Obstacles(
+                [self.made], [list(silk)], [], self.edges, {False: [collisions.Opening("J1", at)], True: []})
+            ink = obstacles(printed).cut(whole, [30, 10], False, cut)[0]
+            made = label.build(ink, [RECT], [30, 10], False, cut)
+            silk = []
+            for item in made.definition.items:
+                shape = BoardGraphicShape()
+                if item.Unpack(shape):
+                    silk.append((shape, [shape.shape]))
+            return obstacles(pad, silk).is_outdated(art, [30, 10], False, cut, "made")
+
+        pad, moved, away = box(32, 12, 34, 14), box(32.2, 12, 34.2, 14), box(1, 1, 2, 2)
+        self.assertFalse(is_outdated(pad, pad))
+        self.assertFalse(is_outdated(pad, pad, cut={**cut, "clearance": 1.5}))
+        self.assertTrue(is_outdated(moved, pad))
+        self.assertTrue(is_outdated(pad, away))
+        self.assertTrue(is_outdated(away, pad))
+        # Without its font, only what came closer.
+        self.assertFalse(is_outdated(away, pad, art=[]))
+        self.assertTrue(is_outdated(pad, away, art=[]))
+        self.assertFalse(is_outdated(pad, away, cut={**cut, "pads": False}))
+
     def test_a_drawing_with_nothing_to_print_can_be_checked(self):
         obstacles = collisions.Obstacles([], [], [], [], self.openings())
         self.assertEqual(obstacles.overlaps(), [])

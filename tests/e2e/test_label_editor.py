@@ -4,6 +4,8 @@ import os
 import re
 import time
 
+from kipy.geometry import Vector2
+
 from host.session import Host
 from pcb.footprints import read_footprints
 from tools.label_editor.design import NO_CUT
@@ -202,6 +204,31 @@ class LabelEditor(KiCadTestCase):
         self.assertTrue(all(self.part(uid) for uid in parts))
         undo(self.kicad)
         self.assertEqual([self.part(uid) for uid in parts], [None, None])
+
+    def test_a_moved_component_leaves_an_old_cut(self):
+        [pad] = [p for p in self.tool.drawing()["parts"] if p["pads"] and not p["back"]][:1]
+        fp = next(f for f in self.board.get_footprints() if f.id.value == pad["id"])
+        start = [fp.position.x / 1e6, fp.position.y / 1e6]
+        spec = drawing(square(8), ITEMS, [start[0] - 4, start[1] - 4], cut={**CUT, "silk": False})
+        spec["replace"] = self.place(spec["steps"], ITEMS, spec["origin"], cut=spec["cut"])
+
+        def outdated():
+            self.tool.drawing()
+            return self.tool.outdated([spec])
+
+        self.assertEqual(outdated(), [])
+        fp.position = Vector2.from_xy(fp.position.x + 1_000_000, fp.position.y)
+        commit = self.board.begin_commit()
+        self.board.update_items(fp)
+        self.board.push_commit(commit)
+        self.assertEqual(outdated(), [spec["replace"]])
+        self.tool.manager.save([spec], [])
+        self.assertEqual(outdated(), [])
+        undo(self.kicad)
+        self.assertEqual(outdated(), [spec["replace"]])
+        undo(self.kicad)
+        self.assertEqual(outdated(), [])
+        undo(self.kicad)
 
     def test_two_drawings_that_overlap_are_a_warning_of_the_drc_and_a_group_is_not(self):
         before = drc(self.board, "apart_before")

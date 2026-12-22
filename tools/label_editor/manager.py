@@ -16,6 +16,7 @@ from . import exposed, label, lettering
 from .artwork import compose, has_fine_art
 from .collisions import Obstacles
 from .design import check_cut, check_items
+from .fonts import installed_fonts
 
 
 # What KiCad shows in its undo list.
@@ -76,6 +77,22 @@ class LabelManager:
                 "cut": was_cut, "empty": not art, "fine": has_fine_art(drawing["steps"]),
             })
         return _join(found)
+
+    def outdated(self, drawings: list[dict]) -> list[str]:
+        """
+        The ids of the drawings that are not cut as they would be now, as of the last read_drawing. See 'save' for them:
+        'replace' has the id of each one.
+        """
+        if self._obstacles is None:
+            self.read_drawing()
+        fonts = set(installed_fonts())
+        # Another font takes the place of one that is missing, and the letters would always be different.
+        is_known = [all(not s["font"] or s["font"] in fonts for s in d["steps"] if s["kind"] == "text") for d in drawings]
+        arts = self._compose(self._get_board(), drawings)
+        return [
+            d["replace"] for d, art, known in zip(drawings, arts, is_known)
+            if self._obstacles.is_outdated(art if known else [], d["origin"], d["back"], check_cut(d["cut"]), d["replace"])
+        ]
 
     @staticmethod
     def _compose(board, drawings: list[dict]) -> list[list]:

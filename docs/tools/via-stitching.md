@@ -16,7 +16,10 @@ Open Advanced to choose the zones, let vias cross zones of other nets, and chang
 
 - **Copper diameter, drill diameter:** the size of each via. They cannot be smaller than the minimums of the board.
 - **Extra clearance,** in Advanced: the vias always keep the clearance the board asks for: the largest of the board minimum and the one of the pad, footprint or net class. This is added to it, to keep them farther from the copper of other nets.
-- **Grid and pattern:** Rectangular places vias in rows and columns. Concentric places them in circles around the center of the zone. A spot closer than half the grid to a via of the same net is skipped, so a zone that is already filled only gets more vias with a smaller grid.
+- **Area or Edge:** Area fills the zones. Edge places one row along the outer edge of each zone, or of the board where the zone reaches it, with a via in each corner. To have both, place the edge first and then the area: the grid skips the spots next to a via.
+- **Spacing, distance to edge,** in Edge: the spacing is the most two vias are apart; each side is divided evenly. The distance goes from the edge to the copper of the via. A spot taken by a pad or a track moves a little along the edge.
+- **Check against a frequency:** warns if the vias are farther apart than a twentieth of the wavelength inside the board, a common rule. It is a maximum: closer vias also work. It never changes the value nor stops you. For digital signals, take the frequency of the edges, about 0.35 divided by the rise time.
+- **Grid and pattern,** in Area: Rectangular places vias in rows and columns. Concentric places them in circles around the center of the zone. A spot closer than half the grid to a via of the same net is skipped, so a zone that is already filled only gets more vias with a smaller grid.
 - **Refill zones after placing:** refills the zones so the vias connect.
 
 ## Zones, in Advanced
@@ -48,6 +51,7 @@ The options of each group are kept in `via_groups.json`, next to the board. A gr
 
 ## Good to know
 
+- Edge does not follow the cutouts inside the board.
 - Zones that overlap share one grid. In a small or narrow area the rectangular grid moves up to half a step to fit more vias.
 - Vias always go through the whole board: blind and buried vias are not made.
 - Vias are not placed on pads, because the solder can run down an open hole.

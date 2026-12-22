@@ -6,23 +6,26 @@ import shapely
 from shapely.geometry import Point
 from shapely.geometry.base import BaseGeometry
 
-from pcb.geometry import XY, mm_to_nm
+from pcb.geometry import XY, board_area, mm_to_nm, nm_to_mm
 from pcb.obstacles import CircleObstacle, ObstacleIndex
 from pcb.placement import (
-    PROGRESS_EVERY, ProgressCallback, ViaRules, build_obstacles, build_zone_obstacles, check_board_minimums, existing_vias,
-    via_rules,
+    PROGRESS_EVERY, ProgressCallback, ViaRules, build_obstacles, build_zone_obstacles, check_board_minimums, check_spacing,
+    existing_vias, via_rules,
 )
 from pcb.snapshot import BoardSnapshot, ZoneData
 from tools.via_skips import Skip
 
+from .edge import edge_rings, ring_spots
 from .patterns import get_pattern
 from .patterns.points import BBoxNm
-from .types import PatternKind, StitchingOptions, StitchingResult
+from .types import FillKind, PatternKind, StitchingOptions, StitchingResult
 
 
 # A grid is moved to fit more vias only in areas with room for this many, because every position is tried.
 _MAX_VIAS_TO_MOVE = 400
 _MOVES_PER_AXIS = 8
+# KiCad draws the curves of a fill with chords, so a via that just touches its edge does not fit.
+_EDGE_MARGIN_NM = 10_000
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,17 @@ class _Cancelled(Exception):
 def target_zones(snapshot: BoardSnapshot, net_name: str) -> list[ZoneData]:
     """The copper zones of the net that can be stitched."""
     return [z for z in snapshot.zones if z.net == net_name and not z.is_teardrop]
+
+
+def edge_minimum(snapshot: BoardSnapshot, options: StitchingOptions) -> int:
+    """The smallest distance from the edge to the vias: the one of the board, if a zone reaches its edge."""
+    board = board_area(snapshot.edges)
+    if board is None:
+        return 0
+    clearance = snapshot.rules.copper_edge_clearance
+    inside = board.buffer(-clearance)
+    zones = [z for z in target_zones(snapshot, options.net_name) if z.id not in options.skip_zones]
+    return 0 if all(inside.contains(z.outline) for z in zones) else clearance
 
 
 def _target_fills(snapshot: BoardSnapshot, net_name: str, min_gap: int) -> list[_TargetFill]:
@@ -180,6 +194,12 @@ def plan_vias(snapshot: BoardSnapshot, options: StitchingOptions,
 
     step = mm_to_nm(options.grid_mm)
     rules = via_rules(snapshot, options.via, options.net_name)
+    on_edge = options.fill is FillKind.EDGE
+    if on_edge:
+        check_spacing("spacing", step, rules)
+        minimum = edge_minimum(snapshot, options)
+        if mm_to_nm(options.edge_gap_mm) < minimum:
+            raise ValueError(f"The distance to the edge must be at least {nm_to_mm(minimum):g} mm, as the board asks.")
     spots = _Spots(snapshot, options, rules, step, progress)
     other_zones = build_zone_obstacles(snapshot, rules, options.net_name, mm_to_nm(options.extra_clearance_mm))
     pattern = get_pattern(options.pattern)
@@ -207,7 +227,32 @@ def plan_vias(snapshot: BoardSnapshot, options: StitchingOptions,
         crossed.update(hit)
         return None
 
-    try:
+    def place(x: int, y: int, members: list[ZoneData], distance: int) -> None:
+        found = problem(x, y)
+        if found is None:
+            positions.append((x, y))
+            new.add(CircleObstacle(x, y, distance))
+            return
+        reasons[found.value] += 1
+        for zone in members:
+            if zone.outline.contains(Point(x, y)):
+                zone_reasons[zone.id][found.value] += 1
+
+    def follow_edges() -> None:
+        nonlocal new
+        board = board_area(snapshot.edges)
+        inset = mm_to_nm(options.edge_gap_mm) + rules.radius + _EDGE_MARGIN_NM
+        for zone in sorted(zones, key=lambda z: -z.outline.area):
+            for ring in edge_rings(zone.outline, board, inset):
+                # Zones on two layers often have almost the same edge: one row is enough for both.
+                new = ObstacleIndex()
+                for x, y in _inside(zone.outline, positions):
+                    new.add(CircleObstacle(x, y, max(rules.via_to_via, step * 9 // 10)))
+                free = lambda x, y: spots.problem(x, y) is None and not new.collides(x, y)
+                for x, y in ring_spots(ring, step, rules.via_to_via, free):
+                    place(x, y, [zone], rules.via_to_via)
+
+    def fill_areas() -> None:
         for area, members in _areas(zones):
             for geometry in (area, *(z.outline for z in members)):
                 shapely.prepare(geometry)
@@ -215,15 +260,10 @@ def plan_vias(snapshot: BoardSnapshot, options: StitchingOptions,
             if options.pattern is PatternKind.RECTANGULAR:
                 points = spots.best_grid(area, points)
             for x, y in _inside(area, points):
-                found = problem(x, y)
-                if found is None:
-                    positions.append((x, y))
-                    new.add(CircleObstacle(x, y, spacing))
-                    continue
-                reasons[found.value] += 1
-                for zone in members:
-                    if zone.outline.contains(Point(x, y)):
-                        zone_reasons[zone.id][found.value] += 1
+                place(x, y, members, spacing)
+
+    try:
+        follow_edges() if on_edge else fill_areas()
     except _Cancelled:
         result.cancelled = True
     result.placed, result.skipped = len(positions), reasons.total()

@@ -8,8 +8,8 @@ from shapely.geometry import LineString, MultiLineString, Point
 from pcb.geometry import XY, board_area, flatten_arc, mm_to_nm, nm_to_mm
 from pcb.obstacles import CircleObstacle, ObstacleIndex, ShapeObstacle
 from pcb.placement import (
-    PROGRESS_EVERY, ProgressCallback, build_obstacles, build_zone_obstacles, check_board_minimums, existing_vias,
-    track_obstacle, via_rules,
+    PROGRESS_EVERY, ProgressCallback, build_obstacles, build_zone_obstacles, check_board_minimums, check_spacing,
+    existing_vias, track_obstacle, via_rules,
 )
 from pcb.snapshot import BoardSnapshot, TrackData
 from tools.via_skips import Skip
@@ -118,9 +118,7 @@ def plan_vias(snapshot: BoardSnapshot, options: ShieldingOptions,
 
     rules = via_rules(snapshot, options.via, options.net_name)
     pitch_nm = mm_to_nm(options.pitch_mm)
-    if pitch_nm < rules.via_to_via:
-        raise ValueError(f"The pitch must be at least {nm_to_mm(rules.via_to_via):g} mm: "
-                         "the via plus the clearance of the board.")
+    check_spacing("pitch", pitch_nm, rules)
     minimum = gap_minimum(snapshot, options)
     if mm_to_nm(options.offset_mm) < minimum:
         raise ValueError(f"The gap must be at least {nm_to_mm(minimum):g} mm, the clearance of the board.")

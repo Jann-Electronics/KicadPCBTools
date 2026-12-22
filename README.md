@@ -10,7 +10,7 @@ PCB Tools talks to KiCad through its IPC API, so it runs next to the editor: you
 
 ### Via Stitching
 
-Fills copper zones with stitching vias, on a rectangular or concentric grid. Vias that would be too close to other copper are skipped, and the preview shows every new via before it is placed. Placed vias are kept in a group, so you can remove them later in one step.
+Fills copper zones with stitching vias, on a rectangular or concentric grid, or in a row along the edge. Vias that would be too close to other copper are skipped, and the preview shows every new via before it is placed. Placed vias are kept in a group, so you can remove them later in one step.
 
 ![Via Stitching fills the GND zone with a 1 mm grid](docs/images/via-stitching.png)
 

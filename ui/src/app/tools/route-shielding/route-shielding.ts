@@ -1,5 +1,6 @@
 import { Component, computed, effect, signal } from '@angular/core';
 
+import { FrequencyHint } from '../../shared/frequency-hint';
 import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
 import { Split } from '../../shared/split';
@@ -28,7 +29,7 @@ interface Result extends ViaResult {
 
 @Component({
   selector: 'app-route-shielding',
-  imports: [NumberField, Segmented, Split, ToolPage, ViaActions, ViaAdvanced, ViaGroups, ViaOptions, ViaPreview, ZoneList],
+  imports: [FrequencyHint, NumberField, Segmented, Split, ToolPage, ViaActions, ViaAdvanced, ViaGroups, ViaOptions, ViaPreview, ZoneList],
   templateUrl: './route-shielding.html',
   styles: `
     .route { display: grid; justify-items: start; gap: 6px; margin-bottom: 22px; }
@@ -64,10 +65,7 @@ export class RouteShielding {
     valid: () => [this.pitch(), this.offset()].every(Number.isFinite) && !this.pitchError() && !this.offsetError(),
   });
 
-  protected readonly pitchError = computed(() => {
-    const minimum = this.session.copper() + (this.session.plan().clearance ?? 0);
-    return this.pitch() < minimum - 1e-9 ? `Use at least ${+minimum.toFixed(3)} mm: the via plus the clearance of the board.` : '';
-  });
+  protected readonly pitchError = computed(() => this.session.pitchError(this.pitch()));
   protected readonly offsetError = computed(() => {
     const minimum = this.session.plan().minGap ?? 0;
     return this.offset() < minimum - 1e-9 ? `Use at least ${+minimum.toFixed(3)} mm, the clearance of the board.` : '';

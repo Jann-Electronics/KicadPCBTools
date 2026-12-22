@@ -87,6 +87,12 @@ def via_rules(snapshot: BoardSnapshot, via: ViaSpec, net_name: str) -> ViaRules:
     )
 
 
+def check_spacing(name: str, spacing: int, rules: ViaRules) -> None:
+    if spacing < rules.via_to_via:
+        raise ValueError(f"The {name} must be at least {nm_to_mm(rules.via_to_via):g} mm: "
+                         "the via plus the clearance of the board.")
+
+
 def via_distance(rules: ViaRules, via: ViaData) -> int:
     """Centre-to-centre distance from a new via to one on the board."""
     return max(

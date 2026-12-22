@@ -14,14 +14,20 @@ _OPTIONAL = frozenset({"clearance", "extraClearance"})
 class GroupStore:
     """The net and the size of the via are not kept: they come from the board."""
 
-    def __init__(self, filename: str, fields: dict[str, type], check: Callable[[dict], object]):
-        """fields are the ones only this tool has. check raises ValueError if the values of a group are not valid. Lists hold ids."""
+    def __init__(self, filename: str, fields: dict[str, type], check: Callable[[dict], object],
+                 added: dict | None = None):
+        """fields are the ones only this tool has. check raises ValueError if the values of a group are not valid. Lists hold ids.
+
+        added has the values for the groups made before those fields existed.
+        """
         self.filename = filename
         self._fields = {**_SHARED, **fields}
         self._check_values = check
+        self._added = added or {}
 
     def _check(self, data) -> list[dict]:
-        groups = [check_fields(g, self._fields, "a group", _OPTIONAL) for g in check_list(data, "groups", VERSION)]
+        groups = [check_fields({**self._added, **g} if isinstance(g, dict) else g, self._fields, "a group", _OPTIONAL)
+                  for g in check_list(data, "groups", VERSION)]
         for group in groups:
             self._check_values(group)
             if not all(isinstance(i, str) for ids in group.values() if isinstance(ids, list) for i in ids):

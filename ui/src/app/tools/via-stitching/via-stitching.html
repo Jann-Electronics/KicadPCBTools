@@ -3,7 +3,12 @@
     <div options (input)="session.job.dismiss()" (change)="session.job.dismiss()">
       <app-via-groups [session]="session" />
       <app-via-options placement="Fill" [session]="session">
-        <app-number-field label="Grid" [step]="0.1" [(value)]="grid" [error]="gridError()" />
+        <app-segmented label="Where the vias go" [options]="fills" [(value)]="fill" />
+        <app-number-field [label]="fill() === 'edge' ? 'Spacing' : 'Grid'" [step]="0.1" [(value)]="grid" [error]="gridError()" />
+        <app-frequency-hint [value]="grid()" />
+        @if (fill() === 'edge') {
+          <app-number-field label="Distance to edge" [(value)]="edgeGap" [error]="edgeGapError()" />
+        }
       </app-via-options>
 
       <app-via-advanced #advanced [session]="session" [changes]="changes()" [notice]="notice()">
@@ -30,7 +35,9 @@
             />
           }
         }
-        <app-segmented more label="Pattern" [options]="patterns" [(value)]="pattern" />
+        @if (fill() === 'area') {
+          <app-segmented more label="Pattern" [options]="patterns" [(value)]="pattern" />
+        }
       </app-via-advanced>
     </div>
 

@@ -18,7 +18,7 @@ from pcb.placement import build_obstacles, check_board_minimums, fit_default_via
 from pcb.snapshot import BoardSnapshot, PadData, TrackData, ViaData, ZoneData
 from pcb.types import ViaSpec
 from tools.via_stitching.placement import _connections, _target_fills, plan_vias
-from tools.via_stitching.types import StitchingOptions
+from tools.via_stitching.types import FillKind, StitchingOptions
 
 F, IN1, B = 3, 4, 34  # BoardLayer values of F.Cu, In1.Cu and B.Cu.
 
@@ -66,6 +66,58 @@ def options(copper=0.6, drill=0.3, grid=5.0, net="GND"):
 
 def rejects(s, o, x, y):
     return build_obstacles(s, via_rules(s, o.via, o.net_name)).collides(*nm(x, y))
+
+
+class Edge(unittest.TestCase):
+
+    def row(self, board, grid=2.0, gap=0.5):
+        o = options(grid=grid)
+        o.fill, o.edge_gap_mm = FillKind.EDGE, gap
+        return plan_vias(board, o)
+
+    def assert_closed(self, positions, longest):
+        for p in positions:
+            near = sorted(math.dist(p, q) for q in positions if q != p)[:2]
+            self.assertLessEqual(near[1], mm_to_nm(longest))
+            self.assertGreaterEqual(near[0], mm_to_nm(0.8))
+
+    def test_the_row_has_a_via_in_each_corner_and_no_openings(self):
+        board = snapshot(zone(area=(100, 100, 121, 110)), edges=[rect(100, 100, 121, 110).exterior])
+        plan = self.row(board)
+        self.assertEqual(plan.result.skipped, 0)
+        # 0.5 to the edge + 0.3 of radius + 0.01 of margin.
+        for corner in ((100.81, 100.81), (120.19, 100.81), (120.19, 109.19), (100.81, 109.19)):
+            self.assertIn(nm(*corner), plan.positions)
+        self.assert_closed(plan.positions, 2.0)
+
+    def test_a_zone_larger_than_the_board_follows_the_board(self):
+        edge = Point(*nm(120, 120)).buffer(mm_to_nm(10), 64).exterior
+        plan = self.row(snapshot(zone(area=(100, 100, 140, 140)), edges=[edge]))
+        for p in plan.positions:
+            self.assertAlmostEqual(math.dist(p, nm(120, 120)) / 1e6, 9.19, delta=0.01)
+        self.assert_closed(plan.positions, 2.0)
+
+    def test_the_distance_respects_the_edge_of_the_board_only_where_there_is_one(self):
+        edges = [rect(100, 100, 140, 140).exterior]
+        with self.assertRaisesRegex(ValueError, "at least 0.5 mm"):
+            self.row(snapshot(zone(area=(100, 100, 120, 120)), edges=edges), gap=0.2)
+        self.assertGreater(self.row(snapshot(zone(area=(110, 110, 120, 120)), edges=edges), gap=0).result.placed, 10)
+
+    def test_zones_with_almost_the_same_edge_share_the_row(self):
+        front, back = zone(layers=(F,), area=(100, 100, 130, 120)), zone(layers=(B,), area=(100.1, 100.1, 129.9, 119.9))
+        alone = self.row(snapshot(zone(area=(100, 100, 130, 120))), gap=0.7).result.placed
+        self.assertEqual(self.row(snapshot(front, back), gap=0.7).result.placed, alone)
+
+    def test_a_taken_spot_moves_along_the_edge(self):
+        # The pad covers the via that would be in the middle of the upper side.
+        pad = PadData(rect(109.9, 100.4, 110.1, 101.2), nm(110, 100.8), 0, 0, net="SIG")
+        plan = self.row(snapshot(zone(area=(100, 100, 120, 120)), pads=[pad]), grid=2.4)
+        self.assertEqual(plan.result.skipped, 0)
+        self.assert_closed(plan.positions, 3.4)
+
+    def test_vias_closer_than_the_clearance_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "spacing must be at least 0.8 mm"):
+            self.row(snapshot(zone()), grid=0.7)
 
 
 class Geometry(unittest.TestCase):

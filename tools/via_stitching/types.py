@@ -9,12 +9,19 @@ class PatternKind(Enum):
     CONCENTRIC = "concentric"
 
 
+class FillKind(Enum):
+    AREA = "area"
+    EDGE = "edge"
+
+
 @dataclass
 class StitchingOptions:
     via: ViaSpec = field(default_factory=ViaSpec)
     extra_clearance_mm: float = 0.0  # Added to the clearance of the board, except to the net of the vias.
     pattern: PatternKind = PatternKind.RECTANGULAR
-    grid_mm: float = 2.54
+    grid_mm: float = 2.54         # On the edge, the distance between vias.
+    fill: FillKind = FillKind.AREA
+    edge_gap_mm: float = 0.5      # From the edge of the zone or the board to the edge of the via.
     net_name: str = "GND"
     refill_zones: bool = True
     skip_zones: frozenset[str] = frozenset()   # Zones of the net that are not filled, by id.
@@ -24,6 +31,7 @@ class StitchingOptions:
     def validate(self) -> None:
         self.via.validate()
         check_size("Grid", self.grid_mm)
+        check_size("Distance to edge", self.edge_gap_mm, minimum=0.0)
         check_size("Extra clearance", self.extra_clearance_mm, minimum=0.0)
         if self.grid_mm < self.via.copper_diameter_mm:
             raise ValueError("Grid cannot be smaller than the via copper diameter")

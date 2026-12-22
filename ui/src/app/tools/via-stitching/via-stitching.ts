@@ -1,5 +1,6 @@
 import { Component, computed, signal } from '@angular/core';
 
+import { FrequencyHint } from '../../shared/frequency-hint';
 import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
 import { Split } from '../../shared/split';
@@ -13,8 +14,11 @@ import { describeVias, ViaResult, ViaSession } from '../../shared/via-session';
 import { toggled, ZoneList } from '../../shared/zone-list';
 
 type Pattern = 'rectangular' | 'concentric';
+type Fill = 'area' | 'edge';
 
 interface Options {
+  fill: Fill;
+  edgeGap: number;
   grid: number;
   pattern: Pattern;
   skipZones: string[];
@@ -29,7 +33,7 @@ interface Result extends ViaResult {
 
 @Component({
   selector: 'app-via-stitching',
-  imports: [NumberField, Segmented, Split, ToolPage, ViaActions, ViaAdvanced, ViaGroups, ViaOptions, ViaPreview, ZoneList],
+  imports: [FrequencyHint, NumberField, Segmented, Split, ToolPage, ViaActions, ViaAdvanced, ViaGroups, ViaOptions, ViaPreview, ZoneList],
   templateUrl: './via-stitching.html',
 })
 export class ViaStitching {
@@ -37,6 +41,12 @@ export class ViaStitching {
     { value: 'rectangular', label: 'Rectangular' },
     { value: 'concentric', label: 'Concentric' },
   ];
+  protected readonly fills: Option<Fill>[] = [
+    { value: 'area', label: 'Area' },
+    { value: 'edge', label: 'Edge' },
+  ];
+  protected readonly fill = signal<Fill>('area');
+  protected readonly edgeGap = signal(0.5);
   protected readonly grid = signal(2.54);
   protected readonly pattern = signal<Pattern>('rectangular');
   protected readonly skipZones = signal<string[]>([]);
@@ -44,10 +54,12 @@ export class ViaStitching {
   protected readonly singleZones = signal<string[]>([]);
   protected readonly session: ViaSession<Options> = new ViaSession('via-stitching', {
     read: () => ({
-      grid: this.grid(), pattern: this.pattern(), skipZones: this.skipZones(), crossZones: this.crossZones(),
+      fill: this.fill(), edgeGap: this.edgeGap(), grid: this.grid(), pattern: this.pattern(), skipZones: this.skipZones(), crossZones: this.crossZones(),
       singleZones: this.singleZones(),
     }),
-    write: ({ grid, pattern, skipZones, crossZones, singleZones }) => {
+    write: ({ fill, edgeGap, grid, pattern, skipZones, crossZones, singleZones }) => {
+      this.fill.set(fill);
+      this.edgeGap.set(edgeGap);
       this.grid.set(grid);
       this.pattern.set(pattern);
       this.skipZones.set(skipZones);
@@ -57,18 +69,23 @@ export class ViaStitching {
     netChanged: () => {
       for (const zones of [this.skipZones, this.crossZones, this.singleZones]) zones.set([]);
     },
-    valid: () => Number.isFinite(this.grid()) && !this.gridError(),
+    valid: () => [this.grid(), this.edgeGap()].every(Number.isFinite) && !this.gridError() && !this.edgeGapError(),
   });
 
-  protected readonly gridError = computed(() =>
-    this.grid() < this.session.copper() ? 'The grid cannot be smaller than the via copper.' : '',
-  );
+  protected readonly gridError = computed(() => {
+    if (this.fill() === 'edge') return this.session.pitchError(this.grid());
+    return this.grid() < this.session.copper() ? 'The grid cannot be smaller than the via copper.' : '';
+  });
+  protected readonly edgeGapError = computed(() => {
+    const minimum = this.session.plan().minEdge ?? 0;
+    return this.fill() === 'edge' && this.edgeGap() < minimum - 1e-9 ? `Use at least ${minimum} mm, as the board asks.` : '';
+  });
 
   /** Advanced options that are not the usual ones. */
   protected readonly changes = computed(
     () =>
       [
-        this.skipZones().length, this.crossZones().length, this.singleZones().length, this.pattern() !== 'rectangular',
+        this.skipZones().length, this.crossZones().length, this.singleZones().length, this.fill() === 'area' && this.pattern() !== 'rectangular',
       ].filter(Boolean).length,
   );
   protected readonly blocking = computed(() => this.session.blocking(this.crossZones()));

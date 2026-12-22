@@ -10,7 +10,7 @@ from pcb.geometry import mm_to_nm
 from pcb.placement import build_obstacles, via_rules
 from pcb.via_manager import read_board_rules
 from tools.via_stitching.manager import ViaStitchingManager
-from tools.via_stitching.types import StitchingOptions
+from tools.via_stitching.types import FillKind, StitchingOptions
 
 from .isolated_kicad import KiCadTestCase, undo
 
@@ -79,6 +79,15 @@ class Features(_Session):
         self.assertGreater(result.placed, 50, result)
         self.assertEqual(result.group_error, "")
         self.assertTrue(result.refilled, result.refill_error)
+        self.assert_drc_clean("features")
+
+
+    def test_4_a_row_along_the_edge_is_drc_clean(self):
+        manager = self.manager(grid=2.0)
+        manager.options.fill = FillKind.EDGE
+        result = manager.apply(replaced_group=manager.list_groups()[0].group_id)
+        # 320 mm around the board.
+        self.assertGreater(result.placed, 130, result)
         self.assert_drc_clean("features")
 
 

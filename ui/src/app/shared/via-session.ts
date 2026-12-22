@@ -100,6 +100,8 @@ interface Plan {
   /** What the board asks for, in mm: the clearance, and the gap to the tracks. */
   clearance?: number;
   minGap?: number;
+  /** From the edge of the zones to the vias. */
+  minEdge?: number;
   /** Copper zones of each net. */
   netZones?: Record<string, number>;
   /** Why spots are skipped. */
@@ -148,6 +150,9 @@ export class ViaSession<T extends object> {
       !this.copperError() && !this.drillError() && !this.clearanceError() &&
       !!this.net() && this.own.valid(),
   );
+
+  /** The closest two new vias can be, in mm. */
+  readonly minPitch = computed(() => +(this.copper() + (this.plan().clearance ?? 0)).toFixed(3));
 
   /** What is selected in KiCad that the tool uses; null while unknown. */
   readonly selection = signal<string[] | null>(null);
@@ -219,6 +224,10 @@ export class ViaSession<T extends object> {
       const timer = setTimeout(() => this.refresh('plan'), TYPING_MS);
       onCleanup(() => clearTimeout(timer));
     });
+  }
+
+  pitchError(pitch: number): string {
+    return pitch < this.minPitch() - 1e-9 ? `Use at least ${this.minPitch()} mm: the via plus the clearance of the board.` : '';
   }
 
   /** Zones of other nets that keep vias out, except the ones they can cross. */

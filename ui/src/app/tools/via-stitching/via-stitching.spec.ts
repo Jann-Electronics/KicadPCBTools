@@ -12,7 +12,7 @@ const ANSWERS: Record<string, unknown> = {
     nets: ['GND'],
     options: {
       net: 'GND', copper: 0.5, drill: 0.3, extraClearance: 0, refill: true,
-      grid: 1, pattern: 'rectangular', skipZones: [], crossZones: [], singleZones: [],
+      fill: 'area', edgeGap: 0.5, grid: 1, pattern: 'rectangular', skipZones: [], crossZones: [], singleZones: [],
     },
   },
   nets: ['GND'],

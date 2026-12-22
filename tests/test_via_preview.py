@@ -25,7 +25,7 @@ from .test_via_stitching import B, F, IN1, nm, snapshot, zone
 SHIELDING = {"copper": 0.6, "drill": 0.3, "extraClearance": 0, "refill": True, "net": "GND",
              "pitch": 2, "offset": 0.5, "side": "both", "crossZones": [], "tracks": []}
 STITCHING = {"copper": 0.6, "drill": 0.3, "extraClearance": 0, "refill": True, "net": "GND",
-             "grid": 5, "pattern": "rectangular", "skipZones": [], "crossZones": [], "singleZones": []}
+             "fill": "area", "edgeGap": 0.5, "grid": 5, "pattern": "rectangular", "skipZones": [], "crossZones": [], "singleZones": []}
 
 
 def track(uid, a, b, selected=False, layer=F):
@@ -268,7 +268,8 @@ class SavedGroups(unittest.TestCase):
             old = {"id": "a", "clearance": 0.3, "grid": 1, "pattern": "rectangular", "refill": True,
                    "skipZones": [], "crossZones": [], "singleZones": []}
             (Path(folder) / STORE.filename).write_text(json.dumps({"version": 1, "groups": [old]}), encoding="utf-8")
-            self.assertEqual(STORE.read(folder)["a"]["clearance"], 0.3)
+            read = STORE.read(folder)["a"]
+            self.assertEqual((read["clearance"], read["fill"], read["edgeGap"]), (0.3, "area", 0.5))
 
     def test_the_old_clearance_becomes_the_extra_one(self):
         net = SimpleNamespace(name="GND")

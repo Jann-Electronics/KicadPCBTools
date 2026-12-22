@@ -13,7 +13,7 @@ Lines a track with vias of a net you choose, usually GND, on one or both sides. 
 
 ## Options
 
-- **Pitch:** the distance between two vias, in a straight line. The wall turns around the corners without openings.
+- **Pitch:** the distance between two vias, in a straight line. The wall turns around the corners without openings. Check against a frequency works as in [Via Stitching](via-stitching.md).
 - **Gap, track to via:** the distance from the edge of the track to the edge of the via.
 - **Extra clearance,** in Advanced: the vias always keep the clearance the board asks for. This is added to it, to keep them farther from the copper of other nets. The gap to the shielded track does not change.
 - **Copper diameter, drill diameter, refill:** as in [Via Stitching](via-stitching.md).

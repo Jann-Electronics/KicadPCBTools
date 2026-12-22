@@ -49,6 +49,7 @@ Each point below is a decision that should not be reverted without reading why i
 - The pitch of a wall is the straight distance between its vias. Along the track, it left openings of almost twice the pitch outside the corners.
 - The vias of a wall are placed 2 nm farther than the gap: with the gap equal to the clearance, rounding a position left some of them 1 nm too close.
 - The via tools ask for an extra clearance and not for the whole one: a value below the board rule did nothing, without saying it.
+- A row along the edge follows each zone and not their union, because the vias need the copper of two layers. Zones with almost the same edge share one row.
 - Highlighting a group leaves the tracks selected in KiCad, because Route Shielding works on them.
 - A zone with copper on one layer gets vias only if asked: they connect nothing and the DRC reports them.
 - Zones of other nets block vias on every layer: each gap takes copper from a zone that is often carrying current. The user allows them one by one, because a ground plane inside can be covered by other nets on both sides.
@@ -157,7 +158,6 @@ Each point below is a decision that should not be reverted without reading why i
 
 ## Left for later in Via Stitching
 
-- A row of vias along the edge of a zone or of the board.
 - A staggered grid.
 - Vias in pads, for the heat of a part. Off by default, because open holes take the solder.
 - Blind and buried vias.

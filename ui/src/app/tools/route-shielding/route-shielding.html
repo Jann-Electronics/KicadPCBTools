@@ -19,6 +19,7 @@
       }
       <app-via-options placement="Wall" [session]="session">
         <app-number-field label="Pitch" [(value)]="pitch" [error]="pitchError()" />
+        <app-frequency-hint [value]="pitch()" />
         <app-number-field label="Gap, track to via" [(value)]="offset" [error]="offsetError()" />
         <app-segmented label="Side" [options]="sides" [(value)]="side" />
         @if (side() !== 'both') {

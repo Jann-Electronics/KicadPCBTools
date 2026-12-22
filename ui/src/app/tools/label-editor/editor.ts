@@ -4,12 +4,13 @@ import { Bridge } from '../../core/bridge';
 import { Point } from '../../core/geometry';
 import { stepsOf } from './artwork';
 import {
-  addPoint, boundsOf, boundsOfAll, boxOf, canRemovePoint, crowded, groupOf, isUpright, Item, mirror, mirrorAll, move, newId, pointsOf, Rect, removePoint, resolve, rotateAll, round, Text,
+  addPoint, Around, boundsOf, boundsOfAll, boxOf, Boxed, canRemovePoint, crowded, followsHeight, groupOf, isBoxed, isOutline, Item, mirror, mirrorAll, move, newId, pointsOf, removePoint, resolve, rotateAll, round, Text,
 } from './design';
 import { History } from './history';
 import { Letters } from './letters';
+import { READY_SHAPES } from './ready-shapes';
 
-export type ToolName = 'select' | 'poly' | 'rect' | 'line' | 'text';
+export type ToolName = 'select' | 'poly' | 'rect' | 'ellipse' | 'line' | 'text' | 'shape';
 
 /** Chosen corner or side. `at` is where a new point would go, in mm from where the side starts. */
 export type Spot = { kind: 'corner'; index: number } | { kind: 'side'; index: number; at: number };
@@ -23,6 +24,7 @@ export interface Design {
   /** Footprint the origin came from, or ''. */
   reference: string;
   back: boolean;
+  cut: Around;
 }
 
 /** What was copied. A whole label that was already on the board is pasted as another label. */
@@ -33,13 +35,14 @@ export interface Clip {
 
 const FAVORITE_FONTS = ['Rajdhani', 'Bahnschrift', 'Arial'];
 const RETRY_MS = 1000;
+const NEW_CUT: Around = { pads: true, silk: true, clearance: 0.2 };
 
 /** Editor state, shared by the canvas and the panel. */
 @Injectable()
 export class Editor {
   private readonly bridge = inject(Bridge);
   readonly letters = new Letters(this.bridge);
-  private readonly history = new History<Design>({ key: newId(), items: [], origin: [0, 0], reference: '', back: false });
+  private readonly history = new History<Design>({ key: newId(), items: [], origin: [0, 0], reference: '', back: false, cut: NEW_CUT });
   readonly design = this.history.state;
   readonly canUndo = this.history.canUndo;
   readonly canRedo = this.history.canRedo;
@@ -56,6 +59,8 @@ export class Editor {
   /** Group entered with a double click: its items are chosen one by one. */
   private readonly entered = signal('');
   readonly tool = signal<ToolName>('select');
+  /** What the 'shape' tool draws. */
+  readonly readyShape = signal(READY_SHAPES[0]);
   readonly step = signal(0.5);
   /** Grid steps added by the user. */
   readonly ownSteps = signal<readonly number[]>([]);
@@ -64,14 +69,16 @@ export class Editor {
   /** How each design was the last time it matched the board. */
   private readonly settled = signal<ReadonlyMap<string, string>>(new Map());
   private readonly content = computed(() => {
-    const { items, origin, back } = this.design();
-    return JSON.stringify([items, origin, back]);
+    const { items, origin, back, cut } = this.design();
+    return JSON.stringify([items, origin, back, cut]);
   });
   /** It has something the board does not have. */
   readonly pending = computed(() => !!this.items().length && this.settled().get(this.design().key) !== this.content());
   private untouched = '';
   /** Design that had everything deleted: its label must be deleted too. */
   readonly emptied = signal('');
+  /** What new labels start with. */
+  readonly newCut = signal(NEW_CUT);
   readonly fonts = signal<string[]>([]);
   readonly clip = signal<Clip | null>(null);
   private lastText: Pick<Text, 'font' | 'size' | 'bold'> | null = null;
@@ -101,8 +108,16 @@ export class Editor {
     void this.bridge.call('label-editor', 'set_grid', { step, own: ownSteps }).catch(() => undefined);
   }
 
-  load(items: readonly Item[], origin: Point, reference: string, back: boolean): void {
-    this.change({ key: newId(), items, origin, reference, back });
+  /** Changes it in this label, and the next ones start with it. */
+  setCut(values: Partial<Around>): void {
+    const cut = { ...this.design().cut, ...values };
+    this.newCut.set(cut);
+    this.change({ cut }, 'clearance' in values ? 'clearance' : '');
+    void this.bridge.call('label-editor', 'set_cut', { cut }).catch(() => undefined);
+  }
+
+  load(items: readonly Item[], origin: Point, reference: string, back: boolean, cut = this.newCut()): void {
+    this.change({ key: newId(), items, origin, reference, back, cut });
     this.select();
     this.tool.set('select');
   }
@@ -136,7 +151,8 @@ export class Editor {
 
   /** With another board, the same drawing starts again in another place and with nothing to undo. */
   restart(origin: Point): void {
-    this.history.reset({ ...this.design(), key: newId(), origin, reference: '' });
+    const cut = this.design().items.length ? this.design().cut : this.newCut();
+    this.history.reset({ ...this.design(), key: newId(), origin, reference: '', cut });
     // It comes from another board: it only moves to this one if asked.
     this.settle();
     this.select();
@@ -235,7 +251,7 @@ export class Editor {
     const items = this.items()
       .filter((item) => !gone.has(item.id))
       // Without its text, the rectangle keeps the size it had.
-      .map((item) => (item.kind === 'rect' && item.fit && gone.has(item.fit.text) ? { ...item, fit: null } : item));
+      .map((item) => (isBoxed(item) && item.fit && gone.has(item.fit.text) ? { ...item, fit: null } : item));
     this.change({ items });
     this.select();
     if (!items.length) this.emptied.set(this.design().key);
@@ -244,7 +260,7 @@ export class Editor {
   addPointHere(): void {
     const item = this.single();
     const spot = this.spot();
-    if (!item || item.kind === 'text' || spot?.kind !== 'side') return;
+    if (!item || !isOutline(item) || spot?.kind !== 'side') return;
     this.replace([item.id], () => addPoint(item, spot.index, spot.at));
     this.spot.set({ kind: 'corner', index: spot.index + 1 });
   }
@@ -253,16 +269,16 @@ export class Editor {
   removePointHere(): boolean {
     const item = this.single();
     const spot = this.spot();
-    if (!item || item.kind === 'text' || spot?.kind !== 'corner' || !canRemovePoint(item)) return false;
+    if (!item || !isOutline(item) || spot?.kind !== 'corner' || !canRemovePoint(item)) return false;
     this.replace([item.id], () => removePoint(item, spot.index));
     this.spot.set(null);
     return true;
   }
 
   /** The side that follows the length of a text: 0 the width, 1 the height. */
-  fittedSide(item: Rect): 0 | 1 | null {
+  fittedSide(item: Boxed): 0 | 1 | null {
     const inside = item.fit && this.texts().find((t) => t.id === item.fit!.text);
-    return !inside ? null : isUpright(inside) ? 1 : 0;
+    return !inside ? null : followsHeight(item, inside) ? 1 : 0;
   }
 
   duplicate(dx = 1, dy = 1): void {
@@ -276,7 +292,7 @@ export class Editor {
     const ids = items.map((item) => item.id);
     this.clip.set({
       // Without its text, the rectangle is copied with the size it has.
-      items: items.map((item) => (item.kind === 'rect' && item.fit && !ids.includes(item.fit.text) ? { ...item, fit: null } : item)),
+      items: items.map((item) => (isBoxed(item) && item.fit && !ids.includes(item.fit.text) ? { ...item, fit: null } : item)),
       isLabel: isPlaced && items.length === this.items().length,
     });
   }
@@ -310,7 +326,7 @@ export class Editor {
     const groups = new Map(items.map((item) => [item.group, newId()]));
     const copies = items.map((item): Item => {
       const copy = { ...move(item, dx, dy), id: ids.get(item.id)!, group: item.group && groups.get(item.group) };
-      const fit = copy.kind === 'rect' && copy.fit;
+      const fit = isBoxed(copy) && copy.fit;
       return fit ? { ...copy, fit: { ...fit, text: ids.get(fit.text) ?? fit.text } } : copy;
     });
     this.change({ items: [...this.design().items, ...copies] });

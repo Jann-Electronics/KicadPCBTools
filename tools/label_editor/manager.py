@@ -6,17 +6,20 @@ from kipy.proto.common.types import KIID
 from host.errors import UserError
 from pcb.board_reader import copper_geometry
 from pcb.commits import commit
-from pcb.footprints import read_footprints, read_selected_footprints, select_footprints, update_footprints
+from pcb.footprints import add_to_selection, read_footprints, read_selected_footprints, select_footprints, update_footprints
 from pcb.geometry import nm_to_mm
 from pcb.items import create_items
 from pcb.outline import bounds_mm, read_edges, svg_path
 from pcb.pads import draw_pad, pads_in
 from pcb.silkscreen import BACK, FRONT, draw_items, graphics_in, read_loose, side_strokes, straighten
 
-from . import label, lettering
+from . import exposed, label, lettering
 from .artwork import compose
 from .collisions import Obstacles
-from .design import check_items
+from .design import NO_CUT, check_cut, check_items
+
+
+SIDES = (("front", False), ("back", True))
 
 
 class LabelManager:
@@ -25,16 +28,23 @@ class LabelManager:
         self._get_board = get_board
         self._obstacles: Obstacles | None = None
 
-    def read_drawing(self) -> dict:
-        board = self._get_board()
+    def _read(self, board) -> tuple:
+        """The components with their silkscreen, the loose silkscreen, the edges, and all of it as obstacles."""
         footprints = read_footprints(board)
         edges = read_edges(board, footprints)
         groups = [_silk_of(fp) for fp in footprints]
         *drawn, loose = draw_items(board, [*groups, _visible(read_loose(board))])
-        self._obstacles = Obstacles(board, footprints, drawn, loose, edges)
+        openings = {back: exposed.read_openings(board, footprints, back) for back in (False, True)}
+        return footprints, groups, drawn, loose, edges, Obstacles(footprints, drawn, loose, edges, openings)
+
+    def read_drawing(self) -> dict:
+        footprints, groups, drawn, loose, edges, obstacles = self._read(self._get_board())
+        self._obstacles = obstacles
         return {
             "parts": [self._part(fp, silk, side_strokes(items)) for fp, silk, items in zip(footprints, groups, drawn)],
             "loose": side_strokes(loose),
+            "exposed": {side: exposed.draw(obstacles.openings[back]) for side, back in SIDES},
+            "componentSilk": {side: exposed.draw(obstacles.component_silk(back)) for side, back in SIDES},
             "outline": svg_path(edges),
             "bounds": bounds_mm(edges),
         }
@@ -49,11 +59,13 @@ class LabelManager:
             for t in lettering.letter(self._get_board(), texts)
         ]
 
-    def check(self, steps: list[dict], origin: list[float], back: bool, own: str) -> dict:
+    def check(self, steps: list[dict], origin: list[float], back: bool, own: str, cut: dict = NO_CUT) -> dict:
         """What the label would run into where it is now, as of the last read_drawing. 'own' is as in 'replace'."""
         if self._obstacles is None:
             self.read_drawing()
-        return self._obstacles.check(self._compose(self._get_board(), steps), origin, back, own)
+        art, was_cut = self._obstacles.cut(self._compose(self._get_board(), steps), origin, back, check_cut(cut))
+        found = self._obstacles.check(art, origin, back, own)
+        return {**found, "cut": was_cut, "empty": not art}
 
     @staticmethod
     def _compose(board, steps: list[dict]) -> list:
@@ -61,15 +73,24 @@ class LabelManager:
         return compose(steps, [t.shape for t in texts])
 
     def place(
-        self, steps: list[dict], items: list[dict], origin: list[float], back: bool, replace: str, select: bool = True
+        self, steps: list[dict], items: list[dict], origin: list[float], back: bool, replace: str, select: bool = True,
+        cut: dict = NO_CUT,
     ) -> dict:
         """'replace' is the id of the label being edited, or ''."""
         board = self._get_board()
         art = self._compose(board, steps)
+        cut = check_cut(cut)
+        if art and (cut["pads"] or cut["silk"]):
+            footprints, *_, obstacles = self._read(board)
+            art, _ = obstacles.cut(art, origin, back, cut)
+            if not art:
+                raise UserError("Nothing is left of the label after cutting it. Move it or use less space.")
+        else:
+            footprints = read_footprints(board)
         if not art:
             raise UserError("There is nothing to print. What you cut out needs a filled shape behind it.")
-        footprint = label.build(art, check_items(items), origin, back)
-        current = next((fp for fp in read_footprints(board) if fp.id.value == replace), None) if replace else None
+        footprint = label.build(art, check_items(items), origin, back, cut)
+        current = next((fp for fp in footprints if fp.id.value == replace), None) if replace else None
         with commit(board, "Label Editor"):
             if current is None:
                 footprint = self._create(board, footprint)
@@ -87,6 +108,13 @@ class LabelManager:
         if any(fp.id.value == label_id for fp in read_footprints(board)):
             with commit(board, "Label Editor"):
                 board.remove_items_by_id([KIID(value=label_id)])
+
+    def select(self, label_id: str) -> None:
+        """Leaves only that label selected in KiCad, or nothing with ''."""
+        board = self._get_board()
+        board.clear_selection()
+        if label_id:
+            add_to_selection(board, [KIID(value=label_id)])
 
     def selection(self) -> list[str]:
         return sorted(fp.id.value for fp in read_selected_footprints(self._get_board()))

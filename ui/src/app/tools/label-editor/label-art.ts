@@ -4,6 +4,13 @@ import { toPath } from '../../core/geometry';
 import { HATCH_PITCH, Step } from './artwork';
 import { Box, MetricOf } from './design';
 
+export interface Cut {
+  /** Apart, because they can overlap. */
+  paths: string[];
+  transform: string;
+  clearance: number;
+}
+
 const MARGIN = 5;
 let nextId = 0;
 
@@ -60,6 +67,20 @@ let nextId = 0;
             <svg:path [attr.d]="mark.d" fill-rule="evenodd" [attr.fill]="mark.color" [attr.transform]="mark.transform" />
           }
         }
+        @if (cut(); as cut) {
+          <svg:g
+            [attr.transform]="cut.transform"
+            [attr.stroke-width]="2 * cut.clearance"
+            fill="#000"
+            fill-rule="evenodd"
+            stroke="#000"
+            stroke-linejoin="round"
+          >
+            @for (d of cut.paths; track $index) {
+              <svg:path [attr.d]="d" />
+            }
+          </svg:g>
+        }
       </svg:mask>
     </svg:defs>
     <svg:rect
@@ -76,6 +97,8 @@ export class LabelArt {
   readonly steps = input.required<readonly Step[]>();
   readonly metricOf = input.required<MetricOf>();
   readonly bounds = input.required<Box | null>();
+  /** What is taken out of the finished drawing, with some space around. */
+  readonly cut = input<Cut | null>(null);
 
   protected readonly id = `label-art-${nextId++}`;
   protected readonly pitch = HATCH_PITCH;

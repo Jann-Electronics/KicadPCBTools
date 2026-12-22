@@ -3,7 +3,7 @@ import os
 from host.errors import UserError
 from host.tool import Tool, command, poll
 
-from .design import check_draft, read_templates, write_templates
+from .design import NO_CUT, check_cut, check_draft, read_templates, write_templates
 from .fonts import installed_fonts
 from .manager import LabelManager
 
@@ -33,6 +33,7 @@ class LabelEditorTool(Tool):
             "templates": read_templates(folder),
             "shared": read_templates(self.host.settings.folder),
             "grid": grid,
+            "cut": self.host.settings["labelCut"],
             "path": path,
             "draft": check_draft(self.host.settings["labelDrafts"].get(path)),
         }
@@ -51,6 +52,11 @@ class LabelEditorTool(Tool):
         self.host.settings.update(labelGrid=float(step), labelGrids=[float(s) for s in own])
 
     @command
+    def set_cut(self, cut: dict) -> None:
+        """What new labels start with."""
+        self.host.settings.update(labelCut=check_cut(cut))
+
+    @command
     def drawing(self) -> dict:
         return self.manager.read_drawing()
 
@@ -63,18 +69,23 @@ class LabelEditorTool(Tool):
         return self.manager.measure(texts)
 
     @command
-    def check(self, steps: list[dict], origin: list[float], back: bool, own: str) -> dict:
-        return self.manager.check(steps, origin, back, own)
+    def check(self, steps: list[dict], origin: list[float], back: bool, own: str, cut: dict = NO_CUT) -> dict:
+        return self.manager.check(steps, origin, back, own, cut)
 
     @command
     def place(
-        self, steps: list[dict], items: list[dict], origin: list[float], back: bool, replace: str, select: bool = True
+        self, steps: list[dict], items: list[dict], origin: list[float], back: bool, replace: str, select: bool = True,
+        cut: dict = NO_CUT,
     ) -> dict:
-        return self.manager.place(steps, items, origin, back, replace, select)
+        return self.manager.place(steps, items, origin, back, replace, select, cut)
 
     @command
     def remove(self, label: str) -> None:
         self.manager.remove(label)
+
+    @command
+    def select(self, label: str) -> None:
+        self.manager.select(label)
 
     @command
     def save(self, folder: str, templates: list[dict]) -> None:

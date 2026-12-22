@@ -4,6 +4,7 @@ import os
 import re
 import time
 
+from host.errors import UserError
 from host.session import Host
 from pcb.footprints import read_footprints, read_selected_footprints
 from tools.label_editor.tool import LabelEditorTool
@@ -18,6 +19,8 @@ STEPS = [
     {"kind": "area", "add": True, "points": POINTS},
     {"kind": "text", "add": False, "x": 0, "y": 0, "angle": 0, **LETTERING},
 ]
+
+CUT = {"pads": True, "silk": True, "clearance": 0.3}
 
 
 def square(size):
@@ -64,6 +67,27 @@ class LabelEditor(KiCadTestCase):
         self.tool.drawing()
         self.assertTrue(check(STEPS, [20, 24], False, "")["label"])
         self.assertFalse(check(STEPS, [20, 24], False, uid)["label"])
+        undo(self.kicad)
+
+    def test_it_is_cut_around_a_pad(self):
+        """A 4 mm square over the 1 x 0.5 mm pad 1 of U1, centred at 10.2, 8.1."""
+        found = self.tool.check(square(4), [7.5, 5], False, "", CUT)
+        self.assertEqual((found["cut"], found["pads"]), (True, []))
+        uid = self.tool.place(square(4), ITEMS, [7.5, 5], False, "", cut=CUT)["id"]
+        self.assertEqual(self.part(uid)["label"]["cut"], CUT)
+        self.assertEqual(self.tool.check(square(4), [7.5, 5], False, uid)["pads"], ["U1"])
+        with self.assertRaises(UserError):
+            self.tool.place(square(0.4), ITEMS, [10, 8], False, "", cut=CUT)
+        undo(self.kicad)
+
+    def test_choosing_a_label_leaves_only_it_selected(self):
+        first = self.tool.place(STEPS, ITEMS, [20, 24], False, "")["id"]
+        self.tool.place(STEPS, ITEMS, [35, 24], False, "")
+        self.tool.select(first)
+        self.assertEqual(self.tool.selection(), [first])
+        self.tool.select("")
+        self.assertEqual(self.tool.selection(), [])
+        undo(self.kicad)
         undo(self.kicad)
 
     def test_turning_and_flipping_it_in_kicad_is_seen(self):

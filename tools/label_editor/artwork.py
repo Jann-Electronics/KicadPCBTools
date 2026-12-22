@@ -26,6 +26,11 @@ def compose(steps: list[dict], letterings: list[BaseGeometry]) -> list[Polygon]:
     for step in steps:
         shape = _shape(step, letterings)
         art = art.union(shape) if step["add"] else art.difference(shape)
+    return printable(art)
+
+
+def printable(art: BaseGeometry) -> list[Polygon]:
+    """Its pieces, without the ones too small to print."""
     art = areas_only(shapely.set_precision(art, GRID_MM))
     return [p for p in shapely.get_parts(art) if p.area > SMALLEST_MM2]
 

@@ -127,7 +127,12 @@ Each point below is a decision that should not be reverted without reading why i
 - While dragging, the center snaps to pads closer than 5 mm, to the center of their component and to the other labels, even off the grid.
 - One label is edited at a time. When you switch to another, the one you leave is saved to the board on its own. An untouched template is replaced by the next one. Deleting every item deletes the label from the board. A label copied whole from the board is pasted as another label; a part of it, into the one being edited.
 - Templates are kept in `label_templates.json`, next to the project or, for all projects, in the plugin settings folder. Changing one does not change labels already placed, and a label does not follow its connector.
-- What the label runs into is found with exact shapes, in `collisions.py`: pads with an opening in the solder mask on that side, all visible silkscreen, and the edge of the board. It only warns: placing over something can be on purpose. Vias are not checked: most are covered with solder mask, and the ones that follow the board rules do not say which it is.
+- Selecting a label does not open it: it is marked in the list, in the drawing and in KiCad, and Edit or a double click opens it. Dragging it in the drawing does open it, because it moves it.
+- An ellipse keeps its angle in `turned`. A curved side keeps the tangent of a quarter of its arc, which does not change when the label is moved, turned or scaled. A corner that touches a curved side is always square.
+- Ready shapes become common polygons, rectangles or ellipses when they are placed.
+- Python gets ellipses and arcs as points, less than 0.005 mm away from the curve, so `artwork.py` does not know about them.
+- What the label runs into is found with exact shapes, in `collisions.py`: pads with an opening in the solder mask on that side, all visible silkscreen, and the edge of the board. It only warns: placing over something can be on purpose.
+- When it is placed, a label is cut around the silkscreen of the components and around exposed copper: pads and vias without solder mask on that side, and what is drawn on the mask layer. The design is stored whole, with what it is cut around and the clearance, so the cut is made again on each update. It does not follow a pad that is moved later. The space is measured from the copper, not from the opening of the mask. Labels made before this are not cut until it is turned on in them. KiCad lists the mask layer only in vias that are not tented, also when they follow the board rules.
 - 0.15 mm lines and 0.8 mm texts are common limits, not a rule. They are shown as a warning.
 - A label that was not placed is kept in the plugin settings, by board file, for the last 10 boards. It is offered and not opened by itself, because the board may have changed. A board that was never saved has no file to tell it apart, so nothing is kept.
 
@@ -162,7 +167,7 @@ Each point below is a decision that should not be reverted without reading why i
 - Detach Silkscreen: a real update from the library has not been tested.
 - Impedance Profiles: a width per layer would need rules in `.kicad_dru`.
 - Board Rotate: test a real board with tables, images or length tuning patterns.
-- Label Editor: free curves and images, if they are needed.
+- Label Editor: importing a logo from an SVG, if it is needed.
 - Not tested: writing with the schematic editor open, Linux and macOS.
 
 ## Left for later in Via Stitching

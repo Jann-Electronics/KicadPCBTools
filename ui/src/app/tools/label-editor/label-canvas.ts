@@ -1,24 +1,29 @@
 import { afterNextRender, Component, computed, ElementRef, inject, Injector, input, linkedSignal, output, signal } from '@angular/core';
 
-import { distance, distanceToSegment, Point, toPath } from '../../core/geometry';
+import { distance, distanceToPath, Point, toPath } from '../../core/geometry';
 import { toDrawing, ZoomView } from '../../core/zoom-view';
 import { elementSize } from '../../shared/element-size';
 import { ZoomControls } from '../../shared/zoom-controls';
 import { BoardDrawing } from './board-drawing';
 import { ContextMenu, MenuEntry } from './context-menu';
 import {
-  boundsOf, boundsOfAll, Box, boxOf, constrain, cornerDepth, cornerLimit, CornerShape, cornerWay, Fill, follow, groupOf, insertPoint, isInside, Item, line,
-  Look, middle, move, Outline, outline, pointAt, pointsOf, Poly, poly, Rect, rect, resizeText, rotateAll, round, sideAngle, sideLength, SMALLEST_MM,
-  SMALLEST_TEXT_MM, spanning, Text, text, textBox, touches, turn, withCornerSize, withSide,
+  alongSide, arcInside, boundsOf, boundsOfAll, Box, Boxed, boxOf, bulgeOf, constrain, cornerDepth, cornerLimit, CornerShape, cornerWay, curveOf, Ellipse, ellipse, Fill, follow,
+  groupOf, insertPoint, isBoxed, isByCurve, isInside, isOutline, Item, LARGEST_BULGE, line, Look, middle, move, Outline, overlap, pathOf, pointsOf, Poly, poly, Rect, rect,
+  resizeText, rotateAll, round, Shape, sideAngle, sideLength, SMALLEST_MM, SMALLEST_TEXT_MM, spanning, Text, text, textBox, touches, turn, withCornerSize,
+  withCurve, withSide,
 } from './design';
 import { Drawing, Part } from './drawing';
 import { Editor, Spot, ToolName } from './editor';
-import { LabelArt } from './label-art';
+import { Cut, LabelArt } from './label-art';
 import { align, Snap, snap } from './snap';
 import { SpotCard } from './spot-card';
 import { SpotEdit } from './spot-edit';
 
-type Draft = { kind: 'poly' | 'line'; points: Point[] } | { kind: 'rect'; points: [Point] };
+type BoxTool = 'rect' | 'ellipse' | 'shape';
+/** The ones in a box go from corner to corner; the rest, point by point. */
+type Draft = { kind: 'poly' | 'line'; points: Point[] } | { kind: BoxTool; points: [Point] };
+
+const isBoxTool = (kind: ToolName): kind is BoxTool => kind === 'rect' || kind === 'ellipse' || kind === 'shape';
 
 /** What the pointer does while it is pressed. */
 interface Drag {
@@ -71,13 +76,14 @@ const TURN_STEP = 15;
 const ROUND_PX = 18;
 const ROUND_STEP_MM = 0.1;
 const TEXT_STEP_MM = 0.1;
+const CURVE_STEP_MM = 0.1;
 /** On a shorter side, the middle handle covers the corner handles. */
 const SHORTEST_WITH_MIDDLE_PX = 60;
 const SHORTEST_ROUNDED_PX = 56;
 const FILLS: [Fill, string][] = [['solid', 'Filled'], ['hatch', 'Hatched'], ['outline', 'Outline'], ['cut', 'Cut out']];
 const LOOKS: [Look, string][] = [['boxed', 'In a box'], ['cut', 'Cut out'], ['plain', 'Plain']];
 const CORNERS: [CornerShape, string][] = [['square', 'Square'], ['round', 'Fillet'], ['cut', 'Chamfer']];
-const KEYS: Record<string, ToolName> = { v: 'select', p: 'poly', b: 'rect', l: 'line', t: 'text' };
+const KEYS: Record<string, ToolName> = { v: 'select', p: 'poly', b: 'rect', c: 'ellipse', l: 'line', t: 'text' };
 const ARROWS: Record<string, Point> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 @Component({
@@ -93,7 +99,10 @@ export class LabelCanvas {
   readonly hidden = input('');
   /** Where the label runs into something, as path data. */
   readonly clash = input('');
-  /** Click on a label that is already on the board. */
+  /** The labels selected in KiCad. */
+  readonly chosenLabels = input<readonly string[]>([]);
+  /** Click on a label that is already on the board, or outside of all of them. */
+  readonly chooseLabel = output<Part | null>();
   readonly openLabel = output<Part>();
   readonly removeLabel = output<Part>();
   /** Where the center of the pasted label goes, on the board. */
@@ -112,6 +121,8 @@ export class LabelCanvas {
     computation: () => null,
   });
   protected readonly cursor = signal<Snap | null>(null);
+  /** Shift while a box is drawn. */
+  private readonly isShifted = signal(false);
   protected readonly guides = signal<Snap | null>(null);
   protected readonly editing = signal('');
   protected readonly panning = signal(false);
@@ -142,6 +153,7 @@ export class LabelCanvas {
   protected isTabbed = false;
   /** The item where the last click landed: with the pointer captured, the double click does not say which one it is. */
   private pressed = '';
+  private pressedLabel = '';
 
   /** Millimeters per pixel. */
   protected readonly scale = computed(() => {
@@ -170,6 +182,17 @@ export class LabelCanvas {
   });
 
   protected readonly bounds = computed(() => boundsOfAll(this.editor.items(), this.metricOf));
+  /** What the label is cut around. Only what is near: there can be thousands of pads. */
+  protected readonly cut = computed((): Cut | null => {
+    const { origin: [x, y], back, cut: { pads, silk, clearance } } = this.editor.design();
+    const bounds = this.bounds();
+    if (!bounds) return null;
+    const box: Box = [bounds[0] + x - clearance, bounds[1] + y - clearance, bounds[2] + x + clearance, bounds[3] + y + clearance];
+    const side = back ? 'back' : 'front';
+    const { exposed, componentSilk } = this.board();
+    const near = [...(pads ? exposed[side] : []), ...(silk ? componentSilk[side] : [])].filter((opening) => overlap(box, opening.box));
+    return near.length ? { paths: near.map(({ d }) => d), transform: `translate(${-x} ${-y})`, clearance } : null;
+  });
   protected readonly shapes = computed(() =>
     this.editor.items().map((item) => ({
       id: item.id,
@@ -193,12 +216,12 @@ export class LabelCanvas {
     if (!item || this.draft() || this.writing()) return null;
     const points = item.kind === 'text' ? textBox(item, this.metricOf(item)) : pointsOf(item);
     const sides = item.kind === 'line' ? points.slice(1) : points;
-    const middles = sides.map((_, index) => ({ index, at: middle(points[index], points[(index + 1) % points.length]) }));
+    const middles = sides.map((_, index) => ({ index, at: this.middleOf(item, points, index) }));
     const fits = (index: number) => sideLength(points[index], points[(index + 1) % 4]) / this.scale() >= SHORTEST_WITH_MIDDLE_PX;
     return {
       points,
-      middles: item.kind === 'text' ? middles.filter(({ index }) => fits(index)) : middles,
-      rounds: item.kind === 'line' || item.kind === 'text' ? [] : points.map((_, i) => this.roundHandle(item, i)),
+      middles: item.kind === 'text' || item.kind === 'ellipse' ? middles.filter(({ index }) => fits(index)) : middles,
+      rounds: item.kind !== 'rect' && item.kind !== 'poly' ? [] : points.map((_, i) => this.roundHandle(item, i)),
     };
   });
   /** The rotate handle, above the chosen items, or below if it does not fit. */
@@ -217,17 +240,26 @@ export class LabelCanvas {
   protected readonly chosen = computed(() => {
     const item = this.editor.single();
     const spot = this.editor.spot();
-    if (!spot || !item || item.kind === 'text' || this.editor.tool() !== 'select') return null;
+    if (!spot || !item || !isOutline(item) || this.editor.tool() !== 'select') return null;
     const points = pointsOf(item);
     if (spot.index >= points.length) return null;
     const a = points[spot.index];
     const b = points[(spot.index + 1) % points.length];
     const isSide = spot.kind === 'side';
-    const at = isSide ? pointAt(a, spot.at, sideAngle(a, b)) : a;
+    const bulge = isSide ? bulgeOf(item, spot.index) : 0;
+    const at = isSide ? alongSide(a, b, bulge, spot.at / (sideLength(a, b) || 1)) : a;
     const [x0, y0, x1, y1] = boundsOf(item, this.metricOf);
     const [left, top] = this.toPixels([x0, y0]);
     const [right, bottom] = this.toPixels([x1, y1]);
-    return { at, side: isSide ? toPath([a, b]) : '', anchor: this.toPixels(at), box: [left, top, right, bottom] as const };
+    return { at, side: isSide ? toPath([a, ...arcInside(a, b, bulge), b]) : '', anchor: this.toPixels(at), box: [left, top, right, bottom] as const };
+  });
+
+  /** Handle to curve the chosen side: it takes the place of the one that adds a point. */
+  protected readonly curver = computed((): Point | null => {
+    const item = this.editor.single();
+    const spot = this.editor.spot();
+    if (!this.chosen()?.side || !item || !isOutline(item)) return null;
+    return this.middleOf(item, pointsOf(item), spot!.index);
   });
 
   /** Where what is being drawn ends now, with whatever was typed. */
@@ -235,19 +267,20 @@ export class LabelCanvas {
     const draft = this.draft();
     if (!draft) return null;
     const from = draft.points.at(-1)!;
-    const free = this.cursor()?.point ?? [from[0] + 5, from[1] + (draft.kind === 'rect' ? 3 : 0)];
+    const free = this.cursor()?.point ?? [from[0] + 5, from[1] + (isBoxTool(draft.kind) ? 3 : 0)];
     const [first, second] = this.typed().map((value, i) => {
       const number = value.trim() ? Number(value.replace(',', '.')) : NaN;
-      const isLength = i === 0 || draft.kind === 'rect';
+      const isLength = i === 0 || isBoxTool(draft.kind);
       return Number.isFinite(number) && (!isLength || number >= SMALLEST_MM) ? number : null;
     });
-    return first === null && second === null ? free : constrain(from, free, draft.kind === 'rect', [first, second]);
+    if (first === null && second === null) return isBoxTool(draft.kind) ? this.evenEnd(from, free) : free;
+    return constrain(from, free, isBoxTool(draft.kind), [first, second]);
   });
   protected readonly draftPath = computed(() => {
     const draft = this.draft();
     const end = this.draftEnd();
     if (!draft || !end) return '';
-    if (draft.kind === 'rect') return toPath(pointsOf(spanning(draft.points[0], end)), true);
+    if (isBoxTool(draft.kind)) return toPath(pathOf(this.boxItem(draft.kind, spanning(draft.points[0], end))), true);
     return toPath([...draft.points, end]);
   });
   /** The two dimensions of what is being drawn, next to the pointer. */
@@ -256,7 +289,7 @@ export class LabelCanvas {
     const end = this.draftEnd();
     if (!draft || !end) return null;
     const from = draft.points.at(-1)!;
-    const isRect = draft.kind === 'rect';
+    const isRect = isBoxTool(draft.kind);
     const values = isRect
       ? [Math.abs(end[0] - from[0]), Math.abs(end[1] - from[1])]
       : [sideLength(from, end), Math.round(sideAngle(from, end) * 10) / 10];
@@ -306,6 +339,10 @@ export class LabelCanvas {
         return draft ? 'Click the next point, or type its length. Enter finishes.' : 'Click where the line starts.';
       case 'rect':
         return draft ? 'Click the opposite corner, or type the width. Tab goes to the height.' : 'Drag from corner to corner.';
+      case 'ellipse':
+        return draft ? 'Click the opposite corner, or type the width. Shift makes a circle.' : 'Drag from corner to corner. Hold Shift for a circle.';
+      case 'shape':
+        return draft ? 'Click the opposite corner, or type the width.' : `Drag to draw the ${this.editor.readyShape().name.toLowerCase()}, or press Enter.`;
       case 'text':
         return 'Click where the text goes.';
       default: {
@@ -313,12 +350,14 @@ export class LabelCanvas {
         if (this.turning()) return 'It turns in steps of 15°. Hold Shift to turn freely.';
         const item = this.editor.single();
         if (!this.editor.selected().length) {
-          const first = this.editor.items().length ? 'Drag to select.' : this.labels().length ? 'Click a label to edit it.' : '';
+          const first = this.editor.items().length ? 'Drag to select.' : this.labels().length ? 'Click a label to select it, double-click to edit it.' : '';
           return `${first} Right-click for options, or drag with it to move the view.`.trim();
         }
+        if (this.curver()) return 'Drag the dot in the middle to curve the side. Type a number to change it, or right-click for options.';
         if (this.editor.spot()) return 'Type a number to change it, or right-click for options.';
         if (!item) return 'Space turns it. Right-click for options.';
         if (item.kind === 'text') return 'Drag a corner to resize it. Double-click to write. Space turns it.';
+        if (item.kind === 'ellipse') return 'Drag a corner to resize it. Hold Shift for a circle. Space turns it.';
         return `${item.kind === 'line' ? '' : 'Drag a round dot to round its corner. '}Right-click for options. Space turns it.`;
       }
     }
@@ -381,17 +420,24 @@ export class LabelCanvas {
     const id = target.getAttribute('data-item');
     const label = target.getAttribute('data-label');
     this.pressed = id ?? '';
+    this.pressedLabel = label ?? '';
     if (handle === 'turn') this.grabTurner(at);
+    else if (handle === 'curve') this.grabCurve(at);
     else if (handle?.startsWith('r')) this.grabRound(Number(handle.slice(1)), at);
     else if (handle) this.grabHandle(handle, at);
     else if (id) this.grabItem(id, at, event.shiftKey);
-    else if (!label || event.shiftKey || !this.grabLabel(label, event)) this.startMarquee(at, event.shiftKey, label);
+    else this.startMarquee(at, event.shiftKey, label);
     svg.setPointerCapture(event.pointerId);
   }
 
   protected doubleClick(): void {
     const { editor } = this;
     if (editor.tool() !== 'select') return;
+    const label = this.board().parts.find((part) => part.id === this.pressedLabel);
+    if (label) {
+      this.openLabel.emit(label);
+      return;
+    }
     const entered = editor.enter(this.pressed);
     if (editor.texts().some((item) => item.id === this.pressed)) this.write(this.pressed);
     else if (!entered) editor.addPointHere();
@@ -436,6 +482,7 @@ export class LabelCanvas {
       return;
     }
     const at = this.at(event);
+    this.isShifted.set(event.shiftKey);
     this.cursor.set(this.snap(at));
     const { drag } = this;
     if (!drag) return;
@@ -454,11 +501,11 @@ export class LabelCanvas {
       this.zoom().endPan();
     }
     if (drag && !drag.moved && event.type === 'pointerup') drag.click?.();
-    // A rectangle can be made by dragging or with two clicks.
+    // A box can be made by dragging or with two clicks.
     const draft = this.draft();
-    if (draft?.kind === 'rect' && event.type === 'pointerup') {
+    if (draft && isBoxTool(draft.kind) && event.type === 'pointerup') {
       const at = this.at(event);
-      if (distance(draft.points[0], at) > CLOSE_PX * this.scale()) this.finish(this.snap(at).point);
+      if (distance(draft.points[0], at) > CLOSE_PX * this.scale()) this.finish(this.evenEnd(draft.points[0], this.snap(at).point));
     }
   }
 
@@ -544,7 +591,7 @@ export class LabelCanvas {
     const end = this.draftEnd()!;
     this.focusDrawing();
     if (event.key === 'Escape') this.typed.set(['', '']);
-    else if (this.draft()!.kind === 'rect') this.finish(end);
+    else if (isBoxTool(this.draft()!.kind)) this.finish(end);
     else this.draw(end, true);
   }
 
@@ -553,11 +600,13 @@ export class LabelCanvas {
     const draft = this.draft();
     const tool = this.editor.tool();
     if (!draft) {
-      if (tool === 'rect') this.addRect(rect({ width: 6, height: 3 }));
+      if (tool === 'rect') this.addShape(rect({ width: 6, height: 3 }));
+      else if (tool === 'ellipse') this.addShape(ellipse({ width: 3, height: 3 }));
+      else if (tool === 'shape') this.addShape(this.boxItem('shape', rect({ width: this.editor.readyShape().size, height: this.editor.readyShape().size })));
       else if (tool !== 'select') this.draw([0, 0], true);
       else if (this.editor.single()?.kind === 'text') this.write(this.editor.single()!.id);
       else this.openCard();
-    } else if (draft.kind === 'rect') this.finish(this.draftEnd()!);
+    } else if (isBoxTool(draft.kind)) this.finish(this.draftEnd()!);
     else this.finish();
   }
 
@@ -603,7 +652,7 @@ export class LabelCanvas {
   /** With the keyboard: chooses the first corner if nothing is chosen, and moves to the card. */
   private openCard(): void {
     const item = this.editor.single();
-    if (!item || item.kind === 'text') return;
+    if (!item || !isOutline(item)) return;
     if (!this.editor.spot()) this.editor.spot.set({ kind: 'corner', index: 0 });
     this.cardIsOpen.set(true);
     afterNextRender(() => this.element.querySelector<HTMLElement>('app-spot-card button')?.focus(), { injector: this.injector });
@@ -612,7 +661,7 @@ export class LabelCanvas {
   private dropPoint(): void {
     const draft = this.draft()!;
     const points = draft.points.slice(0, -1);
-    this.draft.set(draft.kind === 'rect' || !points.length ? null : { kind: draft.kind, points });
+    this.draft.set(isBoxTool(draft.kind) || !points.length ? null : { kind: draft.kind as 'poly' | 'line', points });
   }
 
   private draw(at: Point, exact = false): void {
@@ -626,25 +675,26 @@ export class LabelCanvas {
       editor.add(item);
       this.write(item.id);
     } else if (!draft) {
-      this.draft.set(tool === 'rect' ? { kind: 'rect', points: [point] } : { kind: tool as 'poly' | 'line', points: [point] });
-    } else if (draft.kind === 'rect') {
-      this.finish(point);
+      this.draft.set(isBoxTool(tool) ? { kind: tool, points: [point] } : { kind: tool as 'poly' | 'line', points: [point] });
+    } else if (isBoxTool(draft.kind)) {
+      this.finish(isTyped ? point : this.evenEnd(draft.points[0], point));
     } else {
       const reach = exact ? SMALLEST_MM / 2 : CLOSE_PX * this.scale();
       const closes = draft.kind === 'poly' && draft.points.length > 2 && distance(draft.points[0], exact || isTyped ? point : at) < reach;
       // The second click of a double click lands on the last point.
       if (closes || distance(draft.points.at(-1)!, point) < SMALLEST_MM / 2) this.finish();
-      else this.draft.set({ kind: draft.kind, points: [...draft.points, point] });
+      else this.draft.set({ kind: draft.kind as 'poly' | 'line', points: [...draft.points, point] });
     }
   }
 
   private finish(corner?: Point): void {
     const draft = this.draft()!;
-    if (draft.kind === 'rect') {
-      const shape = spanning(draft.points[0], corner!);
-      if (Math.min(shape.width, shape.height) < SMALLEST_MM) return;
+    if (isBoxTool(draft.kind)) {
+      const box = spanning(draft.points[0], corner!);
+      if (Math.min(box.width, box.height) < SMALLEST_MM) return;
+      const shape = this.boxItem(draft.kind, box);
       this.cancel();
-      this.addRect(shape);
+      this.addShape(shape);
     } else if (draft.kind === 'poly' && draft.points.length > 2) {
       this.cancel();
       this.editor.add({ ...poly(draft.points), fill: this.editor.isOverInk(draft.points) ? 'cut' : 'solid' });
@@ -654,8 +704,20 @@ export class LabelCanvas {
     }
   }
 
-  private addRect(shape: Rect): void {
-    this.editor.add({ ...shape, fill: this.editor.isOverInk(pointsOf(shape)) ? 'cut' : 'solid' });
+  private addShape(shape: Item): void {
+    this.editor.add({ ...shape, fill: this.editor.isOverInk(pointsOf(shape)) ? 'cut' : 'solid' } as Item);
+  }
+
+  private boxItem(kind: BoxTool, box: Rect): Shape {
+    if (kind === 'rect') return box;
+    const { x, y, width, height } = box;
+    return kind === 'ellipse' ? ellipse({ x, y, width, height }) : (this.editor.readyShape().make(box) as Shape);
+  }
+
+  /** The corner of a box with equal sides: with Shift, or without it in the shapes that keep their proportions. */
+  private evenEnd(from: Point, to: Point): Point {
+    const isEven = this.editor.tool() === 'shape' && this.editor.readyShape().isEven;
+    return isEven === this.isShifted() ? to : squared(from, to);
   }
 
   private pan(event: PointerEvent, click: () => void): void {
@@ -664,8 +726,8 @@ export class LabelCanvas {
     this.drag = { from: [event.clientX, event.clientY], moved: false, to: () => undefined, click };
   }
 
-  /** Takes a label from the board as if it were already open. Returns false if another one must be saved first. */
-  private grabLabel(id: string, event: PointerEvent): boolean {
+  /** Dragging a label opens it and moves it. Returns false if another one must be saved first. */
+  private grabLabel(id: string, from: Point): boolean {
     const { editor } = this;
     const part = this.board().parts.find((p) => p.id === id);
     if (!part || editor.pending()) return false;
@@ -673,9 +735,10 @@ export class LabelCanvas {
     this.openLabel.emit(part);
     const [first] = editor.items();
     if (editor.design().key === key || !first) return false;
-    this.grabItem(first.id, this.at(event), false);
-    // A single click leaves the whole label chosen.
-    this.drag!.click = undefined;
+    // The origin is now the one of the label.
+    const [x, y] = editor.design().origin;
+    this.grabItem(first.id, [from[0] - x, from[1] - y], false);
+    this.drag!.moved = true;
     return true;
   }
 
@@ -685,7 +748,14 @@ export class LabelCanvas {
     this.drag = {
       from,
       moved: false,
-      to: (point) => {
+      to: (point, event) => {
+        if (label && !add && !this.marquee()) {
+          const [x, y] = editor.design().origin;
+          if (this.grabLabel(label, [from[0] + x, from[1] + y])) {
+            this.drag!.to(this.at(event), event);
+            return;
+          }
+        }
         const touching = point[0] < from[0];
         const box = boxOf([from, point]);
         this.marquee.set({ path: toPath([from, [point[0], from[1]], point, [from[0], point[1]]], true), touching });
@@ -694,8 +764,11 @@ export class LabelCanvas {
       },
       click: () => {
         const part = label && this.board().parts.find((p) => p.id === label);
-        if (part) this.openLabel.emit(part);
-        else if (!add) editor.select();
+        if (part) this.chooseLabel.emit(part);
+        else if (!add) {
+          editor.select();
+          this.chooseLabel.emit(null);
+        }
       },
     };
   }
@@ -720,7 +793,7 @@ export class LabelCanvas {
     let centre = middle([box[0], box[1]], [box[2], box[3]]);
     // The item point closest to where it was grabbed snaps to the grid.
     const item = base.find((i) => i.id === id)!;
-    let anchor = nearest(from, item.kind === 'line' || item.kind === 'poly' ? item.points : anchorsOf(item));
+    let anchor = nearest(from, anchorsOf(item));
     const merge = `drag:${performance.now()}`;
     let last = from;
     let started = false;
@@ -790,10 +863,44 @@ export class LabelCanvas {
     };
   }
 
+  /** Middle of a side as if it were straight, and which way it curves with a positive curve. */
+  private curveWay(item: Outline, side: number): { half: Point; normal: Point; length: number } {
+    const points = pointsOf(item);
+    const [a, b] = [points[side], points[(side + 1) % points.length]];
+    const length = sideLength(a, b) || 1;
+    return { half: middle(a, b), normal: [(b[1] - a[1]) / length, (a[0] - b[0]) / length], length };
+  }
+
+  /** The curve stops at straight and at half a circle on each side. */
+  private grabCurve(from: Point): void {
+    const item = this.editor.single();
+    const spot = this.editor.spot();
+    if (!item || !isOutline(item) || spot?.kind !== 'side') return;
+    const { normal, length } = this.curveWay(item, spot.index);
+    const before = curveOf(item, spot.index);
+    const merge = `curve:${performance.now()}`;
+    this.drag = {
+      from,
+      moved: false,
+      to: (point) => {
+        const free = before + (point[0] - from[0]) * normal[0] + (point[1] - from[1]) * normal[1];
+        const stop = [0, length / 2, -length / 2].find((s) => Math.abs(s - free) < SNAP_PX * this.scale());
+        const curve = stop ?? Math.round(free / CURVE_STEP_MM) * CURVE_STEP_MM;
+        this.editor.replace([item.id], () => withCurve(item, spot.index, curve), merge, Infinity);
+        this.editor.spot.set(spot);
+      },
+    };
+  }
+
+  /** Middle of a side, on its arc if it is curved. */
+  private middleOf(item: Item, points: readonly Point[], side: number): Point {
+    return alongSide(points[side], points[(side + 1) % points.length], isOutline(item) ? bulgeOf(item, side) : 0, 0.5);
+  }
+
   /** Dragging inward rounds the corner; with Shift, all of them. */
   private grabRound(index: number, from: Point): void {
     const item = this.editor.single();
-    if (!item || item.kind === 'text' || item.kind === 'line') return;
+    if (!item || (item.kind !== 'rect' && item.kind !== 'poly')) return;
     const way = cornerWay(pointsOf(item), index);
     if (!way) return;
     const { shape, size } = item.corners[index];
@@ -821,7 +928,7 @@ export class LabelCanvas {
     const count = points.length;
     const before = sideLength(points[index], points[(index + count - 1) % count]);
     const after = sideLength(points[index], points[(index + 1) % count]);
-    if (!way || Math.min(before, after) / this.scale() < SHORTEST_ROUNDED_PX) return null;
+    if (!way || isByCurve(item, index) || Math.min(before, after) / this.scale() < SHORTEST_ROUNDED_PX) return null;
     const { shape, size } = item.corners[index];
     const fits = Math.min(size, cornerLimit(points, index, item.corners[index]));
     const reach = (shape === 'square' ? 0 : fits * cornerDepth(way.half, shape)) + ROUND_PX * this.scale();
@@ -878,7 +985,7 @@ export class LabelCanvas {
     const label = this.board().parts.find((part) => part.id === target.getAttribute('data-label'));
     if (label) {
       show('Label', [
-        [{ label: 'Edit label', hint: 'Click', run: () => this.openLabel.emit(label) }, { label: 'Copy label', run: () => this.copyLabel(label) }],
+        [{ label: 'Edit label', hint: 'Double-click', run: () => this.openLabel.emit(label) }, { label: 'Copy label', run: () => this.copyLabel(label) }],
         [{ label: 'Delete label', danger: true, run: () => this.removeLabel.emit(label) }],
       ]);
       return;
@@ -886,11 +993,12 @@ export class LabelCanvas {
     const handle = target.getAttribute('data-handle');
     const id = target.getAttribute('data-item');
     if (editor.tool() !== 'select') editor.tool.set('select');
-    if (handle === 'turn' || editor.single()?.kind === 'text') editor.spot.set(null);
+    const single = editor.single();
+    if (handle === 'turn' || (handle && single && !isOutline(single))) editor.spot.set(null);
     else if (handle?.startsWith('m')) this.chooseSide(at);
-    else if (handle) editor.spot.set({ kind: 'corner', index: Number(handle.slice(1)) });
+    else if (handle && handle !== 'curve') editor.spot.set({ kind: 'corner', index: Number(handle.slice(1)) });
     else if (id) this.pointAtItem(id, at);
-    else {
+    else if (!handle) {
       show('Drawing', this.emptyMenu(at));
       return;
     }
@@ -902,7 +1010,7 @@ export class LabelCanvas {
   private pointAtItem(id: string, at: Point): void {
     const { editor } = this;
     const item = editor.items().find((i) => i.id === id)!;
-    if (item.kind !== 'text') {
+    if (isOutline(item)) {
       const points = pointsOf(item);
       const index = points.indexOf(nearest(at, points));
       const isCorner = distance(points[index], at) < 2 * CLOSE_PX * this.scale();
@@ -948,6 +1056,8 @@ export class LabelCanvas {
         [
           { label: 'Length...', disabled: edit.isFittedLength(), run: () => begin(side) },
           { label: 'Side angle...', run: () => begin('tilt') },
+          { label: 'Curve...', run: () => begin('curve') },
+          ...(edit.curve() ? [{ label: 'Make it straight', run: () => edit.setCurve(0) }] : []),
           more,
         ],
         // Fill and order are left to the click inside and the panel: everything together does not fit.
@@ -1023,6 +1133,7 @@ export class LabelCanvas {
       [
         { label: 'Text here', hint: 'T', run: add('text') },
         { label: 'Rectangle from here', hint: 'B', run: add('rect') },
+        { label: 'Circle or ellipse from here', hint: 'C', run: add('ellipse') },
         { label: 'Polygon from here', hint: 'P', run: add('poly') },
         { label: 'Line from here', hint: 'L', run: add('line') },
       ],
@@ -1059,14 +1170,26 @@ export class LabelCanvas {
       const normal: Point = [(a[1] - b[1]) / length, (b[0] - a[0]) / length];
       const isOutwards = normal[0] * (inner[0] - half[0]) + normal[1] * (inner[1] - half[1]) < 0;
       const value = round(edit.tilt());
-      return [{
+      const curve = edit.curve();
+      const inwards: Point = isOutwards ? [-normal[0], -normal[1]] : normal;
+      const largest = (LARGEST_BULGE * length) / 2;
+      return [...(edit.length() / this.scale() > SHORTEST_LABELLED_PX ? [{
+        key: 'curve',
+        name: 'How far the side curves, in mm',
+        label: `Curve ${+curve.toFixed(2)}`,
+        value: curve,
+        min: -largest,
+        max: largest,
+        ...beside(half, inwards, 54 + 40 * Math.abs(inwards[0])),
+        set: (value: number) => edit.setCurve(value),
+      }] : []), {
         key: 'tilt',
         name: 'Angle of the side in degrees',
         label: `${+value.toFixed(2)}°`,
         value,
         min: -360,
         max: 360,
-        ...beside(half, isOutwards ? [-normal[0], -normal[1]] : normal, 28),
+        ...beside(half, inwards, 28),
         set: (tilt) => edit.setTilt(tilt),
       }];
     }
@@ -1144,7 +1267,7 @@ export class LabelCanvas {
   /** Chooses the side under the pointer, if there is one. */
   private chooseSide(at: Point): boolean {
     const item = this.editor.single();
-    const spot = item && item.kind !== 'text' && this.sideAt(item, at);
+    const spot = item && isOutline(item) && this.sideAt(item, at);
     if (spot) this.editor.spot.set(spot);
     return !!spot;
   }
@@ -1152,12 +1275,15 @@ export class LabelCanvas {
   private sideAt(item: Outline, at: Point): Spot | null {
     const points = pointsOf(item);
     const end = (i: number) => points[(i + 1) % points.length];
-    const away = points.slice(0, item.kind === 'line' ? -1 : undefined).map((p, i) => distanceToSegment(at, p, end(i)));
+    const arcs = points.slice(0, item.kind === 'line' ? -1 : undefined).map((p, i) => [p, ...arcInside(p, end(i), bulgeOf(item, i)), end(i)]);
+    const away = arcs.map((arc) => distanceToPath(at, arc));
     const index = away.indexOf(Math.min(...away));
     const reach = item.kind === 'line' ? Infinity : SIDE_PX * this.scale();
     if (away[index] > reach) return null;
     const length = sideLength(points[index], end(index));
-    const along = Math.sqrt(Math.max(0, distance(points[index], at) ** 2 - away[index] ** 2));
+    const arc = arcs[index];
+    const near = arc.indexOf(nearest(at, arc));
+    const along = arc.length > 2 ? (length * near) / (arc.length - 1) : Math.sqrt(Math.max(0, distance(points[index], at) ** 2 - away[index] ** 2));
     const step = this.editor.step();
     const snapped = round(Math.round(along / step) * step);
     return { kind: 'side', index, at: snapped > 0 && snapped < length ? snapped : round(length / 2) };
@@ -1172,6 +1298,10 @@ export class LabelCanvas {
       this.grabText(item, index, isMiddle, from);
       return;
     }
+    if (item.kind === 'ellipse') {
+      this.grabEllipse(item, index, isMiddle, from);
+      return;
+    }
     const merge = `drag:${performance.now()}`;
     const points = pointsOf(item);
     const edit = (change: (point: Point) => Item) => (point: Point) => {
@@ -1182,14 +1312,14 @@ export class LabelCanvas {
     };
     const click = () => {
       const spot = this.editor.spot();
-      if (isMiddle) this.chooseSide(middle(points[index], points[(index + 1) % points.length]));
+      if (isMiddle) this.chooseSide(this.middleOf(item, points, index));
       else this.editor.spot.set(spot?.kind === 'corner' && spot.index === index ? null : { kind: 'corner', index });
     };
     let change: (point: Point) => Item;
     if (item.kind === 'rect') {
       const opposite = points[(index + 2) % 4];
       change = (point) => {
-        const next = spanning(opposite, isMiddle ? alongSide(points, index, point) : point);
+        const next = spanning(opposite, isMiddle ? slideSide(points, index, point) : point);
         return this.resized(item, next);
       };
     } else if (isMiddle) {
@@ -1220,34 +1350,56 @@ export class LabelCanvas {
     };
   }
 
-  /** A rectangle that follows a text only changes in the other direction. */
-  private resized(item: Rect, { x, y, width, height }: { x: number; y: number; width: number; height: number }): Rect {
+  /** The opposite corner or side stays in place, also when it is turned. With Shift it becomes a circle. */
+  private grabEllipse(item: Ellipse, index: number, isMiddle: boolean, from: Point): void {
+    const points = pointsOf(item);
+    const angle = item.turned ?? 0;
+    const opposite = points[(index + 2) % 4];
+    const level = points.map((p) => turn(p, -angle, opposite));
+    const merge = `drag:${performance.now()}`;
+    this.drag = {
+      from,
+      moved: false,
+      to: (point, event) => {
+        const found = this.snap(point, [item.id]);
+        this.guides.set(found);
+        const to = turn(found.point, -angle, opposite);
+        const next = spanning(opposite, isMiddle ? slideSide(level, index, to) : event.shiftKey ? squared(opposite, to) : to);
+        const [x, y] = turn([next.x, next.y], angle, opposite);
+        this.editor.replace([item.id], () => this.resized(item, { x, y, width: next.width, height: next.height }), merge, Infinity);
+      },
+    };
+  }
+
+  /** A shape that follows a text only changes in the other direction. */
+  private resized<T extends Boxed>(item: T, { x, y, width, height }: { x: number; y: number; width: number; height: number }): T {
     const fitted = this.editor.fittedSide(item);
     const sizes = { width: Math.max(SMALLEST_MM, width), height: Math.max(SMALLEST_MM, height) };
     if (fitted === null) return { ...item, x, y, ...sizes };
+    if (item.kind === 'ellipse') return { ...item, ...(fitted ? { width: sizes.width } : { height: sizes.height }) };
     return fitted ? { ...item, x, width: sizes.width } : { ...item, y, height: sizes.height };
   }
 
-  private setSide(item: Outline, side: number, value: number): void {
-    if (item.kind === 'rect') this.editor.set(item.id, side % 2 ? { height: value } : { width: value });
+  private setSide(item: Shape, side: number, value: number): void {
+    if (isBoxed(item)) this.editor.set(item.id, side % 2 ? { height: value } : { width: value });
     else this.editor.set(item.id, { points: withSide(item.points, side, value) });
   }
 
   /** Side dimensions, outside the shape. */
-  private measures(item: Outline, setter: (side: number) => Dimension['set']): Dimension[] {
+  private measures(item: Shape, setter: (side: number) => Dimension['set']): Dimension[] {
     const points = pointsOf(item);
     const mm = this.scale();
     const centre = points.reduce<Point>((sum, p) => [sum[0] + p[0] / points.length, sum[1] + p[1] / points.length], [0, 0]);
-    const count = item.kind === 'rect' ? 2 : item.kind === 'line' ? points.length - 1 : points.length;
+    const count = isBoxed(item) ? 2 : item.kind === 'line' ? points.length - 1 : points.length;
     return Array.from({ length: count }, (_, side) => side).flatMap((side): Dimension[] => {
       const [a, b] = [points[side], points[(side + 1) % points.length]];
       const length = sideLength(a, b);
-      if (length / mm < SHORTEST_LABELLED_PX && item.kind !== 'rect') return [];
-      const [mx, my] = middle(a, b);
+      if (length / mm < SHORTEST_LABELLED_PX && !isBoxed(item)) return [];
+      const [mx, my] = this.middleOf(item, points, side);
       let normal: Point = length ? [(b[1] - a[1]) / length, (a[0] - b[0]) / length] : [0, -1];
       if (normal[0] * (mx - centre[0]) + normal[1] * (my - centre[1]) < 0) normal = [-normal[0], -normal[1]];
       const away = [18 + 14 * Math.abs(normal[0]), 18];
-      const isFitted = item.kind === 'rect' && side === this.editor.fittedSide(item);
+      const isFitted = isBoxed(item) && side === this.editor.fittedSide(item);
       const [left, top] = this.toPixels([mx, my]);
       return [{
         key: `${item.id}:${side}`,
@@ -1263,9 +1415,9 @@ export class LabelCanvas {
     });
   }
 
-  /** A rectangle only shows its width and height. */
+  /** A box only shows its width and height. */
   private sideKey(item: Item, side: number): number {
-    return item.kind === 'rect' ? side % 2 : side;
+    return isBoxed(item) ? side % 2 : side;
   }
 
   private focusDrawing(): void {
@@ -1283,8 +1435,7 @@ export class LabelCanvas {
   }
 
   private pathOf(item: Item): readonly Point[] {
-    if (item.kind === 'line') return item.points;
-    return item.kind === 'text' ? textBox(item, this.metricOf(item)) : outline(pointsOf(item), item.corners);
+    return item.kind === 'text' ? textBox(item, this.metricOf(item)) : pathOf(item);
   }
 
   /** What the center of the dragged item lines up with. */
@@ -1314,12 +1465,22 @@ export class LabelCanvas {
 }
 
 /** Opposite corner that keeps the rectangle the same, except for the side being dragged. */
-function alongSide(points: readonly Point[], side: number, to: Point): Point {
+function slideSide(points: readonly Point[], side: number, to: Point): Point {
   const corner = points[side];
   return side % 2 ? [to[0], corner[1]] : [corner[0], to[1]];
 }
 
+/** Corner that makes the box a square, as large as the farthest side. */
+function squared([x, y]: Point, to: Point): Point {
+  const side = Math.max(Math.abs(to[0] - x), Math.abs(to[1] - y));
+  return [round(x + (to[0] < x ? -side : side)), round(y + (to[1] < y ? -side : side))];
+}
+
 function anchorsOf(item: Item): Point[] {
+  if (item.kind === 'ellipse') {
+    const points = pointsOf(item);
+    return [[item.x, item.y], ...points.map((p, i) => middle(p, points[(i + 1) % 4]))];
+  }
   return item.kind === 'rect' ? [[item.x, item.y], ...pointsOf(item)] : pointsOf(item);
 }
 

@@ -3,7 +3,7 @@ import { Component, inject } from '@angular/core';
 import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
 import { FINE_LINE_MM, FINE_TEXT_MM, isFine } from './checks';
-import { Fill, holderOf, Item, Look, Rect } from './design';
+import { Boxed, boxOf, Fill, holderOf, Item, Look, pathOf, Poly, round, scale } from './design';
 import { Editor } from './editor';
 
 @Component({
@@ -21,7 +21,7 @@ export class ItemProperties {
   protected readonly isFine = isFine;
   protected readonly fineLine = FINE_LINE_MM;
   protected readonly fineText = FINE_TEXT_MM;
-  protected readonly names: Record<Item['kind'], string> = { rect: 'Rectangle', poly: 'Polygon', line: 'Line', text: 'Text' };
+  protected readonly names: Record<Item['kind'], string> = { rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polygon', line: 'Line', text: 'Text' };
   protected readonly fills: Option<Fill>[] = [
     { value: 'solid', label: 'Filled' },
     { value: 'hatch', label: 'Hatched' },
@@ -39,7 +39,17 @@ export class ItemProperties {
     if (Object.values(values).every((v) => v >= min && v <= max)) this.editor.set(id, values);
   }
 
-  protected follow(item: Rect, text: string | null): void {
+  protected sizeOf(item: Poly): [number, number] {
+    const [x0, y0, x1, y1] = boxOf(pathOf(item));
+    return [round(x1 - x0), round(y1 - y0)];
+  }
+
+  protected resize(item: Poly, axis: 0 | 1, size: number): void {
+    const now = this.sizeOf(item)[axis];
+    if (size >= 0.1 && size <= 1000 && now && size !== now) this.editor.replace([item.id], () => scale(item, size / now), `size:${item.id}`);
+  }
+
+  protected follow(item: Boxed, text: string | null): void {
     if (text === null) {
       this.editor.set(item.id, { width: item.width, height: item.height, fit: null }, '');
       return;
@@ -49,7 +59,7 @@ export class ItemProperties {
     this.editor.set(item.id, { fit: { text: id, margin: item.fit?.margin ?? 0.5 } }, '');
   }
 
-  protected fitted(item: Rect): 'width' | 'height' | '' {
+  protected fitted(item: Boxed): 'width' | 'height' | '' {
     const side = this.editor.fittedSide(item);
     return side === null ? '' : side ? 'height' : 'width';
   }

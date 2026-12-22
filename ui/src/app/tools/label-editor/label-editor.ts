@@ -1,4 +1,4 @@
-import { Component, computed, DestroyRef, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
+import { Component, computed, DestroyRef, effect, ElementRef, inject, linkedSignal, signal, untracked } from '@angular/core';
 
 import { Board } from '../../core/board';
 import { Bridge, messageOf } from '../../core/bridge';
@@ -8,13 +8,14 @@ import { boardLoader } from '../../core/loader';
 import { pollWhileVisible } from '../../core/poll';
 import { ZoomView } from '../../core/zoom-view';
 import { JobStatus } from '../../shared/job-status';
+import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
 import { Split } from '../../shared/split';
 import { ToolPage } from '../../shared/tool-page';
 import { stepsOf } from './artwork';
 import { Clash, clashWarnings, fineWarning } from './checks';
 import { labelFor, pinTextSize, rowOf, Side as RowSide, titleOf } from './connector';
-import { boundsOfAll, Box, boxOf, follow, Item, newId, Pose, resolve, Text, text } from './design';
+import { Around, boundsOfAll, Box, boxOf, follow, Item, newId, Pose, resolve, Text, text } from './design';
 import { Drawing, Part } from './drawing';
 import { Editor } from './editor';
 import { ItemProperties } from './item-properties';
@@ -37,6 +38,7 @@ interface Opened {
   /** Those kept for every project. */
   shared: Template[];
   grid: { step: number; own: number[] };
+  cut: Around;
   /** The board file, or '' if it has not been saved. */
   path: string;
   draft: Draft | null;
@@ -56,6 +58,7 @@ interface Draft {
   origin: Point;
   back: boolean;
   reference: string;
+  cut: Around;
   /** The one that was being changed, if it was already on the board. */
   label: Placed | null;
 }
@@ -66,7 +69,7 @@ const KEEP_MS = 500;
 
 @Component({
   selector: 'app-label-editor',
-  imports: [ItemProperties, JobStatus, LabelArt, LabelCanvas, LabelToolbar, Segmented, Split, ToolPage],
+  imports: [ItemProperties, JobStatus, LabelArt, LabelCanvas, LabelToolbar, NumberField, Segmented, Split, ToolPage],
   providers: [Editor, SpotEdit],
   templateUrl: './label-editor.html',
   styleUrl: './label-editor.css',
@@ -74,13 +77,14 @@ const KEEP_MS = 500;
 export class LabelEditor {
   private readonly bridge = inject(Bridge);
   private readonly kicad = inject(Board);
+  private readonly element: HTMLElement = inject(ElementRef).nativeElement;
   protected readonly editor = inject(Editor);
   protected readonly job = new Job(this.bridge);
   protected readonly busy = computed(() => this.job.state().kind === 'running');
   protected readonly zoom = new ZoomView();
 
-  protected readonly board = signal<Drawing>({ parts: [], loose: { front: [], back: [] }, outline: '', bounds: null });
-  private readonly selectedIds = signal<string[]>([], { equal: (a, b) => a.join() === b.join() });
+  protected readonly board = signal<Drawing>({ parts: [], loose: { front: [], back: [] }, exposed: { front: [], back: [] }, componentSilk: { front: [], back: [] }, outline: '', bounds: null });
+  protected readonly selectedIds = signal<string[]>([], { equal: (a, b) => a.join() === b.join() });
   private readonly placed = signal<ReadonlyMap<string, Placed>>(new Map());
   protected readonly current = computed(() => this.placed().get(this.editor.design().key) ?? null);
   private boardKey = '';
@@ -118,8 +122,8 @@ export class LabelEditor {
 
   private readonly clash = signal<{ key: string; found: Clash } | null>(null);
   private readonly drawn = computed(() => {
-    const { origin, back } = this.editor.design();
-    return { steps: this.editor.steps().map(({ item, ...step }) => step), origin, back };
+    const { origin, back, cut } = this.editor.design();
+    return { steps: this.editor.steps().map(({ item, ...step }) => step), origin, back, cut };
   });
   private readonly drawnKey = computed(() => JSON.stringify(this.drawn()));
   /** Hidden while the label changes: it would stay behind. */
@@ -136,6 +140,9 @@ export class LabelEditor {
     ].filter(Boolean);
   });
 
+  /** With the last check: the letters may need another place. */
+  protected readonly isCut = computed(() => !!this.clash()?.found.cut);
+
   private readonly path = signal('');
   /** Label left without placing the last time this board was open. */
   protected readonly offer = signal<Draft | null>(null);
@@ -143,8 +150,8 @@ export class LabelEditor {
   /** An offer that was not answered is still kept once there is nothing newer. */
   private readonly draft = computed((): Draft | null => {
     if (!this.editor.pending()) return this.offer();
-    const { items, origin, back, reference } = this.editor.design();
-    return { items, origin, back, reference, label: this.current() };
+    const { items, origin, back, reference, cut } = this.editor.design();
+    return { items, origin, back, reference, cut, label: this.current() };
   });
   private kept = '';
 
@@ -177,7 +184,6 @@ export class LabelEditor {
       { value: 'after', label: vertical ? 'Right' : 'Below' },
     ];
   });
-  protected readonly selectedLabelTexts = computed(() => wordsOf(this.selectedPart()));
   protected readonly labels = computed(() =>
     this.board()
       .parts.filter((part) => part.label)
@@ -186,12 +192,13 @@ export class LabelEditor {
   );
 
   protected readonly loader = boardLoader(async () => {
-    const { folder, fonts, templates, shared, grid, path, draft } = await this.bridge.call<Opened>(ID, 'open');
+    const { folder, fonts, templates, shared, grid, cut, path, draft } = await this.bridge.call<Opened>(ID, 'open');
     await this.draw();
     this.folder.set(folder);
     this.editor.fonts.set(fonts);
     this.editor.step.set(grid.step);
     this.editor.ownSteps.set(grid.own);
+    this.editor.newCut.set(cut);
     this.ownTemplates.set(templates);
     this.sharedTemplates.set(shared);
     this.saveError.set('');
@@ -231,6 +238,10 @@ export class LabelEditor {
         const id = this.placed().get(key)?.id;
         if (id) this.remove(id);
       });
+    });
+    effect(() => {
+      const id = this.selectedPart()?.label && this.selectedPart()!.id;
+      if (id) setTimeout(() => this.element.querySelector(`[data-row="${id}"]`)?.scrollIntoView({ block: 'nearest' }));
     });
     effect((onCleanup) => {
       this.drawnKey();
@@ -302,11 +313,20 @@ export class LabelEditor {
     });
   }
 
+  /** Selects a label here and in KiCad, without opening it. */
+  protected choose(part: Part | null): void {
+    // An empty click does not take away a connector selected in KiCad.
+    if (!part && !this.selectedPart()?.label) return;
+    const ids = part ? [part.id] : [];
+    this.selectedIds.set(ids);
+    this.bridge.call(ID, 'select', { label: part?.id ?? '' }).then(() => this.selectedIds.set(ids)).catch(() => undefined);
+  }
+
   protected edit(part: Part, zoom = true): void {
     this.leave(() => {
       const label = (this.board().parts.find((p) => p.id === part.id) ?? part).label!;
       const { items, origin } = follow(label.items, label.anchor, label);
-      this.editor.load(items, origin, '', label.back);
+      this.editor.load(items, origin, '', label.back, label.cut);
       this.editor.settle();
       this.editor.selectAll();
       this.remember(this.editor.design().key, { id: part.id, pose: label });
@@ -315,10 +335,10 @@ export class LabelEditor {
   }
 
   protected restore(): void {
-    const { items, origin, back, reference, label } = this.offer()!;
+    const { items, origin, back, reference, cut, label } = this.offer()!;
     this.leave(() => {
       this.offer.set(null);
-      this.editor.load(items, origin, reference, back);
+      this.editor.load(items, origin, reference, back, cut);
       if (label) this.remember(this.editor.design().key, label);
       // The label may have been moved or deleted since then.
       this.show(this.board());
@@ -329,6 +349,7 @@ export class LabelEditor {
   protected remove(id: string): void {
     void this.job.run('Deleting the label...', async (job) => {
       await this.bridge.call(ID, 'remove', { label: id }, job);
+      if (this.current()?.id === id) this.editor.clear();
       const gone = [...this.placed()].filter(([, label]) => label.id === id).map(([key]) => key);
       this.editor.forget(gone);
       this.placed.update((placed) => new Map([...placed].filter(([key]) => !gone.includes(key))));
@@ -409,6 +430,10 @@ export class LabelEditor {
     } else {
       void this.save(this.ownTemplates().filter((t) => t.id !== id));
     }
+  }
+
+  protected setSpace(clearance: number): void {
+    if (clearance >= 0.05 && clearance <= 5) this.editor.setCut({ clearance });
   }
 
   protected valueOf(event: Event): string {

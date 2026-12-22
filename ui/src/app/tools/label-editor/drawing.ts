@@ -1,5 +1,5 @@
 import { Connector, PadDrawing } from './connector';
-import { Item, Pose } from './design';
+import { Around, Box, Item, Pose } from './design';
 
 export type Side = 'front' | 'back';
 
@@ -16,13 +16,22 @@ export interface Part extends Connector {
   pads: PadDrawing[];
   silk: Record<Side, Stroke[]>;
   /** The design, if it is a label made with this tool. */
-  label: (Pose & { items: Item[]; anchor: [number, number] }) | null;
+  label: (Pose & { items: Item[]; anchor: [number, number]; cut: Around }) | null;
+}
+
+/** Something a label can be cut around, already seen from its side. */
+export interface Opening {
+  d: string;
+  box: Box;
 }
 
 /** The board being drawn on, in KiCad coordinates. */
 export interface Drawing {
   parts: Part[];
   loose: Record<Side, Stroke[]>;
+  exposed: Record<Side, Opening[]>;
+  /** That of the components, with its letters. */
+  componentSilk: Record<Side, Opening[]>;
   outline: string;
   bounds: [number, number, number, number] | null;
 }

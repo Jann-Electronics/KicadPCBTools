@@ -91,7 +91,7 @@
         }
       }
       @default {
-        @if (item.kind === 'rect') {
+        @if (item.kind === 'rect' || item.kind === 'ellipse') {
           @if (fitted(item) !== 'width') {
             <app-number-field
               label="Width"
@@ -134,6 +134,11 @@
               (valueChange)="$event >= 0 && editor.set(item.id, { fit: { text: item.fit.text, margin: $event } })"
             />
           }
+        }
+        @if (item.kind === 'poly') {
+          <app-number-field label="Width" [step]="editor.step()" [min]="0.1" [value]="sizeOf(item)[0]" (valueChange)="resize(item, 0, $event)" />
+          <app-number-field label="Height" [step]="editor.step()" [min]="0.1" [value]="sizeOf(item)[1]" (valueChange)="resize(item, 1, $event)" />
+          <p class="hint">Changing one keeps the proportions.</p>
         }
         <app-segmented label="Fill" [options]="fills" [value]="item.fill" (valueChange)="editor.set(item.id, { fill: $event })" />
         @if (item.fill === 'hatch' || item.fill === 'outline') {

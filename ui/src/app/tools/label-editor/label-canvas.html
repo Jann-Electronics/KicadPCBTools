@@ -21,6 +21,7 @@
   @for (label of labels(); track label.id) {
     <rect
       class="placed"
+      [class.chosen]="chosenLabels().includes(label.id)"
       [attr.x]="label.x"
       [attr.y]="label.y"
       [attr.width]="label.width"
@@ -53,7 +54,7 @@
       <path class="origin" [attr.d]="'M' + -8 * mm + ' 0H' + 8 * mm + 'M0 ' + -8 * mm + 'V' + 8 * mm" />
     }
 
-    <g class="art" appLabelArt [steps]="editor.steps()" [metricOf]="metricOf" [bounds]="bounds()" />
+    <g class="art" appLabelArt [steps]="editor.steps()" [metricOf]="metricOf" [bounds]="bounds()" [cut]="cut()" />
     @if (clash()) {
       <path
         class="mark clash"
@@ -98,6 +99,11 @@
     @if (chosen()?.side; as side) {
       <path class="chosen-side" [attr.d]="side" />
     }
+    @if (curver(); as at) {
+      <circle class="handle round" [attr.cx]="at[0]" [attr.cy]="at[1]" [attr.r]="8 * mm" data-handle="curve">
+        <title>Drag to curve this side</title>
+      </circle>
+    }
     @if (turner(); as turner) {
       <path class="turn-stem" [attr.d]="'M' + turner.from[0] + ' ' + turner.from[1] + 'L' + turner.at[0] + ' ' + turner.at[1]" />
       <circle class="handle turn" [attr.cx]="turner.at[0]" [attr.cy]="turner.at[1]" [attr.r]="7 * mm" data-handle="turn">
@@ -106,7 +112,9 @@
     }
     @if (handles(); as handles) {
       @for (side of handles.middles; track side.index) {
-        <circle class="handle" [attr.cx]="side.at[0]" [attr.cy]="side.at[1]" [attr.r]="3.5 * mm" [attr.data-handle]="'m' + side.index" />
+        @if (!curver() || editor.spot()?.index !== side.index) {
+          <circle class="handle" [attr.cx]="side.at[0]" [attr.cy]="side.at[1]" [attr.r]="3.5 * mm" [attr.data-handle]="'m' + side.index" />
+        }
       }
       @for (point of handles.points; track $index) {
         <rect

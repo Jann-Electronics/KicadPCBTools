@@ -36,7 +36,28 @@ export interface Rect extends Grouped {
   fit: { text: string; margin: number } | null;
 }
 
-export interface Poly extends Grouped {
+/** `turned` is its real angle: unlike a rectangle, it keeps its two sizes when it turns. */
+export interface Ellipse extends Grouped {
+  kind: 'ellipse';
+  /** Center. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fill: Fill;
+  stroke: number;
+  fit: { text: string; margin: number } | null;
+}
+
+interface Curved {
+  /**
+   * How much each side curves: the tangent of a quarter of its arc. 0 is straight, 1 is half a circle, and
+   * positive goes out of a shape drawn clockwise. It has one entry per point, also in a line.
+   */
+  bulges?: number[];
+}
+
+export interface Poly extends Grouped, Curved {
   kind: 'poly';
   points: Point[];
   corners: Corner[];
@@ -44,7 +65,7 @@ export interface Poly extends Grouped {
   stroke: number;
 }
 
-export interface Line extends Grouped {
+export interface Line extends Grouped, Curved {
   kind: 'line';
   points: Point[];
   width: number;
@@ -66,8 +87,11 @@ export interface Text extends Grouped {
   margin: number;
 }
 
-export type Item = Rect | Poly | Line | Text;
-export type Outline = Exclude<Item, Text>;
+export type Item = Rect | Ellipse | Poly | Line | Text;
+/** Those with corners and sides that can be changed one by one. */
+export type Outline = Rect | Poly | Line;
+export type Boxed = Rect | Ellipse;
+export type Shape = Exclude<Item, Text>;
 export type Box = readonly [number, number, number, number];
 
 /** What KiCad says about a text. */
@@ -82,6 +106,9 @@ export type MetricOf = (text: Wording) => Metric;
 
 const RADIANS = Math.PI / 180;
 const ARC_ERROR_MM = 0.005;
+/** More than this and the arc closes on itself. */
+export const LARGEST_BULGE = 5;
+const STRAIGHT = 1e-6;
 export const SQUARE: Corner = { shape: 'square', size: 1, angle: 45 };
 
 export const DEFAULT_STROKE = 0.15;
@@ -108,6 +135,10 @@ export function rect(values: Partial<Rect>): Rect {
     fit: null,
     ...values,
   };
+}
+
+export function ellipse(values: Partial<Ellipse>): Ellipse {
+  return { kind: 'ellipse', id: newId(), x: 0, y: 0, width: 1, height: 1, fill: 'solid', stroke: DEFAULT_STROKE, fit: null, ...values };
 }
 
 export function poly(points: Point[]): Poly {
@@ -140,17 +171,20 @@ export function round(value: number): number {
   return Math.round(value * 1e4) / 1e4 + 0;
 }
 
-/** Points of an item: the corners of a shape or the center of a text. */
+/** Points of an item: the corners of a shape or of the box of an ellipse, or the center of a text. */
 export function pointsOf(item: Item): Point[] {
   switch (item.kind) {
-    case 'rect': {
+    case 'rect':
+    case 'ellipse': {
       const [w, h] = [item.width / 2, item.height / 2];
-      return [
+      const box: Point[] = [
         [item.x - w, item.y - h],
         [item.x + w, item.y - h],
         [item.x + w, item.y + h],
         [item.x - w, item.y + h],
       ];
+      const angle = item.kind === 'ellipse' && item.turned;
+      return angle ? box.map((p) => turn(p, angle, [item.x, item.y])) : box;
     }
     case 'text':
       return [[item.x, item.y]];
@@ -159,42 +193,114 @@ export function pointsOf(item: Item): Point[] {
   }
 }
 
-/** Outline with its corners cut or rounded. Arcs are made of straight segments. */
-export function outline(points: readonly Point[], corners: readonly Corner[]): Point[] {
-  const count = points.length;
-  return points.flatMap((p, i): Point[] => {
-    const corner = corners[i];
-    if (corner.shape === 'square' || !(corner.size > 0)) return [p];
-    const before = towards(p, points[(i + count - 1) % count]);
-    const after = towards(p, points[(i + 1) % count]);
-    if (!before.length || !after.length) return [p];
-    const at = (way: Way, distance: number): Point => [p[0] + way.x * distance, p[1] + way.y * distance];
-    // Two neighbouring corners share the side.
-    if (corner.shape === 'cut') {
-      return [
-        at(before, Math.min(corner.size, before.length / 2)),
-        at(after, Math.min(corner.size * Math.tan(corner.angle * RADIANS), after.length / 2)),
-      ];
+/** What is drawn, with arcs made of straight segments. */
+export function pathOf(item: Shape): Point[] {
+  switch (item.kind) {
+    case 'ellipse': {
+      // With a multiple of 4 it has a point at each end of its two axes, and measures what it says.
+      const steps = 4 * Math.ceil(arcSteps(2 * Math.PI, Math.max(item.width, item.height) / 2) / 4);
+      return Array.from({ length: steps }, (_, n) => {
+        const angle = (2 * Math.PI * n) / steps;
+        const p: Point = [item.x + (item.width / 2) * Math.cos(angle), item.y + (item.height / 2) * Math.sin(angle)];
+        return turn(p, item.turned ?? 0, [item.x, item.y]);
+      });
     }
-    const cosine = Math.max(-1, Math.min(1, before.x * after.x + before.y * after.y));
-    const half = Math.acos(cosine) / 2;
-    if (half < 1e-3 || half > Math.PI / 2 - 1e-3) return [p];
-    const reach = Math.min(corner.size / Math.tan(half), before.length / 2, after.length / 2);
-    const radius = reach * Math.tan(half);
-    const start = at(before, reach);
-    const end = at(after, reach);
-    const toCentre = radius / Math.sin(half) / Math.hypot(before.x + after.x, before.y + after.y);
-    const centre: Point = [p[0] + (before.x + after.x) * toCentre, p[1] + (before.y + after.y) * toCentre];
-    const from = Math.atan2(start[1] - centre[1], start[0] - centre[0]);
-    let sweep = Math.atan2(end[1] - centre[1], end[0] - centre[0]) - from;
-    if (sweep > Math.PI) sweep -= 2 * Math.PI;
-    if (sweep < -Math.PI) sweep += 2 * Math.PI;
-    const chord = 2 * Math.acos(Math.max(0, 1 - ARC_ERROR_MM / radius));
-    const steps = Math.max(1, Math.ceil(Math.abs(sweep) / chord));
-    return Array.from({ length: steps + 1 }, (_, n): Point => {
-      const angle = from + (sweep * n) / steps;
-      return [centre[0] + radius * Math.cos(angle), centre[1] + radius * Math.sin(angle)];
-    });
+    case 'line':
+      return item.points.flatMap((p, i) => (i < item.points.length - 1 ? [p, ...arcInside(p, item.points[i + 1], bulgeOf(item, i))] : [p]));
+    default:
+      return outline(pointsOf(item), item.corners, item.kind === 'poly' ? item.bulges : undefined);
+  }
+}
+
+function arcSteps(sweep: number, radius: number): number {
+  return Math.max(1, Math.ceil(Math.abs(sweep) / (2 * Math.acos(Math.max(0, 1 - ARC_ERROR_MM / radius)))));
+}
+
+export function bulgeOf(item: Outline, side: number): number {
+  return ('bulges' in item && item.bulges?.[side]) || 0;
+}
+
+/** Point of a side, straight or curved. `part` goes from 0 to 1. */
+export function alongSide(a: Point, b: Point, bulge: number, part: number): Point {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  if (Math.abs(bulge) < STRAIGHT) return [a[0] + dx * part, a[1] + dy * part];
+  const away = (bulge * bulge - 1) / (4 * bulge);
+  const [cx, cy] = [(a[0] + b[0]) / 2 + dy * away, (a[1] + b[1]) / 2 - dx * away];
+  const radius = Math.hypot(a[0] - cx, a[1] - cy);
+  const angle = Math.atan2(a[1] - cy, a[0] - cx) + 4 * Math.atan(bulge) * part;
+  return [cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)];
+}
+
+/** Points of the arc between its two ends, without them. */
+export function arcInside(a: Point, b: Point, bulge: number): Point[] {
+  if (Math.abs(bulge) < STRAIGHT) return [];
+  const radius = (sideLength(a, b) * (1 + bulge * bulge)) / (4 * Math.abs(bulge));
+  // Even, to have a point where the arc is farthest.
+  const steps = 2 * Math.ceil(arcSteps(4 * Math.atan(bulge), radius) / 2);
+  return Array.from({ length: steps - 1 }, (_, n) => alongSide(a, b, bulge, (n + 1) / steps));
+}
+
+/** Does the corner touch a curved side? There it is always square. */
+export function isByCurve(item: Outline, index: number): boolean {
+  return !!bulgeOf(item, index) || !!bulgeOf(item, (index + pointsOf(item).length - 1) % pointsOf(item).length);
+}
+
+/** How far the middle of the side is from where it would be if it were straight. */
+export function curveOf(item: Outline, side: number): number {
+  const points = pointsOf(item);
+  return round((bulgeOf(item, side) * sideLength(points[side], points[(side + 1) % points.length])) / 2);
+}
+
+/** The shape with that side curved. A rectangle becomes a polygon. */
+export function withCurve(item: Outline, side: number, curve: number): Poly | Line {
+  const shape = item.kind === 'rect' ? asPoly(item) : item;
+  const length = sideLength(shape.points[side], shape.points[(side + 1) % shape.points.length]);
+  const bulge = length ? Math.max(-LARGEST_BULGE, Math.min(LARGEST_BULGE, (2 * curve) / length)) : 0;
+  return withBulges(shape, shape.points.map((_, i) => (i === side ? bulge : bulgeOf(shape, i))));
+}
+
+function withBulges<T extends Poly | Line>(shape: T, bulges: number[]): T {
+  return { ...shape, bulges: bulges.some((b) => Math.abs(b) > STRAIGHT) ? bulges : undefined };
+}
+
+/** Outline with its corners cut or rounded. */
+export function outline(points: readonly Point[], corners: readonly Corner[], bulges: readonly number[] = []): Point[] {
+  const count = points.length;
+  return points.flatMap((p, i) => [...cornerPoints(points, i, bulges[i] || bulges[(i + count - 1) % count] ? SQUARE : corners[i]), ...arcInside(p, points[(i + 1) % count], bulges[i] ?? 0)]);
+}
+
+function cornerPoints(points: readonly Point[], i: number, corner: Corner): Point[] {
+  const count = points.length;
+  const p = points[i];
+  if (corner.shape === 'square' || !(corner.size > 0)) return [p];
+  const before = towards(p, points[(i + count - 1) % count]);
+  const after = towards(p, points[(i + 1) % count]);
+  if (!before.length || !after.length) return [p];
+  const at = (way: Way, distance: number): Point => [p[0] + way.x * distance, p[1] + way.y * distance];
+  // Two neighbouring corners share the side.
+  if (corner.shape === 'cut') {
+    return [
+      at(before, Math.min(corner.size, before.length / 2)),
+      at(after, Math.min(corner.size * Math.tan(corner.angle * RADIANS), after.length / 2)),
+    ];
+  }
+  const cosine = Math.max(-1, Math.min(1, before.x * after.x + before.y * after.y));
+  const half = Math.acos(cosine) / 2;
+  if (half < 1e-3 || half > Math.PI / 2 - 1e-3) return [p];
+  const reach = Math.min(corner.size / Math.tan(half), before.length / 2, after.length / 2);
+  const radius = reach * Math.tan(half);
+  const start = at(before, reach);
+  const end = at(after, reach);
+  const toCentre = radius / Math.sin(half) / Math.hypot(before.x + after.x, before.y + after.y);
+  const centre: Point = [p[0] + (before.x + after.x) * toCentre, p[1] + (before.y + after.y) * toCentre];
+  const from = Math.atan2(start[1] - centre[1], start[0] - centre[0]);
+  let sweep = Math.atan2(end[1] - centre[1], end[0] - centre[0]) - from;
+  if (sweep > Math.PI) sweep -= 2 * Math.PI;
+  if (sweep < -Math.PI) sweep += 2 * Math.PI;
+  const steps = arcSteps(sweep, radius);
+  return Array.from({ length: steps + 1 }, (_, n): Point => {
+    const angle = from + (sweep * n) / steps;
+    return [centre[0] + radius * Math.cos(angle), centre[1] + radius * Math.sin(angle)];
   });
 }
 
@@ -236,6 +342,10 @@ export function rotate(source: Item, angle: number, centre: Point = [0, 0]): Ite
       const [width, height] = quarter % 2 ? [item.height, item.width] : [item.width, item.height];
       return { ...item, x, y, width, height, corners: item.corners.map((_, i) => item.corners[(i + quarter) % 4]) };
     }
+    case 'ellipse': {
+      const [x, y] = turn([item.x, item.y], angle, centre);
+      return { ...item, x, y };
+    }
     default:
       return { ...item, points: item.points.map((p) => turn(p, angle, centre)) };
   }
@@ -249,7 +359,7 @@ export function rotateAll(items: readonly Item[], ids: readonly string[], angle:
     if (!ids.includes(item.id)) return item;
     const turned = rotate(item, angle, centre);
     // If its text does not turn with it, it can no longer follow its length.
-    return turned.kind === 'rect' && turned.fit && !ids.includes(turned.fit.text) ? { ...turned, fit: null } : turned;
+    return isBoxed(turned) && turned.fit && !ids.includes(turned.fit.text) ? { ...turned, fit: null } : turned;
   });
 }
 
@@ -262,8 +372,9 @@ export function mirror(source: Item, axis: 'x' | 'y', at = 0): Item {
     return { ...source, x, y, angle: source.angle % 180 === 90 ? source.angle : fullTurn(-source.angle) };
   }
   const item = { ...source, turned: fullTurn(-(source.turned ?? 0)) || undefined };
-  if (item.kind !== 'rect') return { ...item, points: item.points.map(over) };
+  if ('points' in item) return { ...item, points: item.points.map(over), ...(item.bulges && { bulges: item.bulges.map((b) => -b) }) };
   const [x, y] = over([item.x, item.y]);
+  if (item.kind === 'ellipse') return { ...item, x, y };
   const order = axis === 'x' ? [1, 0, 3, 2] : [3, 2, 1, 0];
   return { ...item, x, y, corners: order.map((i) => swapSides(item.corners[i])) };
 }
@@ -342,7 +453,7 @@ export function boxOf(points: readonly Point[]): Box {
 }
 
 export function boundsOf(item: Item, metricOf: MetricOf): Box {
-  return boxOf(item.kind === 'text' ? textBox(item, metricOf(item)) : pointsOf(item));
+  return boxOf(item.kind === 'text' ? textBox(item, metricOf(item)) : pathOf(item));
 }
 
 export function boundsOfAll(items: readonly Item[], metricOf: MetricOf): Box | null {
@@ -355,15 +466,41 @@ export function boundsOfAll(items: readonly Item[], metricOf: MetricOf): Box | n
   );
 }
 
-/** The rectangles that fit a text, with the size they get now. */
+export function isBoxed(item: Item): item is Boxed {
+  return item.kind === 'rect' || item.kind === 'ellipse';
+}
+
+export function isOutline(item: Item): item is Outline {
+  return item.kind !== 'text' && item.kind !== 'ellipse';
+}
+
+/** Is it the height of the shape, and not its width, what follows the length of the text? */
+export function followsHeight(item: Boxed, inside: Text): boolean {
+  return isUpright(item.kind === 'ellipse' ? { ...inside, angle: inside.angle - (item.turned ?? 0) } : inside);
+}
+
+/** A polygon or a line with another size and the same proportions, around its center. */
+export function scale(item: Poly | Line, factor: number): Poly | Line {
+  const [x0, y0, x1, y1] = boxOf(pathOf(item));
+  const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
+  const points = item.points.map(([x, y]): Point => [round(cx + (x - cx) * factor), round(cy + (y - cy) * factor)]);
+  if (item.kind === 'line') return { ...item, points };
+  return { ...item, points, corners: item.corners.map((corner) => ({ ...corner, size: round(corner.size * factor) })) };
+}
+
+/** The shapes that fit a text, with the size they get now. */
 export function resolve(items: readonly Item[], metricOf: MetricOf): Item[] {
   return items.map((item) => {
-    if (item.kind !== 'rect' || !item.fit) return item;
+    if (!isBoxed(item) || !item.fit) return item;
     const inside = items.find((other): other is Text => other.kind === 'text' && other.id === item.fit!.text);
-    const bounds = inside && metricOf(inside).bounds;
-    if (!bounds) return item;
-    const length = round(bounds[2] - bounds[0] + 2 * item.fit.margin);
-    return isUpright(inside) ? { ...item, height: length } : { ...item, width: length };
+    const metric = inside && metricOf(inside);
+    if (!metric?.bounds) return item;
+    const byHeight = followsHeight(item, inside!);
+    let length = metric.bounds[2] - metric.bounds[0] + 2 * item.fit.margin;
+    // An ellipse is narrower at the height of the letters than at its middle.
+    if (item.kind === 'ellipse') length /= Math.sqrt(1 - Math.min(0.9, metric.cap / (byHeight ? item.width : item.height)) ** 2);
+    length = round(length);
+    return byHeight ? { ...item, height: length } : { ...item, width: length };
   });
 }
 
@@ -376,37 +513,49 @@ function contains(outer: Box, inner: Box): boolean {
   return outer[0] <= inner[0] + slack && outer[1] <= inner[1] + slack && outer[2] >= inner[2] - slack && outer[3] >= inner[3] - slack;
 }
 
-function overlap(a: Box, b: Box): boolean {
+export function overlap(a: Box, b: Box): boolean {
   return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 }
 
+type Holder = Boxed | Poly;
+
+function isHolder(item: Item): item is Holder {
+  return isBoxed(item) || item.kind === 'poly';
+}
+
 /** The smallest inked shape that holds the text. */
-export function holderOf(item: Text, items: readonly Item[]): Rect | Poly | null {
+export function holderOf(item: Text, items: readonly Item[]): Holder | null {
   const at: Box = [item.x, item.y, item.x, item.y];
-  const area = (shape: Item) => {
-    const [x0, y0, x1, y1] = boxOf(pointsOf(shape));
+  const area = (shape: Holder) => {
+    const [x0, y0, x1, y1] = boxOf(pathOf(shape));
     return (x1 - x0) * (y1 - y0);
   };
   return items
-    .filter((other): other is Rect | Poly => (other.kind === 'rect' || other.kind === 'poly') && other.fill !== 'cut')
-    .filter((other) => contains(boxOf(pointsOf(other)), at))
-    .reduce<Rect | Poly | null>((best, other) => (!best || area(other) < area(best) ? other : best), null);
+    .filter(isHolder)
+    .filter((other) => other.fill !== 'cut' && contains(boxOf(pathOf(other)), at))
+    .reduce<Holder | null>((best, other) => (!best || area(other) < area(best) ? other : best), null);
+}
+
+function isInEllipse(point: Point, { x, y, width, height, turned }: Ellipse): boolean {
+  const [px, py] = turn(point, -(turned ?? 0), [x, y]);
+  return Math.hypot((px - x) / (width / 2), (py - y) / (height / 2)) <= 1.001;
 }
 
 /** Texts that go outside their shape or collide with a cut or with another text. */
 export function crowded(items: readonly Item[], metricOf: MetricOf): Set<string> {
   const texts = items.filter((item): item is Text => item.kind === 'text' && !!item.text.trim());
   const letters = new Map(texts.map((item) => [item.id, textBox(item, metricOf(item), 0)]));
-  const cuts = items.filter((item) => (item.kind === 'rect' || item.kind === 'poly') && item.fill === 'cut');
+  const cuts = items.filter(isHolder).filter((item) => item.fill === 'cut');
   const bad = texts.filter((item) => {
     // With the text upright, the boxes do not take the spare space of a tilted one.
     const tilt = item.angle % 90;
     const level = (points: readonly Point[]) => boxOf(tilt ? points.map((p) => turn(p, -tilt)) : points);
     const own = level(letters.get(item.id)!);
     const holder = holderOf(item, items);
-    if (holder && !contains(level(pointsOf(holder)), own)) return true;
-    const isOver = (other: Item) => {
-      const box = level(pointsOf(other));
+    if (holder?.kind === 'ellipse' && letters.get(item.id)!.some((p) => !isInEllipse(p, holder))) return true;
+    if (holder && !contains(level(pathOf(holder)), own)) return true;
+    const isOver = (other: Holder) => {
+      const box = level(pathOf(other));
       return overlap(own, box) && !contains(box, own);
     };
     return cuts.some(isOver) || texts.some((other) => other !== item && overlap(own, level(letters.get(other.id)!)));
@@ -547,11 +696,18 @@ export function constrain(from: Point, to: Point, isRect: boolean, [first, secon
 /** The shape with one more point on a side, `at` mm from where it starts. A rectangle becomes a polygon. */
 export function addPoint(item: Outline, side: number, at: number): Poly | Line {
   const shape = item.kind === 'rect' ? asPoly(item) : item;
-  const start = shape.points[side];
-  return insertPoint(shape, side, pointAt(start, at, sideAngle(start, shape.points[(side + 1) % shape.points.length])));
+  const [a, b] = [shape.points[side], shape.points[(side + 1) % shape.points.length]];
+  const part = at / sideLength(a, b);
+  const [x, y] = alongSide(a, b, bulgeOf(shape, side), part);
+  return insertPoint(shape, side, [round(x), round(y)], part);
 }
 
-export function insertPoint(item: Poly | Line, side: number, point: Point): Poly | Line {
+/** `part` is how far along the side it goes, to share its curve. */
+export function insertPoint(source: Poly | Line, side: number, point: Point, part = 0.5): Poly | Line {
+  const curve = Math.atan(bulgeOf(source, side));
+  const item = !source.bulges ? source : withBulges(source, source.points.flatMap((_, i) => (
+    i === side ? [Math.tan(curve * part), Math.tan(curve * (1 - part))] : [bulgeOf(source, i)]
+  )));
   const add = <T>(list: readonly T[], value: T) => [...list.slice(0, side + 1), value, ...list.slice(side + 1)];
   const points = add(item.points, point);
   if (item.kind === 'line') return { ...item, points };
@@ -563,7 +719,12 @@ export function canRemovePoint(item: Outline): boolean {
 }
 
 export function removePoint(item: Outline, index: number): Poly | Line {
-  const shape = item.kind === 'rect' ? asPoly(item) : item;
+  const source = item.kind === 'rect' ? asPoly(item) : item;
+  const count = source.points.length;
+  // The side that is left goes straight from one neighbour to the other.
+  const shape = !source.bulges ? source : withBulges(
+    source, source.bulges.map((b, i) => (i === (index + count - 1) % count ? 0 : b)).filter((_, i) => i !== index),
+  );
   const without = <T>(list: readonly T[]) => list.filter((_, i) => i !== index);
   const points = without(shape.points);
   return shape.kind === 'line' ? { ...shape, points } : { ...shape, points, corners: without(shape.corners) };
@@ -603,6 +764,13 @@ function crosses(a: Point, b: Point, box: Box): boolean {
 export function groupOf(id: string, items: readonly Item[]): string[] {
   const group = items.find((item) => item.id === id)?.group;
   return group ? items.filter((item) => item.group === group).map((item) => item.id) : [id];
+}
+
+/** What a label is cut around, and the space left there. */
+export interface Around {
+  pads: boolean;
+  silk: boolean;
+  clearance: number;
 }
 
 /** Where a label ended up on the board, seen from its side. */

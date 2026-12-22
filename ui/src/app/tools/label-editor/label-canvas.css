@@ -12,7 +12,7 @@
 
 .placed { fill: transparent; stroke: transparent; stroke-width: 1.5px; }
 .canvas:not(.drawing) .placed { cursor: pointer; }
-.canvas:not(.drawing) .placed:hover { fill: rgb(43 149 255 / 16%); stroke: #7cc0ff; }
+.canvas:not(.drawing) .placed:hover, .placed.chosen { fill: rgb(43 149 255 / 16%); stroke: #7cc0ff; }
 .canvas.drawing .placed { pointer-events: none; }
 
 .shape { fill: transparent; stroke: transparent; stroke-width: 8px; pointer-events: all; }

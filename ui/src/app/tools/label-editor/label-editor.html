@@ -20,10 +20,7 @@
           @if (part.label && part.id === current()?.id) {
             <p class="hint">The label you are editing is selected in KiCad.</p>
           } @else if (part.label) {
-            <p class="found">Label {{ selectedLabelTexts() }}</p>
-            <div class="buttons">
-              <button class="btn small" type="button" [disabled]="busy()" (click)="edit(part)">Edit this label</button>
-            </div>
+            <p class="hint">A label is selected. Edit it or delete it in the list below.</p>
           } @else if (row(); as row) {
             <p class="found">
               {{ part.reference }}, {{ row.pins.length }} {{ row.pins.length === 1 ? 'pin' : 'pins' }}
@@ -53,18 +50,31 @@
         }
       </section>
 
-      @if (!editor.items().length && labels().length) {
+      @if (labels().length) {
         <section class="group">
           <h2>Labels on this board</h2>
           <ul class="labels">
             @for (label of labels(); track label.part.id) {
-              <li>
-                <button type="button" [disabled]="busy()" (click)="edit(label.part)">
+              @let isOn = label.part.id === selectedPart()?.id;
+              <li [class.on]="isOn" [attr.data-row]="label.part.id">
+                <button
+                  type="button"
+                  [attr.aria-pressed]="isOn"
+                  [disabled]="busy()"
+                  (click)="choose(label.part)"
+                  (dblclick)="edit(label.part)"
+                >
                   <span>{{ label.texts || 'No text' }}</span>
-                  @if (label.part.back) {
-                    <span class="hint">Back</span>
-                  }
+                  <span class="hint">{{ label.part.id === current()?.id ? 'Editing' : label.part.back ? 'Back' : '' }}</span>
                 </button>
+                @if (isOn) {
+                  <div class="buttons">
+                    @if (label.part.id !== current()?.id) {
+                      <button class="btn small" type="button" [disabled]="busy()" (click)="edit(label.part)">Edit</button>
+                    }
+                    <button class="btn small danger" type="button" [disabled]="busy()" (click)="remove(label.part.id)">Delete</button>
+                  </div>
+                }
               </li>
             }
           </ul>
@@ -100,6 +110,27 @@
       }
 
       <app-item-properties class="group" />
+
+      @if (editor.items().length) {
+        <section class="group">
+          <h2>Cut the label around</h2>
+          @let cut = editor.design().cut;
+          <label class="check">
+            <input type="checkbox" [checked]="cut.pads" (change)="editor.setCut({ pads: $any($event.target).checked })" />
+            <span>Pads and exposed copper</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" [checked]="cut.silk" (change)="editor.setCut({ silk: $any($event.target).checked })" />
+            <span>Silkscreen of components</span>
+          </label>
+          @if (cut.pads || cut.silk) {
+            <app-number-field label="Space around" [min]="0.05" [max]="5" [value]="cut.clearance" (valueChange)="setSpace($event)" />
+          }
+          @if (isCut()) {
+            <p class="hint">It is cut now. Check that its texts can still be read.</p>
+          }
+        </section>
+      }
 
       <section class="group">
         <h2>Templates</h2>
@@ -167,7 +198,7 @@
 
     <div preview class="preview">
       <app-label-toolbar />
-      <app-label-canvas [board]="board()" [zoom]="zoom" [hidden]="current()?.id ?? ''" [clash]="clashMark()" (openLabel)="edit($event, false)" (removeLabel)="remove($event.id)" (pasteLabel)="paste($event)" />
+      <app-label-canvas [board]="board()" [zoom]="zoom" [hidden]="current()?.id ?? ''" [clash]="clashMark()" [chosenLabels]="selectedIds()" (chooseLabel)="choose($event)" (openLabel)="edit($event, false)" (removeLabel)="remove($event.id)" (pasteLabel)="paste($event)" />
     </div>
   </app-split>
 

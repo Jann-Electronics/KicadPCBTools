@@ -4,12 +4,18 @@ import { Item } from './design';
 /** What the label runs into, by component reference. Python finds it: tools/label_editor/collisions.py. */
 export interface Clash {
   pads: string[];
+  /** Vias without solder mask, or openings drawn in it. */
+  bare: boolean;
   silk: string[];
   label: boolean;
   loose: boolean;
   outside: boolean;
   /** The board's edge does not close, so it was not checked. */
   openEdge: boolean;
+  /** Something was taken out around pads or silkscreen. */
+  cut: boolean;
+  /** Nothing is left of it after the cut. */
+  empty: boolean;
   /** Area in common, seen from the side being edited. */
   mark: string;
 }
@@ -32,6 +38,8 @@ export function clashWarnings(clash: Clash): string[] {
   ].filter(Boolean);
   return [
     clash.pads.length ? `It covers pads of ${listNames(clash.pads)}: that part is not printed.` : '',
+    clash.bare ? 'It covers places without solder mask: that part is not printed.' : '',
+    clash.empty && clash.cut ? 'Nothing is left of it after cutting it.' : '',
     clash.outside ? 'Part of it is outside the board.' : '',
     silk.length ? `It is over ${silk.join(', ').replace(/, (another|loose)([^,]*)$/, ' and $1$2')}.` : '',
     clash.openEdge ? 'The lines on Edge.Cuts do not close, so the edge of the board is not checked.' : '',

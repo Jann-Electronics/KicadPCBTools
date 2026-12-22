@@ -30,7 +30,10 @@
 .save { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 
 .labels { display: grid; gap: 4px; max-height: 260px; margin: 0; padding: 0; overflow: auto; list-style: none; }
-.labels button {
+.labels li.on { border-radius: var(--radius); background: var(--accent-soft); }
+.labels li.on > button { border-color: var(--accent); }
+.labels .buttons { padding: 6px 10px 8px; }
+.labels li > button {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -44,6 +47,9 @@
   text-align: left;
   cursor: pointer;
 }
-.labels button:hover:not(:disabled) { background: var(--accent-soft); }
-.labels button:focus-visible { outline-offset: -2px; }
-.labels button > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.labels li > button:hover:not(:disabled) { background: var(--accent-soft); }
+.labels li > button:focus-visible { outline-offset: -2px; }
+.labels li > button > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Room for the warnings: if it grew with each one, the drawing would jump under the pointer. */
+app-job-status { display: grid; align-items: center; min-height: 84px; }

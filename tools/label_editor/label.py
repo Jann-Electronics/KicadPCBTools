@@ -8,13 +8,13 @@ from shapely.geometry import Polygon
 
 from pcb.geometry import mm_to_nm, nm_to_mm
 
-from .design import VERSION, check_items
+from .design import NO_CUT, VERSION, check_cut, check_items
 
 NAME = "Label"
 FIELD = "PCB Tools label"
 
 
-def build(art: list[Polygon], items: list[dict], origin: list[float], back: bool) -> FootprintInstance:
+def build(art: list[Polygon], items: list[dict], origin: list[float], back: bool, cut: dict = NO_CUT) -> FootprintInstance:
     """'origin' is the 0 point of the design, seen from the side being edited: on the back, X is mirrored."""
     x0, y0, x1, y1 = shapely.total_bounds(art)
     anchor = round(float(x0 + x1) / 2, 4), round(float(y0 + y1) / 2, 4)
@@ -36,7 +36,9 @@ def build(art: list[Polygon], items: list[dict], origin: list[float], back: bool
         attributes.exempt_from_courtyard_requirement = True
 
     data = Field(name=FIELD)
-    data.text.text.text = json.dumps({"version": VERSION, "anchor": anchor, "items": items}, ensure_ascii=False)
+    data.text.text.text = json.dumps(
+        {"version": VERSION, "anchor": anchor, "cut": cut, "items": items}, ensure_ascii=False
+    )
     data.text.text.position.CopyFrom(footprint.position)
     data.text.layer = BoardLayer.BL_B_Fab if back else BoardLayer.BL_F_Fab
     footprint.definition.items.add().Pack(data)
@@ -64,6 +66,7 @@ def read(footprint: FootprintInstance) -> dict | None:
         try:
             data = json.loads(field.text.text.text)
             items = check_items(data["items"])
+            cut = check_cut(data.get("cut", NO_CUT))
             x, y = map(float, data["anchor"])
         except (KeyError, TypeError, ValueError):
             return None
@@ -74,6 +77,8 @@ def read(footprint: FootprintInstance) -> dict | None:
         return {
             "items": items,
             "anchor": [x, y],
+            # Labels made before there were cuts do not have it.
+            "cut": cut,
             "back": back,
             # What was rotated in KiCad since it was created, seen from its side.
             "angle": (180 - angle if back else angle) % 360,

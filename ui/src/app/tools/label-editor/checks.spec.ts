@@ -1,7 +1,7 @@
 import { Clash, clashWarnings, fineWarning } from './checks';
 import { line, rect, text } from './design';
 
-const FREE: Clash = { pads: [], silk: [], label: false, loose: false, outside: false, openEdge: false, mark: '' };
+const FREE: Clash = { pads: [], bare: false, cut: false, empty: false, silk: [], label: false, loose: false, outside: false, openEdge: false, mark: '' };
 
 describe('Label checks', () => {
   it('says nothing in a free place', () => {

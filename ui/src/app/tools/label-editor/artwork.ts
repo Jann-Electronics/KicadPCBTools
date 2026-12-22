@@ -1,5 +1,5 @@
 import { Point } from '../../core/geometry';
-import { Item, MetricOf, outline, pointsOf, textBox } from './design';
+import { Item, MetricOf, pathOf, textBox } from './design';
 
 /**
  * Steps that add ink or cut what is already there. The preview paints them on a mask
@@ -18,7 +18,7 @@ export const HATCH_PITCH = 3;
 export function stepsOf(items: readonly Item[], metricOf: MetricOf): Step[] {
   return items.flatMap((item): Step[] => {
     if (item.kind === 'line') {
-      return [{ kind: 'line', add: true, item: item.id, points: item.points, width: item.width }];
+      return [{ kind: 'line', add: true, item: item.id, points: pathOf(item), width: item.width }];
     }
     if (item.kind === 'text') {
       if (!item.text.trim()) return [];
@@ -27,7 +27,7 @@ export function stepsOf(items: readonly Item[], metricOf: MetricOf): Step[] {
       if (item.look !== 'boxed') return [letters];
       return [{ kind: 'area', add: true, item: item.id, points: textBox(item, metricOf(item)) }, letters];
     }
-    const points = outline(pointsOf(item), item.corners);
+    const points = pathOf(item);
     switch (item.fill) {
       case 'outline':
         return [{ kind: 'border', add: true, item: item.id, points, width: item.stroke }];

@@ -1,6 +1,7 @@
 """Drawing composition, saved data and templates, without KiCad."""
 import copy
 import json
+import math
 import os
 import tempfile
 import unittest
@@ -8,14 +9,14 @@ from types import SimpleNamespace
 from unittest import mock
 
 import shapely
-from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, Field, FootprintInstance, Pad
+from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, Field, FootprintInstance, Pad, Via
 from shapely.geometry import LineString, box
 
 from host.errors import UserError
 from host.session import Settings
-from tools.label_editor import collisions, label
+from tools.label_editor import collisions, exposed, label
 from tools.label_editor.artwork import compose
-from tools.label_editor.design import FILENAME, check_draft, check_items, read_templates, write_templates
+from tools.label_editor.design import FILENAME, NO_CUT, check_draft, check_items, read_templates, write_templates
 from tools.label_editor.manager import _silk_of
 from tools.label_editor.tool import LabelEditorTool
 
@@ -25,6 +26,8 @@ RECT = {"id": "a", "kind": "rect", "x": 5, "y": 2, "width": 10, "height": 4, "co
         "fill": "solid", "stroke": 0.15, "fit": None}
 TEXT = {"id": "b", "kind": "text", "x": 5, "y": 2, "text": "${REFERENCE} ~{Ω}", "font": "", "size": 1.5, "bold": True,
         "angle": 0, "look": "cut", "margin": 0.25}
+
+CUT = {"pads": True, "silk": False, "clearance": 0.3}
 
 
 def step(kind, add=True, **values):
@@ -103,15 +106,50 @@ class Collisions(unittest.TestCase):
         self.loose = [line(20, 24, 25)]
 
     def check(self, *corners, back=False, own=""):
+        obstacles = collisions.Obstacles(self.footprints, self.silk, self.loose, self.edges, self.openings())
+        x0, y0, x1, y1 = corners
+        return obstacles.check([box(0, 0, x1 - x0, y1 - y0)], [x0, y0], back, own)
+
+    def openings(self):
         copper = {"pad": box(10e6, 10e6, 12e6, 12e6)}
-        with mock.patch.object(collisions, "pad_shapes", lambda _board, ids, _layer: copper if ids else {}):
-            obstacles = collisions.Obstacles(None, self.footprints, self.silk, self.loose, self.edges)
-            x0, y0, x1, y1 = corners
-            return obstacles.check([box(0, 0, x1 - x0, y1 - y0)], [x0, y0], back, own)
+        via = SimpleNamespace(proto=Via())
+        via.proto.position.x_nm, via.proto.position.y_nm = 40_000_000, 5_000_000
+        via.proto.pad_stack.layers.append(BoardLayer.BL_F_Mask)
+        via.proto.pad_stack.copper_layers.add().size.x_nm = 1_000_000
+        covered = SimpleNamespace(proto=Via())
+        board = SimpleNamespace(get_vias=lambda: [via, covered], get_shapes=lambda: [], get_zones=lambda: [])
+        with mock.patch.object(exposed, "pad_shapes", lambda _board, ids, _layer: copper if ids else {}):
+            return {back: exposed.read_openings(board, self.footprints, back) for back in (False, True)}
+
+    def test_it_is_cut_around_the_silkscreen_of_components_only(self):
+        """Lines 0.2 mm wide: one of J1 from 9 to 13 at 14, and a loose one from 20 to 24 at 25."""
+        obstacles = collisions.Obstacles(self.footprints, self.silk, self.loose, self.edges, self.openings())
+        cut = {"pads": False, "silk": True, "clearance": 0.3}
+        art, was_cut = obstacles.cut([box(0, 0, 1, 2)], [10.5, 13], False, cut)
+        self.assertTrue(was_cut)
+        self.assertAlmostEqual(total(art), 2 - 0.8, places=3)
+        self.assertEqual(obstacles.check(art, [10.5, 13], False, "")["silk"], [])
+        for origin in ([21, 24], [31, 10]):  # Loose silkscreen, and another label.
+            self.assertFalse(obstacles.cut([box(0, 0, 1, 2)], origin, False, cut)[1])
+
+    def test_a_via_without_solder_mask_is_exposed_copper(self):
+        self.assertTrue(self.check(39, 4, 41, 6)["bare"])
+        self.assertFalse(self.check(39, 4, 41, 6, back=True)["bare"])
+
+    def test_it_is_cut_with_space_around_the_pad(self):
+        """The pad goes from 10 to 12 and the label from 5 to 15, on X and Y."""
+        art, around = exposed.cut_around([box(0, 0, 10, 10)], self.openings()[False], [5, 5], 0.5)
+        self.assertEqual([o.reference for o in around], ["J1"])
+        self.assertAlmostEqual(total(art), 100 - (4 + 4 * 2 * 0.5 + math.pi * 0.25), places=1)
+        self.assertEqual([round(v, 3) for v in shapely.Polygon(art[0].interiors[0]).bounds], [4.5, 4.5, 7.5, 7.5])
+        far = [box(0, 0, 1, 1)]
+        self.assertEqual(exposed.cut_around(far, self.openings()[False], [20, 20], 0.5), (far, []))
+        # Without touching the pad, but closer than the space asked for.
+        self.assertAlmostEqual(total(exposed.cut_around([box(0, 0, 1, 1)], self.openings()[False], [12.2, 10.5], 0.5)[0]), 0.7)
 
     def test_a_free_place_has_nothing_to_say(self):
         self.assertEqual(self.check(15, 2, 20, 5), {
-            "pads": [], "silk": [], "label": False, "loose": False, "outside": False, "openEdge": False, "mark": ""})
+            "pads": [], "bare": False, "silk": [], "label": False, "loose": False, "outside": False, "openEdge": False, "mark": ""})
 
     def test_it_names_what_is_below_and_marks_only_that(self):
         found = self.check(11, 9, 13, 14)
@@ -154,12 +192,13 @@ class Label(unittest.TestCase):
         footprint = label.build(self.ART, [RECT, TEXT], [10, 20], False)
         self.assertEqual(self.outline(footprint), (BoardLayer.BL_F_SilkS, [(10, 20), (10, 22), (14, 20), (14, 22)]))
         self.assertEqual(label.read(footprint), {
-            "items": [RECT, TEXT], "anchor": [2, 1], "back": False, "angle": 0, "x": 12, "y": 21})
+            "items": [RECT, TEXT], "anchor": [2, 1], "cut": NO_CUT, "back": False, "angle": 0, "x": 12, "y": 21})
 
     def test_back_is_mirrored_and_reads_straight(self):
         footprint = label.build(self.ART, [RECT], [-10, 20], True)
         self.assertEqual(self.outline(footprint), (BoardLayer.BL_B_SilkS, [(6, 20), (6, 22), (10, 20), (10, 22)]))
         read = label.read(footprint)
+        self.assertEqual(label.read(label.build(self.ART, [RECT], [0, 0], True, CUT))["cut"], CUT)
         self.assertEqual((read["back"], read["angle"], read["x"], read["y"]), (True, 0, -8, 21))
 
     def test_it_stays_out_of_the_bom_and_of_the_schematic(self):
@@ -195,7 +234,7 @@ class Background(unittest.TestCase):
 class Kept(unittest.TestCase):
     """What is left in the folder of the plugin."""
 
-    DRAFT = {"items": [RECT], "origin": [1.5, 2], "back": False, "reference": "J1",
+    DRAFT = {"items": [RECT], "origin": [1.5, 2], "back": False, "reference": "J1", "cut": CUT,
              "label": {"id": "x", "pose": {"x": 1, "y": 2, "angle": 0, "back": False}}}
 
     def setUp(self):
@@ -272,6 +311,16 @@ class Design(unittest.TestCase):
             with self.assertRaises(ValueError, msg=points):
                 check_items([{"id": "p", "kind": "poly", "points": points, "corners": [CORNER] * 3,
                               "fill": "solid", "stroke": 0.15}])
+
+    def test_curves_and_ellipses_are_kept(self):
+        line = {"id": "l", "kind": "line", "points": [[0, 0], [2, 0]], "width": 0.3, "bulges": [1, 0]}
+        ellipse = {"id": "e", "kind": "ellipse", "x": 0, "y": 0, "width": 3, "height": 2, "fill": "solid",
+                   "stroke": 0.15, "fit": None, "turned": 30}
+        self.assertEqual(check_items([line, ellipse]), [line, ellipse])
+        self.assertNotIn("bulges", check_items([{**line, "bulges": None}])[0])
+        for bulges in ([1], [1, "a"]):
+            with self.assertRaises(ValueError):
+                check_items([{**line, "bulges": bulges}])
 
     def test_a_missing_project_folder_is_reported(self):
         with self.assertRaises(UserError):

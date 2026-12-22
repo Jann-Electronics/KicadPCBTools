@@ -3,9 +3,9 @@
     <div options (input)="job.dismiss()">
       @if (offer()) {
         <section class="group">
-          <h2>Label not placed</h2>
+          <h2>Drawing not placed</h2>
           <p class="hint">
-            {{ offerTexts() ? 'You left ' + offerTexts() : 'You left a label' }} without placing it on this board.
+            {{ offerTexts() ? 'You left ' + offerTexts() : 'You left a drawing' }} without placing it on this board.
           </p>
           <div class="buttons">
             <button class="btn small" type="button" [disabled]="busy()" (click)="restore()">Restore it</button>
@@ -18,16 +18,16 @@
         <h2>From KiCad</h2>
         @if (selectedPart(); as part) {
           @if (part.label && part.id === current()?.id) {
-            <p class="hint">The label you are editing is selected in KiCad.</p>
+            <p class="hint">The drawing you are editing is selected in KiCad.</p>
           } @else if (part.label) {
-            <p class="hint">A label is selected. Edit it or delete it in the list below.</p>
+            <p class="hint">A drawing is selected. Edit it or delete it in the list below.</p>
           } @else if (row(); as row) {
             <p class="found">
               {{ part.reference }}, {{ row.pins.length }} {{ row.pins.length === 1 ? 'pin' : 'pins' }}
               <span class="hint">{{ part.value }}</span>
             </p>
             <div class="row">
-              <span>Label goes</span>
+              <span>Drawing goes</span>
               <app-segmented label="Side of the connector" [options]="sides()" [(value)]="side" />
             </div>
             <div class="buttons">
@@ -45,14 +45,14 @@
           <p
             class="hint"
           >
-            Select a connector to start from its pins, or draw from scratch.
+            Select a connector to start from its pins, draw from scratch, or import an SVG file.
           </p>
         }
       </section>
 
       @if (labels().length) {
         <section class="group">
-          <h2>Labels on this board</h2>
+          <h2>Drawings on this board</h2>
           <ul class="labels">
             @for (label of labels(); track label.part.id) {
               @let isOn = label.part.id === selectedPart()?.id;
@@ -64,7 +64,7 @@
                   (click)="choose(label.part)"
                   (dblclick)="edit(label.part)"
                 >
-                  <span>{{ label.texts || 'No text' }}</span>
+                  <span>{{ label.texts || 'Without text' }}</span>
                   <span class="hint">{{ label.part.id === current()?.id ? 'Editing' : label.part.back ? 'Back' : '' }}</span>
                 </button>
                 @if (isOn) {
@@ -113,7 +113,7 @@
 
       @if (editor.items().length) {
         <section class="group">
-          <h2>Cut the label around</h2>
+          <h2>Cut the drawing around</h2>
           @let cut = editor.design().cut;
           <label class="check">
             <input type="checkbox" [checked]="cut.pads" (change)="editor.setCut({ pads: $any($event.target).checked })" />
@@ -123,7 +123,15 @@
             <input type="checkbox" [checked]="cut.silk" (change)="editor.setCut({ silk: $any($event.target).checked })" />
             <span>Silkscreen of components</span>
           </label>
-          @if (cut.pads || cut.silk) {
+          <label class="check">
+            <input type="checkbox" [checked]="cut.loose" (change)="editor.setCut({ loose: $any($event.target).checked })" />
+            <span>Silkscreen drawn on the board</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" [checked]="cut.edge" (change)="editor.setCut({ edge: $any($event.target).checked })" />
+            <span>Edge of the board</span>
+          </label>
+          @if (cut.pads || cut.silk || cut.loose || cut.edge) {
             <app-number-field label="Space around" [min]="0.05" [max]="5" [value]="cut.clearance" (valueChange)="setSpace($event)" />
           }
           @if (isCut()) {
@@ -196,16 +204,16 @@
       </section>
     </div>
 
-    <div preview class="preview">
-      <app-label-toolbar />
-      <app-label-canvas [board]="board()" [zoom]="zoom" [hidden]="current()?.id ?? ''" [clash]="clashMark()" [chosenLabels]="selectedIds()" (chooseLabel)="choose($event)" (openLabel)="edit($event, false)" (removeLabel)="remove($event.id)" (pasteLabel)="paste($event)" />
+    <div preview class="preview" (pointerdown)="job.dismiss()" (keydown)="job.dismiss()">
+      <app-label-toolbar (importSvg)="importSvg({ at: null })" />
+      <app-label-canvas [board]="board()" [zoom]="zoom" [hidden]="current()?.id ?? ''" [clash]="clashMark()" [chosenLabels]="selectedIds()" (chooseLabel)="choose($event)" (openLabel)="edit($event, false)" (removeLabel)="remove($event.id)" (pasteLabel)="paste($event)" (importSvg)="importSvg($event)" />
     </div>
   </app-split>
 
   <ng-container actions>
     <app-job-status [job]="job">
       @if (!editor.items().length) {
-        <p>Draw something, or start from a connector or a template.</p>
+        <p>Draw something, import an SVG file, or start from a connector or a template.</p>
       } @else if (warnings().length) {
         @for (warning of warnings(); track warning) {
           <p class="warn">{{ warning }}</p>
@@ -214,11 +222,11 @@
           <p class="hint">The overlap is marked in red. You can place it anyway.</p>
         }
       } @else if (current() && editor.pending()) {
-        <p>This label has changes. They are saved when you update it or go to another label.</p>
+        <p>This drawing has changes. They are saved when you update it or go to another one.</p>
       } @else if (current()) {
-        <p>You are editing a label that is already on the board.</p>
+        <p>You are editing a drawing that is already on the board.</p>
       } @else {
-        <p>The label goes on the {{ editor.design().back ? 'back' : 'front' }} silkscreen as one piece.</p>
+        <p>The drawing goes on the {{ editor.design().back ? 'back' : 'front' }} silkscreen as one piece.</p>
       }
     </app-job-status>
     <button class="btn" type="button" [disabled]="busy()" (click)="reload()">Reload board</button>
@@ -231,7 +239,7 @@
       New
     </button>
     <button class="btn primary" type="button" [disabled]="busy() || !editor.items().length" (click)="place()">
-      {{ current() ? 'Update label' : 'Place label' }}
+      {{ current() ? 'Update drawing' : 'Place drawing' }}
     </button>
   </ng-container>
 </app-tool-page>

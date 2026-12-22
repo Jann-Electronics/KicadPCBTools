@@ -1,4 +1,4 @@
-"""Label Editor against a real KiCad."""
+"""Silkscreen Art against a real KiCad."""
 import math
 import os
 import re
@@ -20,7 +20,7 @@ STEPS = [
     {"kind": "text", "add": False, "x": 0, "y": 0, "angle": 0, **LETTERING},
 ]
 
-CUT = {"pads": True, "silk": True, "clearance": 0.3}
+CUT = {"pads": True, "silk": True, "loose": False, "edge": False, "clearance": 0.3}
 
 
 def square(size):
@@ -78,6 +78,29 @@ class LabelEditor(KiCadTestCase):
         self.assertEqual(self.tool.check(square(4), [7.5, 5], False, uid)["pads"], ["U1"])
         with self.assertRaises(UserError):
             self.tool.place(square(0.4), ITEMS, [10, 8], False, "", cut=CUT)
+        undo(self.kicad)
+
+    def test_it_is_cut_at_the_edge_of_the_board(self):
+        cut = {**CUT, "edge": True}
+        uid = self.tool.place(square(6), ITEMS, [46, 26], False, "", cut=cut)["id"]
+        part = self.part(uid)
+        self.assertEqual([round(v, 2) for v in part["silkBounds"]], [46, 26, 49.7, 29.7])
+        self.assertEqual(part["label"]["cut"], cut)
+        undo(self.kicad)
+
+    def test_crossed_lines_over_the_whole_board(self):
+        steps = [{"kind": "hatch", "add": True, "points": [[0, 0], [50, 0], [50, 30], [0, 30]], "width": 0.15,
+                  "angle": 45, "gap": 0.3, "crossed": True, "outline": False}]
+        cut = {**CUT, "loose": True, "edge": True}
+        before = drc(self.board, "hatch_before")
+        started = time.time()
+        uid = self.tool.place(steps, ITEMS, [0, 0], False, "", cut=cut)["id"]
+        self.assertLess(time.time() - started, 5)
+        self.tool.drawing()
+        started = time.time()
+        self.tool.check(steps, [0, 0], False, uid, cut)
+        self.assertLess(time.time() - started, 2)
+        self.assertEqual(drc(self.board, "hatch_after") - before, {})
         undo(self.kicad)
 
     def test_choosing_a_label_leaves_only_it_selected(self):
@@ -158,7 +181,7 @@ class LabelEditor(KiCadTestCase):
         self.assertEqual(drc(self.board, "labels_after") - before, {})
         with open(os.path.join(SHORT, "drc", "labels_after", "labels_after.kicad_pcb"), encoding="utf-8") as file:
             saved = file.read()
-        block = saved[saved.index('(footprint "Label"'):]
+        block = saved[saved.index('(footprint "Silkscreen_Art"'):]
         self.assertIn('(property "PCB Tools label" "{\\"version\\": 1', block)
         self.assertRegex(block, r"\(attr [^)]*board_only[^)]*exclude_from_pos_files[^)]*exclude_from_bom")
         self.assertEqual(len(re.findall(r"\(fp_poly", block)), 1 + 1)  # The body and the inside of the A.
@@ -172,3 +195,26 @@ class LabelEditor(KiCadTestCase):
         self.assertAlmostEqual(y1, big["cap"] / 2, delta=0.06)
         self.assertGreater(stroke["bounds"][3], stroke["cap"] / 2 + 0.1)
         self.assertEqual((empty["path"], empty["bounds"]), ("", None))
+
+    def test_an_imported_drawing_with_a_lot_of_detail_is_kept_whole(self):
+        """8000 points: what the interface accepts without a warning."""
+        def star(points, radius):
+            angles = (math.tau * n / points for n in range(points))
+            return [
+                [round(r * math.cos(a), 5), round(r * math.sin(a), 5)]
+                for r, a in zip([radius, radius * 0.97] * (points // 2), angles)
+            ]
+        rings = [star(6000, 0.5), star(2000, 0.2)]
+        item = {"id": "s", "kind": "art", "name": "logo", "x": 0, "y": 0, "width": 8, "height": 8, "rings": rings,
+                "fill": "solid", "stroke": 0.15}
+        steps = [{"kind": "area", "add": True, "rings": [[[8 * x, 8 * y] for x, y in ring] for ring in rings]}]
+        started = time.time()
+        uid = self.tool.place(steps, [item], [20, 24], False, "")["id"]
+        self.assertLess(time.time() - started, 5)
+        part = self.part(uid)
+        self.assertEqual(part["label"]["items"], [item])
+        self.assertEqual([round(v, 1) for v in part["silkBounds"]], [16, 20, 24, 28])
+        self.assertEqual(self.tool.place(steps, [item], [21, 24], False, uid)["updated"], True)
+        self.assertEqual(drc(self.board, "art").get("silk_overlap", 0), 0)
+        undo(self.kicad)
+        undo(self.kicad)

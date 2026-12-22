@@ -9,6 +9,7 @@ from pcb.geometry import board_area
 from pcb.silkscreen import BACK, FRONT
 
 from . import label
+from .artwork import printable
 from .exposed import Opening, cut_around, seen
 from .lettering import letters_area, svg_path
 
@@ -28,17 +29,34 @@ class Obstacles:
         self._loose = loose
         self._sides: dict[bool, tuple] = {}
         self.has_edges = bool(edges)
-        self._area = board_area(edges)
+        # None if the edges do not close.
+        self.area = board_area(edges)
 
     def cut(self, art: list, origin: list[float], back: bool, cut: dict) -> tuple[list, bool]:
         """The label cut as 'cut' says (see CUT in design.py), and whether something was taken out."""
-        around = (self.openings[back] if cut["pads"] else []) + (self.component_silk(back) if cut["silk"] else [])
+        around = [
+            *(self.openings[back] if cut["pads"] else []),
+            *(self.component_silk(back) if cut["silk"] else []),
+            *(self.loose_silk(back) if cut["loose"] else []),
+        ]
         art, found = cut_around(art, around, origin, cut["clearance"])
-        return art, bool(found)
+        if not cut["edge"] or self.area is None or not art:
+            return art, bool(found)
+        inside = shapely.intersection(art, translate(seen(self.area, back).buffer(-cut["clearance"]), -origin[0], -origin[1]))
+        if shapely.area(art).sum() - shapely.area(inside).sum() < SMALLEST_MM2:
+            return art, bool(found)
+        return printable(inside), True
 
     def component_silk(self, back: bool) -> list[Opening]:
+        return self._silk_of(SILK, back)
+
+    def loose_silk(self, back: bool) -> list[Opening]:
+        """What was drawn on the board and not inside a component."""
+        return self._silk_of(LOOSE, back)
+
+    def _silk_of(self, wanted: str, back: bool) -> list[Opening]:
         tree, owners = self._side(back)
-        return [Opening(name, shape) for (kind, _, name), shape in zip(owners, tree.geometries) if kind == SILK]
+        return [Opening(name, shape) for (kind, _, name), shape in zip(owners, tree.geometries) if kind == wanted]
 
     def _side(self, back: bool) -> tuple:
         if back not in self._sides:
@@ -48,16 +66,16 @@ class Obstacles:
     def check(self, art: list, origin: list[float], back: bool, own: str) -> dict:
         """'art' as compose gives it. 'own' is the id of the label being edited, or ''."""
         tree, owners = self._side(back)
-        ink = translate(shapely.union_all(art), *origin)
+        ink = [translate(piece, *origin) for piece in art]
         found: dict[tuple, list] = {}
-        for i in tree.query(ink, predicate="intersects"):
+        for piece, i in tree.query(ink, predicate="intersects").T:
             kind, uid, reference = owners[i]
             if not own or uid != own:
-                found.setdefault((kind, uid, reference), []).append(ink.intersection(tree.geometries[i]))
+                found.setdefault((kind, uid, reference), []).append(ink[piece].intersection(tree.geometries[i]))
         hits = {key: shapely.union_all(parts) for key, parts in found.items()}
         hits = {key: hit for key, hit in hits.items() if hit.area > SMALLEST_MM2}
-        area = None if self._area is None else seen(self._area, back)
-        outside = ink.difference(area) if area is not None else shapely.Polygon()
+        area = None if self.area is None else seen(self.area, back)
+        outside = shapely.union_all(shapely.difference(ink, area)) if area is not None and ink else shapely.Polygon()
         is_outside = outside.area > SMALLEST_MM2
         marks = shapely.union_all([*hits.values(), *([outside] if is_outside else [])])
         kinds = {kind for kind, *_ in hits}
@@ -68,7 +86,7 @@ class Obstacles:
             "label": LABEL in kinds,
             "loose": LOOSE in kinds,
             "outside": is_outside,
-            "openEdge": self.has_edges and self._area is None,
+            "openEdge": self.has_edges and self.area is None,
             "mark": svg_path(_areas(marks)),
         }
 

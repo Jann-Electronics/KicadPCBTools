@@ -1,14 +1,21 @@
 import os
+import re
 
+from host import clipboard
 from host.errors import UserError
 from host.tool import Tool, command, poll
 
 from .design import NO_CUT, check_cut, check_draft, read_templates, write_templates
 from .fonts import installed_fonts
 from .manager import LabelManager
+from .tracing import trace
 
 
 DRAFTS_KEPT = 10
+LARGEST_SVG_BYTES = 20_000_000
+TOO_LARGE = "That drawing is too large. Simplify it in the program you made it with."
+SVG_FORMAT = "image/svg+xml"
+SVG_TEXT = re.compile(r"\s*<(svg\b|[?!].*?<svg\b)", re.DOTALL)
 
 
 class LabelEditorTool(Tool):
@@ -19,6 +26,7 @@ class LabelEditorTool(Tool):
     def __init__(self, host):
         super().__init__(host)
         self.manager = LabelManager(host.get_board)
+        self._copied_at: int | None = None
 
     @command
     def open(self) -> dict:
@@ -33,7 +41,7 @@ class LabelEditorTool(Tool):
             "templates": read_templates(folder),
             "shared": read_templates(self.host.settings.folder),
             "grid": grid,
-            "cut": self.host.settings["labelCut"],
+            "cut": check_cut(self.host.settings["labelCut"]),
             "path": path,
             "draft": check_draft(self.host.settings["labelDrafts"].get(path)),
         }
@@ -67,6 +75,36 @@ class LabelEditorTool(Tool):
     @command
     def measure(self, texts: list[dict]) -> list[dict]:
         return self.manager.measure(texts)
+
+    @command
+    def open_svg(self) -> dict | None:
+        """The name and content of the file chosen, or None."""
+        path = self.host.dialogs.open_file(self.host.get_board().get_project().path, "svg")
+        return _read_svg(path) if path else None
+
+    @command
+    def note_copy(self) -> None:
+        """Something was copied in the editor: what other programs copied before is no longer the last."""
+        self._copied_at = clipboard.change_count()
+
+    @command
+    def copied_svg(self) -> dict | None:
+        """The SVG that another program copied, as code, as a drawing or as a file. None if there is something newer."""
+        if clipboard.change_count() == self._copied_at:
+            return None
+        path = next((p for p in clipboard.read_files() if p.lower().endswith(".svg")), "")
+        if path:
+            return _read_svg(path)
+        content = _decode(clipboard.read_format(SVG_FORMAT)).split("\0")[0] or clipboard.read_text()
+        if not SVG_TEXT.match(content):
+            return None
+        if len(content) > LARGEST_SVG_BYTES:
+            raise UserError(TOO_LARGE)
+        return {"name": "Pasted drawing", "content": content}
+
+    @command
+    def trace(self, shapes: list[dict]) -> dict:
+        return trace(shapes)
 
     @command
     def check(self, steps: list[dict], origin: list[float], back: bool, own: str, cut: dict = NO_CUT) -> dict:
@@ -113,3 +151,18 @@ class LabelEditorTool(Tool):
         os.makedirs(folder, exist_ok=True)
         write_templates(folder, templates)
         return templates
+
+
+def _read_svg(path: str) -> dict:
+    try:
+        if os.path.getsize(path) > LARGEST_SVG_BYTES:
+            raise UserError(TOO_LARGE)
+        with open(path, "rb") as file:
+            content = file.read()
+    except OSError as e:
+        raise UserError(f"Could not read {path}: {e.strerror or e}") from None
+    return {"name": os.path.splitext(os.path.basename(path))[0], "content": _decode(content)}
+
+
+def _decode(content: bytes) -> str:
+    return content.decode("utf-16" if content[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace")

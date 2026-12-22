@@ -32,6 +32,9 @@ export interface Drawing {
   exposed: Record<Side, Opening[]>;
   /** That of the components, with its letters. */
   componentSilk: Record<Side, Opening[]>;
+  looseSilk: Record<Side, Opening[]>;
   outline: string;
+  /** Inside the edges, or '' if they do not close. */
+  area: string;
   bounds: [number, number, number, number] | null;
 }

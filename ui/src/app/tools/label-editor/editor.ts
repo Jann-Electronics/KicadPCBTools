@@ -4,11 +4,12 @@ import { Bridge } from '../../core/bridge';
 import { Point } from '../../core/geometry';
 import { stepsOf } from './artwork';
 import {
-  addPoint, Around, boundsOf, boundsOfAll, boxOf, Boxed, canRemovePoint, crowded, followsHeight, groupOf, isBoxed, isOutline, Item, mirror, mirrorAll, move, newId, pointsOf, removePoint, resolve, rotateAll, round, Text,
+  addPoint, Around, Art, boundsOf, boundsOfAll, boxOf, Boxed, canRemovePoint, crowded, flip, followsHeight, groupOf, isBoxed, isOutline, Item, mirrorAll, move, newId, pointsOf, removePoint, resolve, rotateAll, round, Text,
 } from './design';
 import { History } from './history';
 import { Letters } from './letters';
 import { READY_SHAPES } from './ready-shapes';
+import { SvgFile } from './svg-file';
 
 export type ToolName = 'select' | 'poly' | 'rect' | 'ellipse' | 'line' | 'text' | 'shape';
 
@@ -35,7 +36,7 @@ export interface Clip {
 
 const FAVORITE_FONTS = ['Rajdhani', 'Bahnschrift', 'Arial'];
 const RETRY_MS = 1000;
-const NEW_CUT: Around = { pads: true, silk: true, clearance: 0.2 };
+const NEW_CUT: Around = { pads: true, silk: true, loose: true, edge: true, clearance: 0.2 };
 
 /** Editor state, shared by the canvas and the panel. */
 @Injectable()
@@ -177,7 +178,7 @@ export class Editor {
   flip(back = !this.design().back): void {
     const { origin: [x, y], items } = this.design();
     if (back === this.design().back) return;
-    this.change({ back, origin: [round(-x), y], items: items.map((item) => mirror(item, 'x')) });
+    this.change({ back, origin: [round(-x), y], items: items.map(flip) });
     this.spot.set(null);
   }
 
@@ -194,6 +195,13 @@ export class Editor {
     }
     this.select(item.id);
     this.tool.set('select');
+  }
+
+  /** Over ink it is only visible if it cuts. */
+  addImported(item: Art, at: Point): void {
+    const toGrid = (value: number) => round(Math.round(value / this.step()) * this.step());
+    const placed = { ...item, x: toGrid(at[0]), y: toGrid(at[1]) };
+    this.add({ ...placed, fill: this.isOverInk(pointsOf(placed)) ? 'cut' : 'solid' });
   }
 
   /** `merge` joins consecutive changes of the same value into a single undo step. */
@@ -285,12 +293,23 @@ export class Editor {
     this.insert(this.selected(), dx, dy);
   }
 
+  /** The SVG that another program copied, if it is newer than what was copied here. */
+  copiedSvg(): Promise<SvgFile | null> {
+    return this.bridge.call('label-editor', 'copied_svg');
+  }
+
+  /** Keeps it to be pasted here. */
+  hold(clip: Clip): void {
+    this.clip.set(clip);
+    void this.bridge.call('label-editor', 'note_copy').catch(() => undefined);
+  }
+
   /** `isPlaced`: what is being edited is already a label on the board. */
   copy(isPlaced: boolean): void {
     const items = this.selected();
     if (!items.length) return;
     const ids = items.map((item) => item.id);
-    this.clip.set({
+    this.hold({
       // Without its text, the rectangle is copied with the size it has.
       items: items.map((item) => (isBoxed(item) && item.fit && !ids.includes(item.fit.text) ? { ...item, fit: null } : item)),
       isLabel: isPlaced && items.length === this.items().length,
@@ -414,7 +433,7 @@ export class Editor {
   /** Is there ink under these points? There, something new is only visible if it cuts. */
   isOverInk(points: readonly Point[]): boolean {
     const solid = this.items().filter(
-      (item) => item.kind === 'text' ? item.look === 'boxed' : item.kind !== 'line' && item.fill === 'solid',
+      (item) => item.kind === 'text' ? item.look === 'boxed' : item.kind !== 'line' && item.kind !== 'art' && item.fill === 'solid',
     );
     return points.every((p) =>
       solid.some((item) => {

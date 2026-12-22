@@ -1,7 +1,7 @@
 import { listNames } from '../../core/losses';
 import { Item } from './design';
 
-/** What the label runs into, by component reference. Python finds it: tools/label_editor/collisions.py. */
+/** What the drawing runs into, by component reference. Python finds it: tools/label_editor/collisions.py. */
 export interface Clash {
   pads: string[];
   /** Vias without solder mask, or openings drawn in it. */
@@ -16,6 +16,8 @@ export interface Clash {
   cut: boolean;
   /** Nothing is left of it after the cut. */
   empty: boolean;
+  /** An imported drawing has parts too thin to print well. */
+  fine: boolean;
   /** Area in common, seen from the side being edited. */
   mark: string;
 }
@@ -33,7 +35,7 @@ export function isFine(item: Item): boolean {
 export function clashWarnings(clash: Clash): string[] {
   const silk = [
     clash.silk.length ? `the silkscreen of ${listNames(clash.silk)}` : '',
-    clash.label ? 'another label' : '',
+    clash.label ? 'another drawing' : '',
     clash.loose ? 'loose silkscreen' : '',
   ].filter(Boolean);
   return [
@@ -42,6 +44,7 @@ export function clashWarnings(clash: Clash): string[] {
     clash.empty && clash.cut ? 'Nothing is left of it after cutting it.' : '',
     clash.outside ? 'Part of it is outside the board.' : '',
     silk.length ? `It is over ${silk.join(', ').replace(/, (another|loose)([^,]*)$/, ' and $1$2')}.` : '',
+    clash.fine ? `Parts of the imported drawing are thinner than ${FINE_LINE_MM} mm, and many manufacturers do not print them well. Make it larger.` : '',
     clash.openEdge ? 'The lines on Edge.Cuts do not close, so the edge of the board is not checked.' : '',
   ].filter(Boolean);
 }

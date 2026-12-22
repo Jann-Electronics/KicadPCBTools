@@ -15,14 +15,15 @@ import { ToolPage } from '../../shared/tool-page';
 import { stepsOf } from './artwork';
 import { Clash, clashWarnings, fineWarning } from './checks';
 import { labelFor, pinTextSize, rowOf, Side as RowSide, titleOf } from './connector';
-import { Around, boundsOfAll, Box, boxOf, follow, Item, newId, Pose, resolve, Text, text } from './design';
+import { Around, art, boundsOfAll, Box, boxOf, follow, Item, newId, Pose, resolve, round, Text, text } from './design';
 import { Drawing, Part } from './drawing';
 import { Editor } from './editor';
 import { ItemProperties } from './item-properties';
 import { LabelArt } from './label-art';
-import { LabelCanvas } from './label-canvas';
+import { Importing, LabelCanvas } from './label-canvas';
 import { LabelToolbar } from './label-toolbar';
 import { SpotEdit } from './spot-edit';
+import { readSvg, SvgFile } from './svg-file';
 
 interface Template {
   id: string;
@@ -66,6 +67,8 @@ interface Draft {
 const ID = 'label-editor';
 const CHECK_MS = 300;
 const KEEP_MS = 500;
+/** Longest side of an imported drawing that does not say its real size, or that is larger than the board. */
+const IMPORTED_MM = 10;
 
 @Component({
   selector: 'app-label-editor',
@@ -83,7 +86,7 @@ export class LabelEditor {
   protected readonly busy = computed(() => this.job.state().kind === 'running');
   protected readonly zoom = new ZoomView();
 
-  protected readonly board = signal<Drawing>({ parts: [], loose: { front: [], back: [] }, exposed: { front: [], back: [] }, componentSilk: { front: [], back: [] }, outline: '', bounds: null });
+  protected readonly board = signal<Drawing>({ parts: [], loose: { front: [], back: [] }, exposed: { front: [], back: [] }, componentSilk: { front: [], back: [] }, looseSilk: { front: [], back: [] }, outline: '', area: '', bounds: null });
   protected readonly selectedIds = signal<string[]>([], { equal: (a, b) => a.join() === b.join() });
   private readonly placed = signal<ReadonlyMap<string, Placed>>(new Map());
   protected readonly current = computed(() => this.placed().get(this.editor.design().key) ?? null);
@@ -347,14 +350,14 @@ export class LabelEditor {
   }
 
   protected remove(id: string): void {
-    void this.job.run('Deleting the label...', async (job) => {
+    void this.job.run('Deleting the drawing...', async (job) => {
       await this.bridge.call(ID, 'remove', { label: id }, job);
       if (this.current()?.id === id) this.editor.clear();
       const gone = [...this.placed()].filter(([, label]) => label.id === id).map(([key]) => key);
       this.editor.forget(gone);
       this.placed.update((placed) => new Map([...placed].filter(([key]) => !gone.includes(key))));
       await this.draw();
-      return { title: 'Label deleted', detail: 'Press Ctrl+Z in KiCad to undo.' };
+      return { title: 'Drawing deleted', detail: 'Press Ctrl+Z in KiCad to undo.' };
     });
   }
 
@@ -362,11 +365,28 @@ export class LabelEditor {
   protected paste(at: Point | null): void {
     const { editor } = this;
     const { items } = editor.clip()!;
-    const { x, y, width, height } = this.zoom.view();
     const { back } = editor.design();
     this.leave(() => {
-      editor.load(items, editor.wayTo(items, at ?? [x + width / 2, y + height / 2]), '', back);
+      editor.load(items, editor.wayTo(items, at ?? this.viewCentre()), '', back);
       editor.selectAll();
+    });
+  }
+
+  /** Adds an SVG to what is being edited. Without a place, it goes to the center of the view. */
+  protected importSvg({ at, file: pasted }: Importing): void {
+    void this.job.run('Reading the drawing...', async (job) => {
+      const file = await (pasted ?? this.bridge.call<SvgFile | null>(ID, 'open_svg', {}, job));
+      if (!file) return pasted ? { title: 'There is no SVG to paste', detail: 'Copy a drawing as SVG, its code or its file.', tone: 'warn' } : null;
+      const { shapes, mm, notes } = await readSvg(file.content);
+      const traced = await this.bridge.call<{ rings: Point[][]; width: number; height: number; heavy: boolean }>(ID, 'trace', { shapes }, job);
+      const [x0, y0, x1, y1] = this.frame();
+      const fits = mm > 0 && traced.width * mm <= x1 - x0 && traced.height * mm <= y1 - y0;
+      const scale = fits ? mm : IMPORTED_MM / Math.max(traced.width, traced.height);
+      const [width, height] = [round(traced.width * scale), round(traced.height * scale)];
+      const [[x, y], [ox, oy]] = [this.viewCentre(), this.editor.design().origin];
+      this.editor.addImported(art({ name: file.name, rings: traced.rings, width, height }), at ?? [x - ox, y - oy]);
+      if (traced.heavy) notes.push('It has a lot of detail, so the editor may be slow.');
+      return notes.length ? { title: 'Drawing imported', detail: notes.join('\n'), tone: 'warn' } : null;
     });
   }
 
@@ -379,12 +399,12 @@ export class LabelEditor {
   }
 
   protected place(): void {
-    void this.job.run(this.current() ? 'Updating the label...' : 'Placing the label...', async (job) => {
+    void this.job.run(this.current() ? 'Updating the drawing...' : 'Placing the drawing...', async (job) => {
       const updated = await this.write(job, true);
       await this.check();
       const warnings = this.warnings();
       return {
-        title: updated ? 'Label updated' : 'Label placed',
+        title: updated ? 'Drawing updated' : 'Drawing placed',
         detail: [...warnings, 'In KiCad it moves as one piece. Press Ctrl+Z there to undo.'].join('\n'),
         tone: warnings.length ? 'warn' : 'ok',
       };
@@ -400,8 +420,8 @@ export class LabelEditor {
       if (part && row) this.editor.suggest(template.items, row.centre, part.reference, back);
       else if (replaces) this.editor.suggest(template.items, origin, reference, back);
       else {
-        const { x, y, width, height } = this.zoom.view();
-        this.editor.suggest(template.items, [Math.round(x + width / 2), Math.round(y + height / 2)], '', back);
+        const [x, y] = this.viewCentre();
+        this.editor.suggest(template.items, [Math.round(x), Math.round(y)], '', back);
       }
       this.templateName.set(template.name);
       if (row) this.look(part);
@@ -485,7 +505,7 @@ export class LabelEditor {
       next();
       return;
     }
-    void this.job.run('Saving the label...', async (job) => {
+    void this.job.run('Saving the drawing...', async (job) => {
       const left = await this.keep(job);
       next();
       return left;
@@ -496,7 +516,7 @@ export class LabelEditor {
     if (!this.editor.pending()) return null;
     const updated = await this.write(job, false);
     return {
-      title: updated ? 'The label you left was updated' : 'The label you left was placed',
+      title: updated ? 'The drawing you left was updated' : 'The drawing you left was placed',
       detail: 'Press Ctrl+Z in KiCad to undo.',
     };
   }
@@ -551,6 +571,12 @@ export class LabelEditor {
     this.placed.update((placed) => new Map([...placed, [key, { id, pose: { x, y, angle, back } }]]));
   }
 
+  /** On the board, seen from the side being edited. */
+  private viewCentre(): Point {
+    const { x, y, width, height } = this.zoom.view();
+    return [x + width / 2, y + height / 2];
+  }
+
   /** What the board covers, seen from the side being edited. */
   private frame(): Box {
     const { bounds, parts } = this.board();
@@ -580,7 +606,7 @@ function wordsOf(part: Part | null): string {
 }
 
 function wordsIn(items: readonly Item[]): string {
-  return textsOf(items).map((t) => t.text.trim()).filter(Boolean).join(', ');
+  return items.map((item) => (item.kind === 'text' ? item.text.trim() : item.kind === 'art' ? item.name : '')).filter(Boolean).join(', ');
 }
 
 function textsOf(items: readonly Item[]): Text[] {

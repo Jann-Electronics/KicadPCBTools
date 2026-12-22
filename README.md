@@ -64,13 +64,13 @@ Shows or hides the reference designators of the selected components, or of every
 
 [More about Toggle References](docs/tools/toggle-references.md)
 
-### Label Editor
+### Silkscreen Art
 
-Draws silkscreen labels with exact sizes: shapes, curves, text and cut-out text. Select a connector and it starts from its pins, with one text for each net. The label is cut around pads and the silkscreen of the components, and the editor warns about what else it covers. Templates are kept for the project or for all of them, and a label can be placed on the front or the back.
+Draws labels and other silkscreen art with exact sizes: shapes, curves, text and cut-out text. It also imports a logo from an SVG file. Select a connector and it starts from its pins, with one text for each net. The drawing is cut around pads and the silkscreen of the components, and the editor warns about what else it covers. Templates are kept for the project or for all of them, and a drawing can be placed on the front or the back.
 
-![Label Editor builds a label from the pins of a 4-pin connector](docs/images/label-editor.png)
+![Silkscreen Art builds a label from the pins of a 4-pin connector](docs/images/silkscreen-art.png)
 
-[More about Label Editor](docs/tools/label-editor.md)
+[More about Silkscreen Art](docs/tools/silkscreen-art.md)
 
 ### Detach Silkscreen
 

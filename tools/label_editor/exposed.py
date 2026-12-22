@@ -44,14 +44,13 @@ def cut_around(art: list, openings: list[Opening], origin: list[float], clearanc
     """The label without what is closer than 'clearance' to an opening, and the openings it was cut around."""
     if not art or not openings:
         return art, []
-    ink = shapely.union_all(art)
     x, y = origin
     around = [translate(opening.shape, -x, -y).buffer(clearance) for opening in openings]
-    near = shapely.STRtree(around).query(ink, predicate="intersects")
-    near = [i for i in near if ink.intersection(around[i]).area > 0]
+    pairs = shapely.STRtree(around).query(art, predicate="intersects").T
+    near = sorted({i for piece, i in pairs if art[piece].intersection(around[i]).area > 0})
     if not near:
         return art, []
-    return printable(ink.difference(shapely.union_all([around[i] for i in near]))), [openings[i] for i in near]
+    return printable(shapely.difference(art, shapely.union_all([around[i] for i in near]))), [openings[i] for i in near]
 
 
 def draw(openings: list[Opening]) -> list[dict]:

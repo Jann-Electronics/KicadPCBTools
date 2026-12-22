@@ -140,6 +140,16 @@
           <app-number-field label="Height" [step]="editor.step()" [min]="0.1" [value]="sizeOf(item)[1]" (valueChange)="resize(item, 1, $event)" />
           <p class="hint">Changing one keeps the proportions.</p>
         }
+        @if (item.kind === 'art') {
+          <p class="hint">{{ item.name }}</p>
+          <app-number-field label="Width" [step]="editor.step()" [min]="0.1" [value]="item.width" (valueChange)="resizeArt(item, 0, $event)" />
+          <app-number-field label="Height" [step]="editor.step()" [min]="0.1" [value]="item.height" (valueChange)="resizeArt(item, 1, $event)" />
+          <p class="hint">Changing one keeps the proportions.</p>
+          <label class="check">
+            <input type="checkbox" [checked]="!!item.inverted" (change)="editor.set(item.id, { inverted: checkedOf($event) })" />
+            <span>Invert: print the background</span>
+          </label>
+        }
         <app-segmented label="Fill" [options]="fills" [value]="item.fill" (valueChange)="editor.set(item.id, { fill: $event })" />
         @if (item.fill === 'hatch' || item.fill === 'outline') {
           <app-number-field
@@ -150,6 +160,27 @@
           />
           @if (isFine(item)) {
             <p class="hint warn">Many manufacturers ask for {{ fineLine }} mm or more.</p>
+          }
+          @if (item.fill === 'hatch') {
+            @let hatch = hatchOf(item);
+            <app-number-field label="Space between lines" [min]="0.1" [max]="50" [value]="hatch.gap" (valueChange)="setHatch(item, { gap: $event })" />
+            <app-number-field
+              label="Angle of the lines"
+              unit="°"
+              [step]="15"
+              [min]="-180"
+              [max]="180"
+              [value]="hatch.angle"
+              (valueChange)="setHatch(item, { angle: $event })"
+            />
+            <label class="check">
+              <input type="checkbox" [checked]="hatch.crossed" (change)="setHatch(item, { crossed: checkedOf($event) })" />
+              <span>Crossed lines</span>
+            </label>
+            <label class="check">
+              <input type="checkbox" [checked]="hatch.outline" (change)="setHatch(item, { outline: checkedOf($event) })" />
+              <span>Outline around it</span>
+            </label>
           }
         }
       }

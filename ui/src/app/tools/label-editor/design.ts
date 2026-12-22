@@ -12,6 +12,23 @@ export interface Corner {
   angle: number;
 }
 
+/** How a shape is filled with lines. */
+export interface Hatch {
+  /** In degrees, counterclockwise. 0 is horizontal. It does not turn with the shape. */
+  angle: number;
+  /** Space between lines. */
+  gap: number;
+  /** Adds the same lines at 90 degrees. */
+  crossed: boolean;
+  /** Draws the edge of the shape too. */
+  outline: boolean;
+}
+
+interface Hatched {
+  /** Without it, as `hatchOf` says. */
+  hatch?: Hatch;
+}
+
 interface Grouped {
   id: string;
   /** Items with the same value are chosen and moved together. */
@@ -21,7 +38,7 @@ interface Grouped {
 }
 
 /** Everything in mm from the design 0 point, with Y pointing down. The order is the drawing order. */
-export interface Rect extends Grouped {
+export interface Rect extends Grouped, Hatched {
   kind: 'rect';
   /** Center. */
   x: number;
@@ -37,7 +54,7 @@ export interface Rect extends Grouped {
 }
 
 /** `turned` is its real angle: unlike a rectangle, it keeps its two sizes when it turns. */
-export interface Ellipse extends Grouped {
+export interface Ellipse extends Grouped, Hatched {
   kind: 'ellipse';
   /** Center. */
   x: number;
@@ -57,7 +74,7 @@ interface Curved {
   bulges?: number[];
 }
 
-export interface Poly extends Grouped, Curved {
+export interface Poly extends Grouped, Curved, Hatched {
   kind: 'poly';
   points: Point[];
   corners: Corner[];
@@ -87,10 +104,29 @@ export interface Text extends Grouped {
   margin: number;
 }
 
-export type Item = Rect | Ellipse | Poly | Line | Text;
+/** A drawing imported from a file. As in an ellipse, `turned` is its real angle. */
+export interface Art extends Grouped, Hatched {
+  kind: 'art';
+  /** Of the file it came from. */
+  name: string;
+  /** Center. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** From -0.5 to 0.5 of each size. What is inside an even number of them is a hole. */
+  rings: Point[][];
+  /** Prints the box around it and leaves the drawing without ink. */
+  inverted?: boolean;
+  fill: Fill;
+  stroke: number;
+  fit?: null;
+}
+
+export type Item = Rect | Ellipse | Poly | Line | Text | Art;
 /** Those with corners and sides that can be changed one by one. */
 export type Outline = Rect | Poly | Line;
-export type Boxed = Rect | Ellipse;
+export type Boxed = Rect | Ellipse | Art;
 export type Shape = Exclude<Item, Text>;
 export type Box = readonly [number, number, number, number];
 
@@ -141,6 +177,10 @@ export function ellipse(values: Partial<Ellipse>): Ellipse {
   return { kind: 'ellipse', id: newId(), x: 0, y: 0, width: 1, height: 1, fill: 'solid', stroke: DEFAULT_STROKE, fit: null, ...values };
 }
 
+export function art(values: Pick<Art, 'name' | 'rings' | 'width' | 'height'> & Partial<Art>): Art {
+  return { kind: 'art', id: newId(), x: 0, y: 0, fill: 'solid', stroke: DEFAULT_STROKE, ...values };
+}
+
 export function poly(points: Point[]): Poly {
   return { kind: 'poly', id: newId(), points, corners: points.map(() => SQUARE), fill: 'solid', stroke: DEFAULT_STROKE };
 }
@@ -166,16 +206,21 @@ export function text(values: Partial<Text>): Text {
   };
 }
 
+export function hatchOf({ hatch, stroke }: Exclude<Shape, Line>): Hatch {
+  return hatch ?? { angle: 45, gap: round(2 * stroke), crossed: false, outline: true };
+}
+
 export function round(value: number): number {
   // Adding 0 removes the sign of -0.
   return Math.round(value * 1e4) / 1e4 + 0;
 }
 
-/** Points of an item: the corners of a shape or of the box of an ellipse, or the center of a text. */
+/** Points of an item: the corners of a shape or of the box of an ellipse or a drawing, or the center of a text. */
 export function pointsOf(item: Item): Point[] {
   switch (item.kind) {
     case 'rect':
-    case 'ellipse': {
+    case 'ellipse':
+    case 'art': {
       const [w, h] = [item.width / 2, item.height / 2];
       const box: Point[] = [
         [item.x - w, item.y - h],
@@ -183,7 +228,7 @@ export function pointsOf(item: Item): Point[] {
         [item.x + w, item.y + h],
         [item.x - w, item.y + h],
       ];
-      const angle = item.kind === 'ellipse' && item.turned;
+      const angle = item.kind !== 'rect' && item.turned;
       return angle ? box.map((p) => turn(p, angle, [item.x, item.y])) : box;
     }
     case 'text':
@@ -193,7 +238,15 @@ export function pointsOf(item: Item): Point[] {
   }
 }
 
-/** What is drawn, with arcs made of straight segments. */
+const BOX: Point[] = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+
+/** The outlines of an imported drawing where it is now. */
+export function ringsOf({ x, y, width, height, turned, rings, inverted }: Art): Point[][] {
+  const place = ([px, py]: Point) => turn([x + px * width, y + py * height], turned ?? 0, [x, y]);
+  return (inverted ? [BOX, ...rings] : rings).map((ring) => ring.map(place));
+}
+
+/** What is drawn, with arcs made of straight segments. Of an imported drawing, its box. */
 export function pathOf(item: Shape): Point[] {
   switch (item.kind) {
     case 'ellipse': {
@@ -205,6 +258,8 @@ export function pathOf(item: Shape): Point[] {
         return turn(p, item.turned ?? 0, [item.x, item.y]);
       });
     }
+    case 'art':
+      return pointsOf(item);
     case 'line':
       return item.points.flatMap((p, i) => (i < item.points.length - 1 ? [p, ...arcInside(p, item.points[i + 1], bulgeOf(item, i))] : [p]));
     default:
@@ -342,7 +397,8 @@ export function rotate(source: Item, angle: number, centre: Point = [0, 0]): Ite
       const [width, height] = quarter % 2 ? [item.height, item.width] : [item.width, item.height];
       return { ...item, x, y, width, height, corners: item.corners.map((_, i) => item.corners[(i + quarter) % 4]) };
     }
-    case 'ellipse': {
+    case 'ellipse':
+    case 'art': {
       const [x, y] = turn([item.x, item.y], angle, centre);
       return { ...item, x, y };
     }
@@ -375,8 +431,17 @@ export function mirror(source: Item, axis: 'x' | 'y', at = 0): Item {
   if ('points' in item) return { ...item, points: item.points.map(over), ...(item.bulges && { bulges: item.bulges.map((b) => -b) }) };
   const [x, y] = over([item.x, item.y]);
   if (item.kind === 'ellipse') return { ...item, x, y };
+  if (item.kind === 'art') {
+    return { ...item, x, y, rings: item.rings.map((ring) => ring.map(([px, py]): Point => (axis === 'x' ? [-px, py] : [px, -py]))) };
+  }
   const order = axis === 'x' ? [1, 0, 3, 2] : [3, 2, 1, 0];
   return { ...item, x, y, corners: order.map((i) => swapSides(item.corners[i])) };
+}
+
+/** Moves the item to the other side of the board, seen from there. An imported drawing still reads right, like the texts. */
+export function flip(item: Item): Item {
+  const flipped = mirror(item, 'x');
+  return item.kind === 'art' && flipped.kind === 'art' ? { ...flipped, rings: item.rings } : flipped;
 }
 
 /** The same cut, counted from the other side of the corner. */
@@ -467,16 +532,22 @@ export function boundsOfAll(items: readonly Item[], metricOf: MetricOf): Box | n
 }
 
 export function isBoxed(item: Item): item is Boxed {
-  return item.kind === 'rect' || item.kind === 'ellipse';
+  return item.kind === 'rect' || item.kind === 'ellipse' || item.kind === 'art';
 }
 
 export function isOutline(item: Item): item is Outline {
-  return item.kind !== 'text' && item.kind !== 'ellipse';
+  return item.kind !== 'text' && item.kind !== 'ellipse' && item.kind !== 'art';
 }
 
 /** Is it the height of the shape, and not its width, what follows the length of the text? */
 export function followsHeight(item: Boxed, inside: Text): boolean {
   return isUpright(item.kind === 'ellipse' ? { ...inside, angle: inside.angle - (item.turned ?? 0) } : inside);
+}
+
+/** The drawing with that width or height and the same proportions. */
+export function resizeArt(item: Art, axis: 0 | 1, size: number): Art {
+  const factor = size / (axis ? item.height : item.width);
+  return axis ? { ...item, width: round(item.width * factor), height: size } : { ...item, width: size, height: round(item.height * factor) };
 }
 
 /** A polygon or a line with another size and the same proportions, around its center. */
@@ -517,10 +588,10 @@ export function overlap(a: Box, b: Box): boolean {
   return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 }
 
-type Holder = Boxed | Poly;
+type Holder = Rect | Ellipse | Poly;
 
 function isHolder(item: Item): item is Holder {
-  return isBoxed(item) || item.kind === 'poly';
+  return item.kind === 'rect' || item.kind === 'ellipse' || item.kind === 'poly';
 }
 
 /** The smallest inked shape that holds the text. */
@@ -593,8 +664,8 @@ export function spanning(a: Point, b: Point): Rect {
 }
 
 export function asPoly(item: Rect): Poly {
-  const { id, group, turned, corners, fill, stroke } = item;
-  return { kind: 'poly', id, group, turned, corners, fill, stroke, points: pointsOf(item) };
+  const { id, group, turned, corners, fill, stroke, hatch } = item;
+  return { kind: 'poly', id, group, turned, corners, fill, stroke, hatch, points: pointsOf(item) };
 }
 
 export function isClosed(item: Outline): boolean {
@@ -770,6 +841,10 @@ export function groupOf(id: string, items: readonly Item[]): string[] {
 export interface Around {
   pads: boolean;
   silk: boolean;
+  /** Silkscreen drawn on the board, outside the components. */
+  loose: boolean;
+  /** Is what is outside the board left out? */
+  edge: boolean;
   clearance: number;
 }
 

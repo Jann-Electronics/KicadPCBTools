@@ -82,8 +82,8 @@ export const TOOLS: Tool[] = [
   },
   {
     id: 'label-editor',
-    name: 'Label Editor',
-    description: 'Draw silkscreen labels with exact sizes and cut-out text.',
+    name: 'Silkscreen Art',
+    description: 'Draw labels and other silkscreen art with exact sizes, or import a logo from an SVG.',
     glyph: 'M3 7a1 1 0 0 1 1-1h11l6 6-6 6H4a1 1 0 0 1-1-1ZM7 10v4M11 10v4M7 12h4M16 12h.010',
     art: LabelEditorArt,
     load: () => import('../tools/label-editor/label-editor').then((m) => m.LabelEditor),

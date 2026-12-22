@@ -109,8 +109,9 @@ Each point below is a decision that should not be reverted without reading why i
 - A net can have several classes. Its tracks count for the first one by priority, which sets the width.
 - Tracks are read on opening, on changing class and on coming back to the window. Reading them all is too slow for a poll, except to retry a read that failed.
 
-## Label Editor
+## Silkscreen Art
 
+- It was called Label Editor up to version 1.1.0. The id, the folders, the hidden field, the settings and the templates file keep the old name, so what was made before still opens. In the code, a label is a placed drawing.
 - Each label is a footprint with only silkscreen, left out of the BOM and the Pick and Place. A group of drawings would take 2 Ctrl+Z, because KiCad rejects it in the same commit.
 - One polygon per drawing: with several, KiCad keeps only the first in the file.
 - The design is stored in a hidden field of the footprint, "PCB Tools label". That way it can be opened again, and it survives turning, flipping and saving.
@@ -129,10 +130,17 @@ Each point below is a decision that should not be reverted without reading why i
 - Templates are kept in `label_templates.json`, next to the project or, for all projects, in the plugin settings folder. Changing one does not change labels already placed, and a label does not follow its connector.
 - Selecting a label does not open it: it is marked in the list, in the drawing and in KiCad, and Edit or a double click opens it. Dragging it in the drawing does open it, because it moves it.
 - An ellipse keeps its angle in `turned`. A curved side keeps the tangent of a quarter of its arc, which does not change when the label is moved, turned or scaled. A corner that touches a curved side is always square.
+- Crossed lines are placed as two sets of polygons that overlap. Joined, a whole board has more than 30000 holes and each check takes over 5 seconds.
+- The lines of a hatch are measured from the 0 point of the design and do not turn with the shape, so they continue from one shape to the next.
 - Ready shapes become common polygons, rectangles or ellipses when they are placed.
 - Python gets ellipses and arcs as points, less than 0.005 mm away from the curve, so `artwork.py` does not know about them.
 - What the label runs into is found with exact shapes, in `collisions.py`: pads with an opening in the solder mask on that side, all visible silkscreen, and the edge of the board. It only warns: placing over something can be on purpose.
-- When it is placed, a label is cut around the silkscreen of the components and around exposed copper: pads and vias without solder mask on that side, and what is drawn on the mask layer. The design is stored whole, with what it is cut around and the clearance, so the cut is made again on each update. It does not follow a pad that is moved later. The space is measured from the copper, not from the opening of the mask. Labels made before this are not cut until it is turned on in them. KiCad lists the mask layer only in vias that are not tented, also when they follow the board rules.
+- When it is placed, a label is cut around the silkscreen of the components, the one drawn on the board and exposed copper: pads and vias without solder mask on that side, and what is drawn on the mask layer. The design is stored whole, with what it is cut around and the clearance, so the cut is made again on each update. It does not follow a pad that is moved later. The space is measured from the copper, not from the opening of the mask. Labels made before this are not cut until it is turned on in them. KiCad lists the mask layer only in vias that are not tented, also when they follow the board rules.
+- The interface reads an SVG in a sandboxed frame with no scripts and nothing loaded from outside, so the browser solves its styles, units and transforms. Python joins the pieces (`tracing.py`) and gives back rings with the even-odd rule. The rings are kept from -0.5 to 0.5 of the size, so moving or resizing does not wear them out.
+- The clipboard is read from Python, because the paste event of the browser does not give the SVG format that Inkscape uses. It is only done on Windows. Ctrl+V pastes what was copied last, inside or outside the editor: Windows counts the copies.
+- An imported drawing is simplified by 1/5000 of its longest side, or up to 1/1000 if it has more than 8000 points. With more than 30000 it is refused.
+- Everything in an SVG that is not white is ink: a threshold would lose light colors without saying so. A gradient is ink too, because many logos have one. An imported drawing is not mirrored when it goes to the other side, like the texts, but it is with Mirror.
+- What is outside the edges of the board is cut too, with the same space: exactly at the edge, the DRC of KiCad warns about each line. The design is stored whole, so it can still be moved.
 - 0.15 mm lines and 0.8 mm texts are common limits, not a rule. They are shown as a warning.
 - A label that was not placed is kept in the plugin settings, by board file, for the last 10 boards. It is offered and not opened by itself, because the board may have changed. A board that was never saved has no file to tell it apart, so nothing is kept.
 
@@ -140,7 +148,7 @@ Each point below is a decision that should not be reverted without reading why i
 
 - The silkscreen is deleted by sending the footprint again without it. `DeleteItems` answers OK but leaves part of it inside the footprint.
 - Sending a footprint again loses its inner groups. The DRC result does not change.
-- It also empties hatched fills and deletes dimensions, and the API does not say that they are there. Detach Silkscreen and Toggle References skip those components; Pad Rounding only warns. Label Editor is not affected: it only writes its own labels.
+- It also empties hatched fills and deletes dimensions, and the API does not say that they are there. Detach Silkscreen and Toggle References skip those components; Pad Rounding only warns. Silkscreen Art is not affected: it only writes its own labels.
 - Sending only the reference instead of the footprint does not work: KiCad 10.0.9 refuses a field, and with its text it answers OK but changes nothing.
 - Text boxes and barcodes are not copied: the API does not give the border or margins of a text box.
 - The groups go in a second commit, as in the via tools. They are optional and off at first, because a group makes it harder to edit one drawing.
@@ -167,7 +175,6 @@ Each point below is a decision that should not be reverted without reading why i
 - Detach Silkscreen: a real update from the library has not been tested.
 - Impedance Profiles: a width per layer would need rules in `.kicad_dru`.
 - Board Rotate: test a real board with tables, images or length tuning patterns.
-- Label Editor: importing a logo from an SVG, if it is needed.
 - Not tested: writing with the schematic editor open, Linux and macOS.
 
 ## Left for later in Via Stitching

@@ -29,7 +29,7 @@
 .use svg { flex: none; width: 76px; height: 40px; padding: 4px; border-radius: 4px; background: var(--kc-bg); color: var(--kc-silk); }
 .save { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 
-.labels { display: grid; gap: 4px; max-height: 260px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.labels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: 260px; margin: 0; padding: 0; overflow: auto; list-style: none; }
 .labels li.on { border-radius: var(--radius); background: var(--accent-soft); }
 .labels li.on > button { border-color: var(--accent); }
 .labels .buttons { padding: 6px 10px 8px; }

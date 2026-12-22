@@ -1,19 +1,20 @@
 import { Point } from '../../core/geometry';
-import { Item, MetricOf, pathOf, textBox } from './design';
+import { Hatch, hatchOf, Item, MetricOf, pathOf, ringsOf, textBox } from './design';
 
 /**
  * Steps that add ink or cut what is already there. The preview paints them on a mask
  * and Python turns them into polygons: tools/label_editor/artwork.py.
  */
 export type Step = { add: boolean; item: string } & (
-  | { kind: 'area'; points: Point[] }
-  | { kind: 'border' | 'hatch'; points: Point[]; width: number }
+  | ({ kind: 'area' } & Area)
+  | ({ kind: 'border'; width: number } & Area)
+  | ({ kind: 'hatch'; width: number } & Hatch & Area)
   | { kind: 'line'; points: Point[]; width: number }
   | { kind: 'text'; x: number; y: number; angle: number; text: string; font: string; size: number; bold: boolean }
 );
 
-/** Between centers of hatch lines, in line widths. */
-export const HATCH_PITCH = 3;
+/** Of several rings, what is inside an even number of them is a hole. */
+type Area = { points: Point[] } | { rings: Point[][] };
 
 export function stepsOf(items: readonly Item[], metricOf: MetricOf): Step[] {
   return items.flatMap((item): Step[] => {
@@ -27,14 +28,14 @@ export function stepsOf(items: readonly Item[], metricOf: MetricOf): Step[] {
       if (item.look !== 'boxed') return [letters];
       return [{ kind: 'area', add: true, item: item.id, points: textBox(item, metricOf(item)) }, letters];
     }
-    const points = pathOf(item);
+    const area: Area = item.kind === 'art' ? { rings: ringsOf(item) } : { points: pathOf(item) };
     switch (item.fill) {
       case 'outline':
-        return [{ kind: 'border', add: true, item: item.id, points, width: item.stroke }];
+        return [{ kind: 'border', add: true, item: item.id, ...area, width: item.stroke }];
       case 'hatch':
-        return [{ kind: 'hatch', add: true, item: item.id, points, width: item.stroke }];
+        return [{ kind: 'hatch', add: true, item: item.id, ...area, width: item.stroke, ...hatchOf(item) }];
       default:
-        return [{ kind: 'area', add: item.fill === 'solid', item: item.id, points }];
+        return [{ kind: 'area', add: item.fill === 'solid', item: item.id, ...area }];
     }
   });
 }

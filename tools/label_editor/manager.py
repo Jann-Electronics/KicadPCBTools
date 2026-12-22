@@ -1,4 +1,4 @@
-"""Draws the background board and places the labels."""
+"""Draws the background board and places the drawings."""
 import shapely
 from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, Field, FootprintInstance
 from kipy.proto.common.types import KIID
@@ -14,11 +14,13 @@ from pcb.pads import draw_pad, pads_in
 from pcb.silkscreen import BACK, FRONT, draw_items, graphics_in, read_loose, side_strokes, straighten
 
 from . import exposed, label, lettering
-from .artwork import compose
+from .artwork import compose, has_fine_art
 from .collisions import Obstacles
 from .design import NO_CUT, check_cut, check_items
 
 
+# What KiCad shows in its undo list.
+TITLE = "Silkscreen Art"
 SIDES = (("front", False), ("back", True))
 
 
@@ -45,7 +47,9 @@ class LabelManager:
             "loose": side_strokes(loose),
             "exposed": {side: exposed.draw(obstacles.openings[back]) for side, back in SIDES},
             "componentSilk": {side: exposed.draw(obstacles.component_silk(back)) for side, back in SIDES},
+            "looseSilk": {side: exposed.draw(obstacles.loose_silk(back)) for side, back in SIDES},
             "outline": svg_path(edges),
+            "area": "" if obstacles.area is None else lettering.svg_path(exposed.seen(obstacles.area, False)),
             "bounds": bounds_mm(edges),
         }
 
@@ -65,7 +69,7 @@ class LabelManager:
             self.read_drawing()
         art, was_cut = self._obstacles.cut(self._compose(self._get_board(), steps), origin, back, check_cut(cut))
         found = self._obstacles.check(art, origin, back, own)
-        return {**found, "cut": was_cut, "empty": not art}
+        return {**found, "cut": was_cut, "empty": not art, "fine": has_fine_art(steps)}
 
     @staticmethod
     def _compose(board, steps: list[dict]) -> list:
@@ -80,18 +84,18 @@ class LabelManager:
         board = self._get_board()
         art = self._compose(board, steps)
         cut = check_cut(cut)
-        if art and (cut["pads"] or cut["silk"]):
+        if art and any(cut[key] for key in ("pads", "silk", "loose", "edge")):
             footprints, *_, obstacles = self._read(board)
             art, _ = obstacles.cut(art, origin, back, cut)
             if not art:
-                raise UserError("Nothing is left of the label after cutting it. Move it or use less space.")
+                raise UserError("Nothing is left of the drawing after cutting it. Move it, or turn off one of the cuts.")
         else:
             footprints = read_footprints(board)
         if not art:
             raise UserError("There is nothing to print. What you cut out needs a filled shape behind it.")
         footprint = label.build(art, check_items(items), origin, back, cut)
         current = next((fp for fp in footprints if fp.id.value == replace), None) if replace else None
-        with commit(board, "Label Editor"):
+        with commit(board, TITLE):
             if current is None:
                 footprint = self._create(board, footprint)
             else:
@@ -106,7 +110,7 @@ class LabelManager:
     def remove(self, label_id: str) -> None:
         board = self._get_board()
         if any(fp.id.value == label_id for fp in read_footprints(board)):
-            with commit(board, "Label Editor"):
+            with commit(board, TITLE):
                 board.remove_items_by_id([KIID(value=label_id)])
 
     def select(self, label_id: str) -> None:
@@ -137,7 +141,7 @@ class LabelManager:
 
     @staticmethod
     def _create(board, footprint: FootprintInstance) -> FootprintInstance:
-        refused = "KiCad did not accept the label, so nothing was changed."
+        refused = "KiCad did not accept the drawing, so nothing was changed."
         created = FootprintInstance()
         if not create_items(board, [footprint], refused)[0].Unpack(created):
             raise RuntimeError(refused)

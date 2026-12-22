@@ -1,4 +1,4 @@
-import { afterNextRender, Component, computed, ElementRef, inject, Injector, signal } from '@angular/core';
+import { afterNextRender, Component, computed, ElementRef, inject, Injector, output, signal } from '@angular/core';
 
 import { Glyph } from '../../shared/glyph';
 import { Option, Segmented } from '../../shared/segmented';
@@ -55,6 +55,9 @@ const LARGEST_STEP = 25;
           </div>
         }
       </div>
+      <button type="button" aria-label="Import an SVG file" title="Import an SVG file, such as a logo. You can also paste it with Ctrl+V" (click)="importSvg.emit()">
+        <app-glyph path="M4 14v6h16v-6M12 3v12M7.500 10.500L12 15l4.500-4.500" />
+      </button>
     </div>
     <div class="tools" role="group" aria-label="Edit">
       <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" [disabled]="!editor.canUndo()" (click)="editor.undo()">
@@ -116,7 +119,7 @@ const LARGEST_STEP = 25;
       <button
         type="button"
         aria-label="Snap to centers"
-        title="Snap to the centers of pads, components and labels"
+        title="Snap to the centers of pads, components and other drawings"
         [class.on]="editor.aligns()"
         [attr.aria-pressed]="editor.aligns()"
         (click)="editor.aligns.set(!editor.aligns())"
@@ -153,7 +156,7 @@ const LARGEST_STEP = 25;
         }
       </div>
     </div>
-    <app-segmented label="Side of the board" title="Move the label to the other side (F)" [options]="sides" [value]="editor.design().back" (valueChange)="editor.flip($event)" />
+    <app-segmented label="Side of the board" title="Move the drawing to the other side (F)" [options]="sides" [value]="editor.design().back" (valueChange)="editor.flip($event)" />
   `,
   styles: `
     :host { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
@@ -209,6 +212,7 @@ const LARGEST_STEP = 25;
   `,
 })
 export class LabelToolbar {
+  readonly importSvg = output<void>();
   protected readonly editor = inject(Editor);
   protected readonly tools: Entry[] = [
     { name: 'select', label: 'Select and move (V)', glyph: 'M6 4l13 8-6 1.500L10 19Z' },

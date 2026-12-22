@@ -15,6 +15,7 @@ BACKGROUND = {"light": "#eef3f1", "dark": "#1a2422"}
 JSON_FILES = ("JSON files (*.json)", "All files (*.*)")
 OPEN_FILES = {
     "sheet": ("Drawing sheets (*.kicad_wks)", "All files (*.*)"),
+    "svg": ("SVG drawings (*.svg)", "All files (*.*)"),
     "image": ("Images (*.png;*.jpg;*.jpeg)", "All files (*.*)"),
 }
 

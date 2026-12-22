@@ -13,14 +13,18 @@ ITEMS = {
     "line": {"points": list, "width": float},
     "text": {"x": float, "y": float, "text": str, "font": str, "size": float, "bold": bool, "angle": float,
              "look": str, "margin": float},
+    "art": {"x": float, "y": float, "width": float, "height": float, "rings": list, "fill": str, "stroke": float,
+            "name": str, "inverted": bool},
 }
+HATCH = {"angle": float, "gap": float, "crossed": bool, "outline": bool}
+HATCHED = ("rect", "ellipse", "poly", "art")
 FIT = {"text": str, "margin": float}
 POSE = {"x": float, "y": float, "angle": float, "back": bool}
 CURVED = ("poly", "line")
-# What the label is cut around, and the space left there in mm.
-CUT = {"pads": bool, "silk": bool, "clearance": float}
-NO_CUT = {"pads": False, "silk": False, "clearance": 0.2}
-OPTIONAL = {"fit", "group", "turned", "bulges"}
+# What the label is cut around, with the space left there in mm, and whether it is cut at the edge of the board.
+CUT = {"pads": bool, "silk": bool, "loose": bool, "edge": bool, "clearance": float}
+NO_CUT = {"pads": False, "silk": False, "loose": False, "edge": False, "clearance": 0.2}
+OPTIONAL = {"fit", "group", "turned", "bulges", "inverted", "hatch"}
 CHOICES = {"fill": ("solid", "hatch", "outline", "cut"), "look": ("boxed", "cut", "plain")}
 
 
@@ -37,8 +41,10 @@ def _check_item(item) -> dict:
     fields = {"id": str, "kind": str, "group": str, "turned": float, **ITEMS[kind]}
     if kind in CURVED:
         fields["bulges"] = list
+    if kind in HATCHED:
+        fields["hatch"] = dict
     checked = check_fields(item, fields, f"a {kind}", OPTIONAL)
-    for key in ("group", "turned", "bulges"):
+    for key in ("group", "turned", "bulges", "inverted", "hatch"):
         if checked.get(key, "") is None:
             del checked[key]
     for key, values in CHOICES.items():
@@ -48,6 +54,10 @@ def _check_item(item) -> dict:
         points = checked["points"]
         if len(points) < (3 if kind == "poly" else 2) or not all(_is_point(p) for p in points):
             raise ValueError(f"the points of a {kind} are not valid.")
+    if "rings" in checked:
+        rings = checked["rings"]
+        if not rings or not all(isinstance(r, list) and len(r) > 2 and all(_is_point(p) for p in r) for r in rings):
+            raise ValueError("the outline of a drawing is not valid.")
     if "corners" in checked:
         checked["corners"] = [check_fields(c, CORNER, f"a corner of a {kind}") for c in checked["corners"]]
         if len(checked["corners"]) != (4 if kind == "rect" else len(checked["points"])):
@@ -56,6 +66,10 @@ def _check_item(item) -> dict:
         bulges = checked["bulges"]
         if len(bulges) != len(checked["points"]) or not all(is_number(b) for b in bulges):
             raise ValueError(f"the curves of a {kind} are not valid.")
+    if "hatch" in checked:
+        checked["hatch"] = check_fields(checked["hatch"], HATCH, f"the hatch of a {kind}")
+        if checked["hatch"]["gap"] <= 0:
+            raise ValueError("the lines of a hatch need space between them.")
     if checked.get("fit") is not None:
         checked["fit"] = check_fields(checked["fit"], FIT, f"a {kind}")
     return checked
@@ -66,7 +80,10 @@ def _is_point(point) -> bool:
 
 
 def check_cut(cut) -> dict:
-    checked = check_fields(cut, CUT, "a cut")
+    checked = check_fields(cut, CUT, "a cut", {"loose", "edge"})
+    for key in ("loose", "edge"):
+        if checked[key] is None:
+            checked[key] = True
     if checked["clearance"] < 0:
         raise ValueError("the space of a cut cannot be negative.")
     return checked

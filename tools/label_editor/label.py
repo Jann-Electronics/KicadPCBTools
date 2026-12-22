@@ -1,4 +1,4 @@
-"""A label is a footprint that has only silkscreen. Its design goes in a hidden field."""
+"""A drawing is placed as a footprint that has only silkscreen, called label here. Its design goes in a hidden field."""
 import json
 
 import shapely
@@ -10,7 +10,8 @@ from pcb.geometry import mm_to_nm, nm_to_mm
 
 from .design import NO_CUT, VERSION, check_cut, check_items
 
-NAME = "Label"
+NAME = "Silkscreen_Art"
+# Changing it would leave the ones already placed without their design.
 FIELD = "PCB Tools label"
 
 
@@ -29,7 +30,7 @@ def build(art: list[Polygon], items: list[dict], origin: list[float], back: bool
     footprint.orientation.value_degrees = 180 if back else 0
     footprint.definition.id.entry_name = NAME
     for attributes in (footprint.attributes, footprint.definition.attributes):
-        attributes.description = "Made with PCB Tools, Label Editor"
+        attributes.description = "Made with PCB Tools, Silkscreen Art"
         attributes.not_in_schematic = True
         attributes.exclude_from_bill_of_materials = True
         attributes.exclude_from_position_files = True

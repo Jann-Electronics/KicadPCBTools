@@ -3,7 +3,7 @@ import { Component, inject } from '@angular/core';
 import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
 import { FINE_LINE_MM, FINE_TEXT_MM, isFine } from './checks';
-import { Boxed, boxOf, Fill, holderOf, Item, Look, pathOf, Poly, round, scale } from './design';
+import { Art, Boxed, boxOf, Fill, Hatch, hatchOf, holderOf, Item, Look, pathOf, Poly, resizeArt, round, scale } from './design';
 import { Editor } from './editor';
 
 @Component({
@@ -19,9 +19,10 @@ import { Editor } from './editor';
 export class ItemProperties {
   protected readonly editor = inject(Editor);
   protected readonly isFine = isFine;
+  protected readonly hatchOf = hatchOf;
   protected readonly fineLine = FINE_LINE_MM;
   protected readonly fineText = FINE_TEXT_MM;
-  protected readonly names: Record<Item['kind'], string> = { rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polygon', line: 'Line', text: 'Text' };
+  protected readonly names: Record<Item['kind'], string> = { rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polygon', art: 'Imported drawing', line: 'Line', text: 'Text' };
   protected readonly fills: Option<Fill>[] = [
     { value: 'solid', label: 'Filled' },
     { value: 'hatch', label: 'Hatched' },
@@ -39,6 +40,11 @@ export class ItemProperties {
     if (Object.values(values).every((v) => v >= min && v <= max)) this.editor.set(id, values);
   }
 
+  protected setHatch(item: Boxed | Poly, values: Partial<Hatch>): void {
+    const hatch = { ...hatchOf(item), ...values };
+    if (hatch.gap >= 0.1 && hatch.gap <= 50 && Math.abs(hatch.angle) <= 180) this.editor.set(item.id, { hatch }, `hatch:${Object.keys(values)}`);
+  }
+
   protected sizeOf(item: Poly): [number, number] {
     const [x0, y0, x1, y1] = boxOf(pathOf(item));
     return [round(x1 - x0), round(y1 - y0)];
@@ -47,6 +53,10 @@ export class ItemProperties {
   protected resize(item: Poly, axis: 0 | 1, size: number): void {
     const now = this.sizeOf(item)[axis];
     if (size >= 0.1 && size <= 1000 && now && size !== now) this.editor.replace([item.id], () => scale(item, size / now), `size:${item.id}`);
+  }
+
+  protected resizeArt(item: Art, axis: 0 | 1, size: number): void {
+    if (size >= 0.1 && size <= 1000) this.editor.replace([item.id], () => resizeArt(item, axis, size), `size:${item.id}`);
   }
 
   protected follow(item: Boxed, text: string | null): void {

@@ -4,7 +4,7 @@
   class="canvas"
   tabindex="0"
   role="application"
-  aria-label="Label drawing. Choose a tool, then click or press Enter to place it."
+  aria-label="Drawing. Choose a tool, then click or press Enter to place it."
   [class.drawing]="editor.tool() !== 'select'"
   [class.panning]="panning()"
   [attr.viewBox]="zoom().viewBox()"
@@ -54,7 +54,7 @@
       <path class="origin" [attr.d]="'M' + -8 * mm + ' 0H' + 8 * mm + 'M0 ' + -8 * mm + 'V' + 8 * mm" />
     }
 
-    <g class="art" appLabelArt [steps]="editor.steps()" [metricOf]="metricOf" [bounds]="bounds()" [cut]="cut()" />
+    <g class="art" appLabelArt [steps]="editor.steps()" [metricOf]="metricOf" [bounds]="bounds()" [cut]="cut()" [board]="inside()" />
     @if (clash()) {
       <path
         class="mark clash"

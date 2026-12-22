@@ -6,8 +6,8 @@ import { Bridge } from '../../core/bridge';
 import { rect } from './design';
 import { LabelEditor } from './label-editor';
 
-const DRAFT = { items: [rect({ width: 5 })], origin: [3, 4], back: false, reference: '', cut: { pads: true, silk: false, clearance: 0.3 }, label: null };
-const FREE = { pads: [], bare: false, cut: false, empty: false, silk: [], label: false, loose: false, outside: false, openEdge: false, mark: '' };
+const DRAFT = { items: [rect({ width: 5 })], origin: [3, 4], back: false, reference: '', cut: { pads: true, silk: false, loose: false, edge: false, clearance: 0.3 }, label: null };
+const FREE = { pads: [], bare: false, cut: false, empty: false, fine: false, silk: [], label: false, loose: false, outside: false, openEdge: false, mark: '' };
 
 describe('LabelEditor', () => {
   let calls: [string, any][];
@@ -22,8 +22,8 @@ describe('LabelEditor', () => {
     Element.prototype.scrollIntoView = () => undefined;
     answers = {
       board: { file: 'a.kicad_pcb', project: 'a', kicad: '10' },
-      open: { folder: 'a', fonts: [], templates: [], shared: [], grid: { step: 0.5, own: [] }, cut: { pads: true, silk: true, clearance: 0.2 }, path: 'a/a.kicad_pcb', draft: DRAFT },
-      drawing: { parts: [], loose: { front: [], back: [] }, exposed: { front: [{ d: 'M3 4h1v1Z', box: [3, 4, 4, 5] }, { d: 'M90 90h1v1Z', box: [90, 90, 91, 91] }], back: [] }, componentSilk: { front: [{ d: 'M5 4h1v1Z', box: [5, 4, 6, 5] }], back: [] }, outline: '', bounds: [0, 0, 10, 10] },
+      open: { folder: 'a', fonts: [], templates: [], shared: [], grid: { step: 0.5, own: [] }, cut: { pads: true, silk: true, loose: false, edge: false, clearance: 0.2 }, path: 'a/a.kicad_pcb', draft: DRAFT },
+      drawing: { parts: [], loose: { front: [], back: [] }, exposed: { front: [{ d: 'M3 4h1v1Z', box: [3, 4, 4, 5] }, { d: 'M90 90h1v1Z', box: [90, 90, 91, 91] }], back: [] }, componentSilk: { front: [{ d: 'M5 4h1v1Z', box: [5, 4, 6, 5] }], back: [] }, looseSilk: { front: [{ d: 'M5.5 4h1v1Z', box: [5.5, 4, 6.5, 5] }], back: [] }, outline: '', area: 'M0 0H10V10H0Z', bounds: [0, 0, 10, 10] },
       selection: [], measure: [], check: { ...FREE, pads: ['J1'], mark: 'M0 0Z' }, place: { id: 'x', updated: false },
       share: [{ id: 's', name: 'Two pins', items: DRAFT.items }],
     };
@@ -49,8 +49,8 @@ describe('LabelEditor', () => {
     expect(button('Restore it')).toBeUndefined();
     expect(sent('check')[0]).toMatchObject({ origin: [3, 4], back: false, own: '' });
 
-    button('Place label').click();
-    await vi.waitFor(() => expect(status()).toContain('Label placed'));
+    button('Place drawing').click();
+    await vi.waitFor(() => expect(status()).toContain('Drawing placed'));
     expect(status()).toContain('It covers pads of J1');
     await vi.waitFor(() => expect(sent('keep_draft').at(-1)).toEqual({ path: 'a/a.kicad_pcb', draft: null }));
   });
@@ -70,15 +70,23 @@ describe('LabelEditor', () => {
     expect(page.querySelector('mask g[stroke-linejoin=round]')!.getAttribute('stroke-width')).toBe('0.6');
     toggle('Silkscreen of components');
     await vi.waitFor(() => expect(cuts()).toEqual(['M3 4h1v1Z', 'M5 4h1v1Z']));
+    toggle('Silkscreen drawn on the board');
+    await vi.waitFor(() => expect(cuts()).toEqual(['M3 4h1v1Z', 'M5 4h1v1Z', 'M5.5 4h1v1Z']));
+    toggle('Silkscreen drawn on the board');
     toggle('Pads and exposed copper');
     await vi.waitFor(() => expect(cuts()).toEqual(['M5 4h1v1Z']));
-    const cut = { pads: false, silk: true, clearance: 0.3 };
+    expect(page.querySelector('.outside')).toBeNull();
+    toggle('Edge of the board');
+    await vi.waitFor(() => expect(page.querySelector('.outside')).toBeTruthy());
+    toggle('Edge of the board');
+    await vi.waitFor(() => expect(page.querySelector('.outside')).toBeNull());
+    const cut = { pads: false, silk: true, loose: false, edge: false, clearance: 0.3 };
     expect(sent('set_cut').at(-1)).toEqual({ cut });
     await vi.waitFor(() => expect(sent('check').at(-1).cut).toEqual(cut));
   });
 
   it('selects a label from the list, and edits it only when asked', async () => {
-    const label = { items: DRAFT.items, anchor: [0, 0], cut: { pads: false, silk: false, clearance: 0.2 }, x: 3, y: 4, angle: 0, back: false };
+    const label = { items: DRAFT.items, anchor: [0, 0], cut: { pads: false, silk: false, loose: false, edge: false, clearance: 0.2 }, x: 3, y: 4, angle: 0, back: false };
     answers['drawing'] = { ...answers['drawing'], parts: [{ id: 'x', reference: '', value: '', back: false, pads: [], silk: { front: [], back: [] }, silkBounds: [0, 0, 5, 1], label }] };
     await vi.waitFor(() => expect(page.querySelector('.labels button')).toBeTruthy());
     const row = page.querySelector<HTMLElement>('.labels button')!;
@@ -94,6 +102,23 @@ describe('LabelEditor', () => {
     button('Delete').click();
     await vi.waitFor(() => expect(sent('remove')).toEqual([{ label: 'x' }]));
     await vi.waitFor(() => expect(page.querySelector('.shape')).toBeNull());
+  });
+
+  it('pastes what was copied last, here or in another program', async () => {
+    const paste = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true }));
+    await vi.waitFor(() => expect(button('Restore it')).toBeTruthy());
+    answers['copied_svg'] = null;
+    paste();
+    await vi.waitFor(() => expect(status()).toContain('There is no SVG to paste'));
+    button('Restore it').click();
+    await vi.waitFor(() => expect(page.querySelectorAll('.shape').length).toBe(1));
+    for (const key of ['a', 'c']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true }));
+    expect(sent('note_copy').length).toBe(1);
+    paste();
+    await vi.waitFor(() => expect(page.querySelectorAll('.shape').length).toBe(2));
+    answers['copied_svg'] = { name: 'x', content: 'not a drawing' };
+    paste();
+    await vi.waitFor(() => expect(status()).toContain('not a valid SVG'));
   });
 
   it('saves a template for all projects', async () => {

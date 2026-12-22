@@ -27,7 +27,10 @@ RECT = {"id": "a", "kind": "rect", "x": 5, "y": 2, "width": 10, "height": 4, "co
 TEXT = {"id": "b", "kind": "text", "x": 5, "y": 2, "text": "${REFERENCE} ~{Ω}", "font": "", "size": 1.5, "bold": True,
         "angle": 0, "look": "cut", "margin": 0.25}
 
-CUT = {"pads": True, "silk": False, "clearance": 0.3}
+CUT = {"pads": True, "silk": False, "loose": False, "edge": False, "clearance": 0.3}
+
+
+HATCH = {"angle": 45, "gap": 0.4, "crossed": False, "outline": True}
 
 
 def step(kind, add=True, **values):
@@ -56,12 +59,27 @@ class Artwork(unittest.TestCase):
 
     def test_border_and_hatch_stay_inside_the_shape(self):
         border = compose([step("border", points=SQUARE, width=0.2)], [])
-        hatch = compose([step("hatch", points=SQUARE, width=0.2)], [])
+        hatch = compose([step("hatch", points=SQUARE, width=0.2, **HATCH)], [])
         for art in (border, hatch):
             self.assertEqual([round(float(v), 6) for v in shapely.total_bounds(art)], [0, 0, 10, 4])
         self.assertAlmostEqual(total(border), 40 - 9.6 * 3.6)
         # One line width out of every three, plus the border.
         self.assertAlmostEqual(total(hatch), total(border) + 9.6 * 3.6 / 3, delta=1)
+
+    def test_the_lines_of_a_hatch_go_where_they_are_asked(self):
+        def hatch(**values):
+            return compose([step("hatch", points=SQUARE, width=0.2, **{**HATCH, "outline": False, "gap": 0.8, **values})], [])
+        level = hatch(angle=0)
+        self.assertEqual([round(v, 6) for v in level[1].bounds], [0, 0.9, 10, 1.1])
+        self.assertEqual([round(v, 6) for v in hatch(angle=90)[1].bounds], [0.9, 0, 1.1, 4])
+        # On screen it goes up to the right.
+        x, y = max(shapely.union_all(hatch(angle=30)).geoms, key=lambda p: p.area).exterior.coords.xy
+        self.assertLess(y[list(x).index(max(x))], y[list(x).index(min(x))])
+        crossed = hatch(angle=0, crossed=True)
+        self.assertAlmostEqual(shapely.union_all(crossed).area, 40 - 0.8 * 0.8 * 40)
+        hole = step("area", False, points=[[1, 1], [9, 1], [9, 3], [1, 3]])
+        lines = step("hatch", points=SQUARE, width=0.2, **{**HATCH, "crossed": True})
+        self.assertAlmostEqual(shapely.union_all(compose([lines, hole], [])).intersection(box(1, 1, 9, 3)).area, 0)
 
     def test_a_shape_that_crosses_itself_does_not_fail(self):
         art = compose([step("area", points=[[0, 0], [4, 4], [4, 0], [0, 4]])], [])
@@ -124,13 +142,37 @@ class Collisions(unittest.TestCase):
     def test_it_is_cut_around_the_silkscreen_of_components_only(self):
         """Lines 0.2 mm wide: one of J1 from 9 to 13 at 14, and a loose one from 20 to 24 at 25."""
         obstacles = collisions.Obstacles(self.footprints, self.silk, self.loose, self.edges, self.openings())
-        cut = {"pads": False, "silk": True, "clearance": 0.3}
+        cut = {"pads": False, "silk": True, "loose": False, "edge": False, "clearance": 0.3}
         art, was_cut = obstacles.cut([box(0, 0, 1, 2)], [10.5, 13], False, cut)
         self.assertTrue(was_cut)
         self.assertAlmostEqual(total(art), 2 - 0.8, places=3)
         self.assertEqual(obstacles.check(art, [10.5, 13], False, "")["silk"], [])
         for origin in ([21, 24], [31, 10]):  # Loose silkscreen, and another label.
             self.assertFalse(obstacles.cut([box(0, 0, 1, 2)], origin, False, cut)[1])
+
+    def test_it_is_cut_around_what_was_drawn_on_the_board(self):
+        obstacles = collisions.Obstacles(self.footprints, self.silk, self.loose, self.edges, self.openings())
+        cut = {**NO_CUT, "loose": True, "clearance": 0.3}
+        art, was_cut = obstacles.cut([box(0, 0, 1, 2)], [21, 24], False, cut)
+        self.assertTrue(was_cut)
+        self.assertAlmostEqual(total(art), 2 - 0.8, places=3)
+        self.assertFalse(obstacles.check(art, [21, 24], False, "")["loose"])
+        for origin in ([10.5, 13], [31, 10]):  # A component, and another drawing.
+            self.assertFalse(obstacles.cut([box(0, 0, 1, 2)], origin, False, cut)[1])
+
+    def test_what_is_outside_the_board_is_not_printed(self):
+        """A 4 mm square with half of it over the right edge, seen from each side."""
+        obstacles = collisions.Obstacles(self.footprints, self.silk, self.loose, self.edges, self.openings())
+        cut = {**NO_CUT, "edge": True, "clearance": 0.5}
+        for origin, back in ([48, 20], False), ([-52, 20], True):
+            art, was_cut = obstacles.cut([box(0, 0, 4, 4)], origin, back, cut)
+            self.assertTrue(was_cut)
+            self.assertAlmostEqual(total(art), 6)
+            self.assertFalse(obstacles.check(art, origin, back, "")["outside"])
+        self.assertEqual(obstacles.cut([box(0, 0, 4, 4)], [60, 20], False, cut), ([], True))
+        self.assertFalse(obstacles.cut([box(0, 0, 4, 4)], [40, 20], False, cut)[1])
+        opened = collisions.Obstacles(self.footprints, self.silk, self.loose, [LineString([(0, 0), (5e6, 0)])], self.openings())
+        self.assertFalse(opened.cut([box(0, 0, 4, 4)], [60, 20], False, cut)[1])
 
     def test_a_via_without_solder_mask_is_exposed_copper(self):
         self.assertTrue(self.check(39, 4, 41, 6)["bare"])

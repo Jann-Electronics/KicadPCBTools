@@ -12,7 +12,6 @@ WEB_INDEX = os.path.join(ROOT, "web", "index.html")
 ICON = os.path.join(ROOT, "resources", "icon.ico" if sys.platform == "win32" else "icon@2x.png")
 # Background while the page loads, so the window does not flash.
 BACKGROUND = {"light": "#eef3f1", "dark": "#1a2422"}
-JSON_FILES = ("JSON files (*.json)", "All files (*.*)")
 OPEN_FILES = {
     "sheet": ("Drawing sheets (*.kicad_wks)", "All files (*.*)"),
     "svg": ("SVG drawings (*.svg)", "All files (*.*)"),
@@ -66,14 +65,6 @@ class WindowDialogs:
         from webview import FileDialog
         return self._ask(FileDialog.FOLDER, start)
 
-    def open_json(self, start: str) -> str:
-        from webview import FileDialog
-        return self._ask(FileDialog.OPEN, start, file_types=JSON_FILES)
-
-    def save_json(self, start: str, name: str) -> str:
-        from webview import FileDialog
-        return self._ask(FileDialog.SAVE, start, save_filename=name, file_types=JSON_FILES)
-
     def open_file(self, start: str, kind: str) -> str:
         from webview import FileDialog
         return self._ask(FileDialog.OPEN, start, file_types=OPEN_FILES[kind])
@@ -98,10 +89,11 @@ def run() -> None:
     from host.bridge import Bridge
     from host.session import Host
     from tools import TOOLS
+    from tools.project_import import ImportTool
 
     dialogs = WindowDialogs()
     host = Host(dialogs)
-    bridge = Bridge(host, [AppTool, *TOOLS])
+    bridge = Bridge(host, [AppTool, ImportTool, *TOOLS])
 
     theme = host.settings["theme"]
     if theme == "kicad":

@@ -53,6 +53,8 @@ const LIST = { min: 220, start: 280, max: 460 };
 /** With less width the list or the detail is shown, not both. */
 const NARROW = 840;
 const MIN_DETAIL = 560;
+/** So that typing a name does not write the file on every key. */
+const SAVE_MS = 300;
 
 @Component({
   selector: 'app-project-exporter',
@@ -78,7 +80,10 @@ export class ProjectExporter {
     const state = this.job.state();
     return state.kind === 'running' && state.canCancel;
   });
-  protected readonly tables = new Tables(this.bridge, (error) => this.fail(error));
+  protected readonly tables = new Tables(this.bridge, (error) => this.fail(error), () => this.queueSave());
+  protected readonly saveError = signal('');
+  private saveTimer = 0;
+  private unsaved = false;
 
   protected readonly config = signal<Config>({ base: '', outputs: [] });
   protected readonly state = signal<Omit<BoardState, 'bom' | 'pnp'>>({
@@ -158,7 +163,10 @@ export class ProjectExporter {
   constructor() {
     const refresh = () => void this.refresh();
     window.addEventListener('focus', refresh);
-    inject(DestroyRef).onDestroy(() => window.removeEventListener('focus', refresh));
+    inject(DestroyRef).onDestroy(() => {
+      window.removeEventListener('focus', refresh);
+      void this.save();
+    });
   }
 
   protected select(id: string): void {
@@ -186,6 +194,7 @@ export class ProjectExporter {
 
   protected add(kind: Kind): void {
     this.config.update((config) => ({ ...config, outputs: addOutput(config.outputs, this.fresh()[kind]!) }));
+    this.queueSave();
     const { id } = this.config().outputs.at(-1)!;
     this.select(id);
     afterNextRender(() => this.element.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' }), {
@@ -196,6 +205,7 @@ export class ProjectExporter {
   protected remove(): void {
     const id = this.selectedId();
     this.config.update((config) => ({ ...config, outputs: config.outputs.filter((output) => output.id !== id) }));
+    this.queueSave();
     this.removing.set(false);
     this.inDetail.set(false);
     this.selectedId.set(this.groups()[0]?.outputs[0].id ?? '');
@@ -239,48 +249,10 @@ export class ProjectExporter {
     void this.ask('open_folder', { base: this.config().base });
   }
 
-  protected saveConfig(): void {
-    void this.job.run('Saving the configuration...', async () => {
-      await this.tables.settled();
-      const path = await this.bridge.call<string>(ID, 'save', { config: this.config() });
-      return { title: 'Configuration saved in the project', detail: `${path}\nIt loads by itself next time.` };
-    });
-  }
-
-  protected copyConfig(): void {
-    void this.job.run('Choose the folder of the other project...', async () => {
-      const copied = await this.bridge.call<{ config: Config; bom: Bom; pnp: Pnp } | null>(ID, 'copy_config');
-      if (!copied) return null;
-      this.setConfig(copied.config);
-      this.tables.adopt(copied);
-      return { title: 'Configuration copied', detail: 'It is saved in this project when you export.' };
-    });
-  }
-
-  protected importTable(): void {
-    const { id, kind, options } = this.selected()!;
-    void this.job.run('Importing the configuration...', async () => {
-      const state = await this.bridge.call<((Bom | Pnp) & { format: string }) | null>(ID, 'import_table_config', { file: kind });
-      if (!state) return null;
-      this.tables.adoptOne(state);
-      this.update(id, { options: { ...options, format: state.format } });
-      return { title: `${KINDS[kind].name} configuration imported` };
-    });
-  }
-
-  protected exportTable(): void {
-    const { kind } = this.selected()!;
-    void this.job.run('Exporting the configuration...', async () => {
-      await this.tables.settled();
-      const path = await this.bridge.call<string>(ID, 'export_table_config', { file: kind, config: this.config() });
-      return path ? { title: `${KINDS[kind].name} configuration exported`, detail: path } : null;
-    });
-  }
-
   protected reload(): void {
     void this.job.run('Reading the board...', async () => {
       await this.read();
-      return { title: 'Board read again', detail: 'Your configuration was kept.' };
+      return { title: 'Board read again' };
     });
   }
 
@@ -292,7 +264,7 @@ export class ProjectExporter {
     void this.job.run('Reading the board...', async (job) => {
       await this.tables.settled();
       const answer = await this.bridge.call<Exported>(
-        ID, 'export', { config: this.config(), ids, names: this.names(), save }, job,
+        ID, 'export', { folder: this.folder(), config: this.config(), ids, names: this.names(), save }, job,
       );
       this.adopt(answer.state);
       if (!answer.results.length)
@@ -309,6 +281,8 @@ export class ProjectExporter {
   }
 
   private async open(): Promise<void> {
+    await this.save();
+    this.saveError.set('');
     const opened = await this.bridge.call<Opened>(ID, 'open');
     this.folder.set(opened.folder);
     this.fresh.set(opened.kinds);
@@ -358,9 +332,32 @@ export class ProjectExporter {
 
   /** The previous result no longer matches what is shown. */
   private touched(id?: string): void {
+    this.queueSave();
     this.job.dismiss();
     if (id)
       this.results.update((results) => Object.fromEntries(Object.entries(results).filter(([other]) => other !== id)));
+  }
+
+  private queueSave(): void {
+    if (!this.folder()) return;
+    this.unsaved = true;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => void this.save(), SAVE_MS);
+  }
+
+  /** It goes to the project it was loaded from, even if KiCad has switched to another. */
+  private async save(): Promise<void> {
+    if (!this.unsaved) return;
+    clearTimeout(this.saveTimer);
+    this.unsaved = false;
+    const args = { folder: this.folder(), config: this.config() };
+    try {
+      await this.tables.settled();
+      await this.bridge.call(ID, 'save', args);
+      this.saveError.set('');
+    } catch (error) {
+      this.saveError.set(messageOf(error));
+    }
   }
 
   private async ask<T>(command: string, args: object): Promise<T | null> {

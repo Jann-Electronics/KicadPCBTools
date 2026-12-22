@@ -1,7 +1,7 @@
 """Shape of the data of a design. Saved in the label and in the templates, and edited by the interface."""
-from host.project_file import check_fields, check_list, is_number, read_file, write_file
+from host.project_file import check_fields, check_list, is_number, read_section, write_sections
 
-FILENAME = "label_templates.json"
+SECTION = "label-editor"
 VERSION = 1
 
 CORNER = {"shape": str, "size": float, "angle": float}
@@ -108,13 +108,13 @@ def check_draft(data) -> dict | None:
 
 
 def read_templates(folder: str) -> list[dict]:
-    return read_file(folder, FILENAME, _check_templates)
+    return read_section(folder, SECTION, _check_templates)
 
 
 def write_templates(folder: str, templates: list[dict]) -> None:
     data = {"version": VERSION, "templates": templates}
     _check_templates(data)
-    write_file(folder, FILENAME, data)
+    write_sections(folder, {SECTION: data})
 
 
 def _check_templates(data) -> list[dict]:

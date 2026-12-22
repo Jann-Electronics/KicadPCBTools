@@ -9,15 +9,15 @@ import tempfile
 import unittest
 import zipfile
 
+from host.project_file import FILENAME, OLD_FILES, write_sections
 from tests.test_project_exporter import make_snapshot
-from tools.project_exporter.config import FILENAME, read_config, write_config
+from tools.project_exporter.config import SECTION, read_config, section_of
 from tools.project_exporter.exporter import Exporter
 from tools.project_exporter.jobs import Jobs, Source, _batches, fit_scale, read_paper
 from tools.project_exporter.kicad_cli import Cancelled, CliError, KiCadCli
 from tools.project_exporter.managers.bom_manager import BOMManager
 from tools.project_exporter.managers.pnp_manager import PickAndPlaceManager
 from tools.project_exporter.managers.project_manager import ProjectManager
-from tools.project_exporter.models.configs import BOM_CONFIG_FILENAME
 from tools.project_exporter.outputs import BOM, KINDS, PNP, check_config, default_config, new_output
 from tools.project_exporter.utils.errors import ExportError
 from tools.project_exporter.utils.output_path import join_folder
@@ -222,11 +222,11 @@ class ProjectTests(unittest.TestCase):
     def test_saved_configuration_comes_back(self):
         config = default_config(COPPER)
         config["base"] = "release"
-        write_config(self.folder, config)
+        write_sections(self.folder, {SECTION: section_of(config)})
         self.assertEqual(read_config(self.folder, self.managers(), ["F.Cu"]), config)
 
     def test_newer_version_is_not_loaded(self):
-        with open(os.path.join(self.folder, FILENAME), "w", encoding="utf-8") as file:
+        with open(os.path.join(self.folder, OLD_FILES[SECTION]), "w", encoding="utf-8") as file:
             json.dump({"version": 2, "base": "", "outputs": []}, file)
         with self.assertRaises(Exception) as caught:
             read_config(self.folder, self.managers(), COPPER)
@@ -236,7 +236,7 @@ class ProjectTests(unittest.TestCase):
         bom = BOMManager(self.project)
         bom.use_default_columns()
         self.assertEqual(bom.get_table_data().headers, ["Qty", "Reference", "Value", "Footprint"])
-        self.assertFalse(os.path.exists(os.path.join(self.folder, BOM_CONFIG_FILENAME)))
+        self.assertFalse(os.path.exists(os.path.join(self.folder, FILENAME)))
 
     def test_one_failure_does_not_stop_the_rest(self):
         def fail():

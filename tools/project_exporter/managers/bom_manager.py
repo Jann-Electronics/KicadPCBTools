@@ -1,12 +1,13 @@
-import os
 from typing import List
 
+from host.errors import UserError
+from host.project_file import read_section
 from tools.project_exporter.managers.project_manager import ProjectManager
 from tools.project_exporter.models.components import Component
-from tools.project_exporter.models.configs import BOM_CONFIG_FILENAME, CONFIG_VERSION, OUTPUT_FORMATS, Output
+from tools.project_exporter.models.configs import BOM_SECTION, CONFIG_VERSION, OUTPUT_FORMATS, Output
 from tools.project_exporter.models.field_item import FieldItem
 from tools.project_exporter.models.table_data import TableData
-from tools.project_exporter.utils.config_io import ConfigValidator, read_config, write_config
+from tools.project_exporter.utils.config_io import ConfigValidator
 from tools.project_exporter.utils.errors import ExportError
 from tools.project_exporter.utils.output_path import build_output_file
 from tools.project_exporter.utils.table_data_exporter import export_table
@@ -35,12 +36,12 @@ class BOMManager:
         # Errors when loading the configuration saved in the project (shown by the UI)
         self.load_errors: list[str] = []
 
-        config_path = project.get_config_path(BOM_CONFIG_FILENAME)
-        if config_path and os.path.isfile(config_path):
-            try:
-                self.import_configs(config_path)
-            except ExportError as e:
-                self.load_errors.append(str(e))
+        # Whether the project had something saved.
+        self.loaded = False
+        try:
+            self.loaded = bool(read_section(project.get_project_path(), BOM_SECTION, self.import_data))
+        except UserError as e:
+            self.load_errors.append(str(e))
 
         self._update_table_data()
 
@@ -262,41 +263,28 @@ class BOMManager:
         name = self._project.get_project_name()
         return f"{name}-BOM" if name else "BOM"
 
-    def export_configs(self, path: str) -> str:
-        """Save the current configuration to path and return the path written."""
+    def export_data(self) -> dict:
+        """What is kept in the project. The format, the name and the folder are in the list of outputs."""
         grouping = self._available_fields[self._grouping_index].parameter if self._grouping_index != NO_GROUPING else ""
 
-        data = {
+        return {
             "version": CONFIG_VERSION,
             "parameters": [{"field": item.parameter, "rename": item.rename} for item in self.get_visible_fields()],
             "grouped_by": grouping,
             "quantity_rename": self._quantity_column.rename,
-            "output": {
-                "format": self._output.format,
-                "name": self._output.name,
-                "path": self._output.path,
-                "name_modified": self._output.name != self.default_output_name(),
-            },
         }
-        return write_config(path, data)
 
-    def save_to_project(self) -> str:
-        path = self._project.get_config_path(BOM_CONFIG_FILENAME)
-        if not path:
-            raise ExportError("The board is not saved. Save it before keeping the configuration in the project.")
-        return self.export_configs(path)
-
-    def import_configs(self, path: str) -> None:
+    def import_data(self, data) -> bool:
         """Load a configuration. If it is not valid nothing changes and ExportError is raised."""
-        data = read_config(path)
-
+        if not isinstance(data, dict):
+            raise ExportError("The saved configuration of the BOM is not valid.")
         validator = ConfigValidator()
         validator.version(data)
         parameters = validator.parameters(data)
         grouped_by = validator.string(data, "grouped_by", "")
         quantity_rename = validator.string(data, "quantity_rename", "")
         output = validator.output(data, self._output, self.default_output_name())
-        validator.raise_if_errors(path)
+        validator.raise_if_errors("BOM")
 
         # Apply: the JSON is the only source of truth for columns and renames
         self._quantity_column.rename = quantity_rename
@@ -322,6 +310,7 @@ class BOMManager:
 
         self._output = output
         self._update_table_data()
+        return True
 
     def generate_file(self) -> str:
         """Write the BOM and return the file path. Raises ExportError."""

@@ -1,6 +1,6 @@
 # Project Exporter
 
-Exports the files of a project in one step, each into the folder you choose. The list of outputs is saved in the project, so the next export is one click.
+Exports the files of a project in one step, each into the folder you choose. Your changes are saved in the project, so the next export is one click.
 
 ![Project Exporter lists the outputs of the project and the pages of a layers PDF](../images/project-exporter.png)
 
@@ -23,7 +23,7 @@ One file with the pages you choose. Each page combines layers and can be mirrore
 
 ## BOM and Pick and Place
 
-Choose the columns, rename them, group the BOM rows by the field you choose, and set the origin, units and rotation of the Pick and Place. The preview table shows the file before it is written. When the BOM is grouped, a component without a value in that field keeps its own row and the screen says how many there are. It also warns when a row joins components with different values in the visible columns, such as one MPN with two values. The settings are kept in `bom_config.json` and `pnp_config.json`.
+Choose the columns, rename them, group the BOM rows by the field you choose, and set the origin, units and rotation of the Pick and Place. The preview table shows the file before it is written. When the BOM is grouped, a component without a value in that field keeps its own row and the screen says how many there are. It also warns when a row joins components with different values in the visible columns, such as one MPN with two values.
 
 ## Good to know
 
@@ -34,4 +34,4 @@ Choose the columns, rename them, group the BOM rows by the field you choose, and
 - Gerbers without ZIP do not delete the files that were in the folder: if some are not from this export, the result names them.
 - The 3D model names the 3D models it did not find. The 3D views cannot tell.
 - If the board is turned with Board Rotate, the screen warns: the files would come out turned.
-- The list of outputs is kept in `project_export.json` next to the project. Configuration > Copy from another project brings in the list of another project.
+- Everything is kept in `pcb_tools.json` next to the project. To use the configuration of another project, press Import from another project on the home page.

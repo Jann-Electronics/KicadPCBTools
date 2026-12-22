@@ -3,7 +3,7 @@
 The angle is not saved: it comes from comparing each component with its orientation in the home
 position. The places settle it when many were turned by hand. So it stays correct after a Ctrl+Z or after closing without saving.
 Rotating around several points equals a single rotation around another one: that one is saved.
-The file is the same as the one of the SlimeKi Board Rotate plugin.
+The data is the same as in the file of the SlimeKi Board Rotate plugin.
 """
 from collections import defaultdict
 from cmath import exp
@@ -11,12 +11,12 @@ from dataclasses import asdict, dataclass, field
 from math import dist, radians
 from statistics import median
 
-from host.project_file import check_fields, is_number, read_file, write_file
+from host.project_file import check_fields, is_number, read_section, write_sections
 from pcb.geometry import mm_to_nm, nm_to_mm
 
 from .rotation import Rotation, normalize
 
-FILENAME = "slimeki-rotate.json"
+SECTION = "board-rotate"
 FIXED = "fixed"
 SAME_ANGLE = 0.005
 SAME_PLACE_NM = 1000
@@ -49,12 +49,12 @@ def same_angle(a: float, b: float) -> bool:
 
 
 def read_saved(folder: str) -> Saved:
-    found = read_file(folder, FILENAME, _check)
+    found = read_section(folder, SECTION, _check)
     return found[0] if found else Saved()
 
 
 def write_saved(folder: str, saved: Saved) -> None:
-    write_file(folder, FILENAME, asdict(saved))
+    write_sections(folder, {SECTION: asdict(saved)})
 
 
 def read_angle(footprints, saved: Saved) -> Reading:

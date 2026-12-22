@@ -16,7 +16,8 @@ from host.errors import UserError
 from host.session import Settings
 from tools.label_editor import collisions, exposed, label
 from tools.label_editor.artwork import compose
-from tools.label_editor.design import FILENAME, NO_CUT, check_draft, check_items, read_templates, write_templates
+from host.project_file import FILENAME, OLD_FILES
+from tools.label_editor.design import NO_CUT, check_draft, check_items, read_templates, write_templates
 from tools.label_editor.manager import _silk_of
 from tools.label_editor.tool import LabelEditorTool
 
@@ -337,7 +338,7 @@ class Design(unittest.TestCase):
         self.assertEqual(os.listdir(self.folder), [FILENAME])
 
     def test_a_damaged_file_is_reported_and_kept(self):
-        path = os.path.join(self.folder, FILENAME)
+        path = os.path.join(self.folder, OLD_FILES["label-editor"])
         for content in ("{", '{"version": 2, "templates": []}', json.dumps({"version": 1, "templates": [{"id": "t"}]})):
             with open(path, "w") as file:
                 file.write(content)

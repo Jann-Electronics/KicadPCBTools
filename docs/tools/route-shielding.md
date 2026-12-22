@@ -25,7 +25,7 @@ The vias are placed with the net you choose, whether it has zones there or not, 
 
 ## Groups
 
-Placed vias go into a group. Edit loads its options and its tracks, whatever is selected in KiCad. To move the wall to another route, select it and press Use the tracks selected in KiCad. The options are kept in `shielding_groups.json`, next to the board. A group made before that file existed only keeps its net and via size, and uses the selected tracks.
+Placed vias go into a group. Edit loads its options and its tracks, whatever is selected in KiCad. To move the wall to another route, select it and press Use the tracks selected in KiCad. The options are kept in `pcb_tools.json`, next to the board. A group made before its options were kept only keeps its net and via size, and uses the selected tracks.
 
 ## Good to know
 

@@ -2,13 +2,13 @@ from dataclasses import dataclass
 
 from tools.project_exporter.models.origin import ORIGIN_DRILL
 
-# Format version of the configuration JSON files.
+# Format version of the BOM and Pick and Place sections.
 # 1: no "version" field; origins swapped and Y axis not negated.
 # 2: right origins and Y axis upward as in KiCad.
 CONFIG_VERSION = 2
 
-BOM_CONFIG_FILENAME = "bom_config.json"
-PNP_CONFIG_FILENAME = "pnp_config.json"
+BOM_SECTION = "bom"
+PNP_SECTION = "pick-and-place"
 
 OUTPUT_FORMATS = ["csv", "xlsx", "txt"]
 COORDINATE_UNITS = ["mm", "in"]

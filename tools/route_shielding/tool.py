@@ -9,7 +9,7 @@ from .placement import gap_minimum
 from .types import Side
 
 STORE = GroupStore(
-    "shielding_groups.json",
+    "route-shielding",
     {"pitch": float, "offset": float, "side": str, "crossZones": list, "tracks": list},
     check=lambda group: Side(group["side"]),
 )

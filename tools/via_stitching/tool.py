@@ -39,7 +39,7 @@ NO_SPOTS = ("Grid too large", "No spot of the grid falls on this zone. Use a sma
 
 
 STORE = GroupStore(
-    "via_groups.json",
+    "via-stitching",
     {"fill": str, "edgeGap": float, "grid": float, "pattern": str, "skipZones": list, "crossZones": list, "singleZones": list},
     check=lambda group: (PatternKind(group["pattern"]), FillKind(group["fill"])),
     added={"fill": "area", "edgeGap": 0.5},

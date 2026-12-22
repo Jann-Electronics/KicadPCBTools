@@ -28,6 +28,6 @@ The solver gives the impedance (differential and common for pairs), the delay, t
 
 - The tool warns when a width is below the minimum of the board, when a reference layer has no copper zone, when routed tracks run where it has no copper and when the board has no stackup of its own.
 - The stackup comes from Board Setup > Physical Stackup and is not edited here. The result depends on it: check the thickness and Dk with your manufacturer.
-- Profiles are saved next to the project in `impedance_profiles.json`. Save the board first.
+- Profiles are saved next to the project in `pcb_tools.json`. Save the board first.
 - Compared with Altium, the impedance differs by less than 1% and the delay by 1 to 4%. Losses, roughness and copper resistance are not calculated.
 - KiCad 10 Tuning Profiles cannot be created through the API, so the profile is written into the net class.

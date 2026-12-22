@@ -19,8 +19,6 @@ THEMES = {0: "light", 1: "dark"}
 
 class Dialogs(Protocol):
     def folder(self, start: str) -> str: ...
-    def open_json(self, start: str) -> str: ...
-    def save_json(self, start: str, name: str) -> str: ...
     def open_file(self, start: str, kind: str) -> str: ...
 
 
@@ -30,7 +28,7 @@ class NoDialogs:
     def folder(self, start: str) -> str:
         raise UserError("File dialogs need the plugin's window.")
 
-    open_json = save_json = open_file = folder
+    open_file = folder
 
 
 class Host:

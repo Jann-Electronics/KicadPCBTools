@@ -15,7 +15,7 @@ Turns the whole board so that any side is level, and turns it back later. KiCad 
 
 - Give the current angle a name, such as "USB side", to come back to it later.
 - Set as home makes the current position the 0 degree position.
-- Home and views are saved next to the project in `slimeki-rotate.json`, the same file as the SlimeKi Board Rotate plugin.
+- Home and views are saved next to the project in `pcb_tools.json`. The file of the SlimeKi Board Rotate plugin is read if there is one.
 
 ## Good to know
 

@@ -16,7 +16,7 @@ from kipy.proto.common.types import DocumentSpecifier
 from kipy.proto.common.types.project_settings_pb2 import NetClass as NetClassProto, NetClassType
 
 from host.errors import UserError
-from tools.impedance_profiles.storage import FILENAME
+from host.project_file import FILENAME, OLD_FILES
 from tools.impedance_profiles.tool import ImpedanceProfilesTool
 
 PROFILE = {
@@ -334,6 +334,7 @@ class ImpedanceProfiles(unittest.TestCase):
 
     def test_a_damaged_file_is_not_overwritten(self):
         line = {**PROFILE["lines"]["BL_F_Cu"], "width": "0.2"}
+        self.path = os.path.join(self.folder, OLD_FILES["impedance-profiles"])
         for content in ("{", "[]", json.dumps({"version": 2, "profiles": []}), '{"version": 1, "profiles": [3]}',
                         json.dumps({"version": 1, "profiles": [{**PROFILE, "lines": {"BL_F_Cu": line}}]}),
                         json.dumps({"version": 1, "profiles": [{**PROFILE, "target": float("nan")}]})):

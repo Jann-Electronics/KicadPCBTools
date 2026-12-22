@@ -1,7 +1,7 @@
-"""The profiles, in a file next to the project."""
-from host.project_file import check_fields, check_list, read_file, write_file
+"""The profiles, kept in the project."""
+from host.project_file import check_fields, check_list, read_section, write_sections
 
-FILENAME = "impedance_profiles.json"
+SECTION = "impedance-profiles"
 VERSION = 1
 
 PROFILE = {"id": str, "name": str, "type": str, "coplanar": bool, "target": float, "tolerance": float,
@@ -13,13 +13,13 @@ OPTIONAL = {"c1", "c2", "ground"}
 
 
 def read_profiles(folder: str) -> list[dict]:
-    return read_file(folder, FILENAME, _check)
+    return read_section(folder, SECTION, _check)
 
 
 def write_profiles(folder: str, profiles: list[dict]) -> None:
     data = {"version": VERSION, "profiles": profiles}
     _check(data)
-    write_file(folder, FILENAME, data)
+    write_sections(folder, {SECTION: data})
 
 
 def _check(data) -> list[dict]:

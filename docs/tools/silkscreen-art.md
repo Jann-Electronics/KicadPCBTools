@@ -52,7 +52,7 @@ The editor checks the drawing while you draw. It never stops you from placing it
 
 ## Templates
 
-Save a design as a template to use it again with other texts. Choose if it is kept for this project, next to it in `label_templates.json`, or for all your projects. Changing a template does not change what is already placed.
+Save a design as a template to use it again with other texts. Choose if it is kept for this project, next to it in `pcb_tools.json`, or for all your projects. Changing a template does not change what is already placed.
 
 ## Good to know
 

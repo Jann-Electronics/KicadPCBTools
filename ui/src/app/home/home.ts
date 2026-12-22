@@ -6,6 +6,7 @@ import { Board, onBoard } from '../core/board';
 import { Bridge } from '../core/bridge';
 import { Theme, ThemeMode } from '../core/theme';
 import { TOOLS } from '../core/tools';
+import { ImportProject } from './import-project';
 
 interface Details {
   size: [number, number] | null;
@@ -15,7 +16,7 @@ interface Details {
 
 @Component({
   selector: 'app-home',
-  imports: [NgComponentOutlet, RouterLink],
+  imports: [ImportProject, NgComponentOutlet, RouterLink],
   templateUrl: './home.html',
   styleUrl: './home.css',
 })
@@ -24,11 +25,13 @@ export class Home {
   protected readonly board = inject(Board);
   protected readonly theme = inject(Theme);
   protected readonly details = signal('');
+  protected readonly importing = signal(false);
 
   constructor() {
     const bridge = inject(Bridge);
     onBoard(() => {
       this.details.set('');
+      this.importing.set(false);
       bridge.call<Details>('app', 'board_details').then(
         ({ size, layers, components }) => {
           const parts = [`${layers} layers`, `${components} components`];

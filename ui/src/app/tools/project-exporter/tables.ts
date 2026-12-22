@@ -64,6 +64,7 @@ export class Tables {
   constructor(
     private readonly bridge: Bridge,
     private readonly fail: (error: unknown) => void,
+    private readonly changed: () => void,
   ) {}
 
   adopt(state: { bom: Bom; pnp: Pnp }): void {
@@ -71,12 +72,13 @@ export class Tables {
     this.pnp.set(state.pnp);
   }
 
-  adoptOne(state: Bom | Pnp): void {
+  private adoptOne(state: Bom | Pnp): void {
     if ('fields' in state) this.bom.set(state);
     else this.pnp.set(state);
   }
 
   change(command: string, args: object, done?: () => void): void {
+    this.changed();
     this.changes = this.changes.then(async () => {
       try {
         this.adoptOne(await this.bridge.call<Bom | Pnp>(ID, command, args));

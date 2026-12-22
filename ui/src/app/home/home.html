@@ -11,15 +11,24 @@
       <p class="hint">Connecting to KiCad...</p>
     }
   </div>
-  <label class="theme">
-    Theme
-    <select class="select" (change)="setTheme($event)">
-      <option value="kicad" [selected]="theme.mode() === 'kicad'">Same as KiCad</option>
-      <option value="light" [selected]="theme.mode() === 'light'">Light</option>
-      <option value="dark" [selected]="theme.mode() === 'dark'">Dark</option>
-    </select>
-  </label>
+  <div class="side">
+    @if (board.info()?.project && !importing()) {
+      <button type="button" class="btn" (click)="importing.set(true)">Import from another project</button>
+    }
+    <label class="theme">
+      Theme
+      <select class="select" (change)="setTheme($event)">
+        <option value="kicad" [selected]="theme.mode() === 'kicad'">Same as KiCad</option>
+        <option value="light" [selected]="theme.mode() === 'light'">Light</option>
+        <option value="dark" [selected]="theme.mode() === 'dark'">Dark</option>
+      </select>
+    </label>
+  </div>
 </header>
+
+@if (importing()) {
+  <app-import-project (closed)="importing.set(false)" />
+}
 
 <nav class="panel" aria-label="Tools">
   <span class="hole"></span><span class="hole"></span><span class="hole"></span><span class="hole"></span>

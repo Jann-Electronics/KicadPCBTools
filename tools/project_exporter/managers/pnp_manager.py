@@ -1,17 +1,18 @@
-import os
 from dataclasses import asdict
 from typing import List
 
+from host.errors import UserError
+from host.project_file import read_section
 from tools.project_exporter.managers.project_manager import ProjectManager
 from tools.project_exporter.models.components import MOUNTING_SMD, Component
 from tools.project_exporter.models.configs import (
-    CONFIG_VERSION, COORDINATE_UNITS, OUTPUT_FORMATS, PNP_CONFIG_FILENAME, ROTATION_FORMATS,
+    CONFIG_VERSION, COORDINATE_UNITS, OUTPUT_FORMATS, PNP_SECTION, ROTATION_FORMATS,
     OriginConfig, Output, Placement,
 )
 from tools.project_exporter.models.field_item import FieldItem
 from tools.project_exporter.models.origin import Coordinates, ORIGIN_DRILL, ORIGIN_GRID, ORIGINS_VALUES
 from tools.project_exporter.models.table_data import TableData
-from tools.project_exporter.utils.config_io import ConfigValidator, read_config, write_config
+from tools.project_exporter.utils.config_io import ConfigValidator
 from tools.project_exporter.utils.errors import ExportError
 from tools.project_exporter.utils.output_path import build_output_file
 from tools.project_exporter.utils.table_data_exporter import export_table
@@ -46,12 +47,12 @@ class PickAndPlaceManager:
         # Errors when loading the configuration saved in the project (shown by the UI)
         self.load_errors: list[str] = []
 
-        config_path = project.get_config_path(PNP_CONFIG_FILENAME)
-        if config_path and os.path.isfile(config_path):
-            try:
-                self.import_configs(config_path)
-            except ExportError as e:
-                self.load_errors.append(str(e))
+        # Whether the project had something saved.
+        self.loaded = False
+        try:
+            self.loaded = bool(read_section(project.get_project_path(), PNP_SECTION, self.import_data))
+        except UserError as e:
+            self.load_errors.append(str(e))
 
         self._update_table_data()
 
@@ -264,30 +265,19 @@ class PickAndPlaceManager:
         name = self._project.get_project_name()
         return f"{name}-PNP" if name else "PNP"
 
-    def export_configs(self, path: str) -> str:
-        """Save the current configuration to path and return the path written."""
-        output = asdict(self._output)
-        output["name_modified"] = self._output.name != self.default_output_name()
-
-        data = {
+    def export_data(self) -> dict:
+        """What is kept in the project. The format, the name and the folder are in the list of outputs."""
+        return {
             "version": CONFIG_VERSION,
             "parameters": [{"field": item.parameter, "rename": item.rename} for item in self._parameters],
             "config": asdict(self._placement),
-            "output": output,
             "origin": asdict(self._origin),
         }
-        return write_config(path, data)
 
-    def save_to_project(self) -> str:
-        path = self._project.get_config_path(PNP_CONFIG_FILENAME)
-        if not path:
-            raise ExportError("The board is not saved. Save it before keeping the configuration in the project.")
-        return self.export_configs(path)
-
-    def import_configs(self, path: str) -> None:
+    def import_data(self, data) -> bool:
         """Load a configuration. If it is not valid nothing changes and ExportError is raised."""
-        data = read_config(path)
-
+        if not isinstance(data, dict):
+            raise ExportError("The saved configuration of the Pick and Place is not valid.")
         validator = ConfigValidator()
         version = validator.version(data)
         legacy = version < 2
@@ -313,7 +303,7 @@ class PickAndPlaceManager:
         )
 
         output = validator.output(data, self._output, self.default_output_name())
-        validator.raise_if_errors(path)
+        validator.raise_if_errors("Pick and Place")
 
         if legacy:
             # Format 1 had the origins swapped and did not negate Y. Translate the
@@ -331,6 +321,7 @@ class PickAndPlaceManager:
         self._origin = origin
         self._output = output
         self._update_table_data()
+        return True
 
     def generate_file(self) -> str:
         """Write the Pick & Place file and return its path. Raises ExportError."""

@@ -47,7 +47,7 @@ Each placement goes into a KiCad group. The list shows the ones made with this t
 - **Edit** loads the options of the group. Change the grid, the via, the net or the zones, check the preview, and press Replace group. Cancel edit leaves the group as it was.
 - **Delete** removes the whole group in one step.
 
-The options of each group are kept in `via_groups.json`, next to the board. A group made before that file existed can be edited too, but only its net and via size are loaded.
+The options of each group are kept in `pcb_tools.json`, next to the board. A group made before its options were kept can be edited too, but only its net and via size are loaded.
 
 ## Good to know
 

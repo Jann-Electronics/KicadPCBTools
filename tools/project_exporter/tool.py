@@ -4,25 +4,26 @@ import sys
 import tempfile
 
 from host.errors import UserError
+from host.project_file import has_section, write_sections
 from host.tool import Tool, command
 from kipy.util.board_layer import canonical_name, is_copper_layer
 from pcb.footprints import read_footprints
 from pcb.outline import bounds_mm, read_edges
 
-from .config import FILENAME, PROJECT_FOLDER, read_config, write_config
+from .config import PROJECT_FOLDER, SECTION, read_config, section_of
 from .exporter import Exporter
 from .jobs import Source, read_paper
 from .managers.board_reader import read_board
 from .managers.bom_manager import BOMManager
 from .managers.pnp_manager import PickAndPlaceManager
 from .managers.project_manager import ProjectManager
-from .models.configs import BOM_CONFIG_FILENAME, OUTPUT_FORMATS, PNP_CONFIG_FILENAME
+from .models.configs import BOM_SECTION, OUTPUT_FORMATS, PNP_SECTION
 from .outputs import BOM, KINDS, PNP, check_config, default_config, new_output, source_of
 from .utils.errors import ExportError
 from .utils.output_path import join_folder
 from .utils.variable_resolver import resolve_variables, variable_values
 
-TABLE_FILES = {BOM: BOM_CONFIG_FILENAME, PNP: PNP_CONFIG_FILENAME}
+TABLE_SECTIONS = {BOM: BOM_SECTION, PNP: PNP_SECTION}
 PNP_OPTIONS = (
     "include_top_components", "include_bottom_components", "smd_only", "exclude_dnp",
     "coordinate_units", "rotation_format", "selected_origin", "invert_x", "invert_y",
@@ -34,7 +35,7 @@ FIRST_LAYERS = ("F.Cu", "B.Cu", "F.Adhes", "B.Adhes", "F.Paste", "B.Paste", "F.S
 
 
 class ProjectExporterTool(Tool):
-    """'file' is always 'bom' or 'pnp'. The interface has the output configuration and sends it when exporting or saving."""
+    """'file' is always 'bom' or 'pnp'. The interface has the output configuration and sends it on every change."""
 
     id = "project-exporter"
 
@@ -43,7 +44,7 @@ class ProjectExporterTool(Tool):
         self._project: ProjectManager | None = None
         self._managers: dict = {}
         self._layers: list[dict] = []
-        # Files that could not be read: exporting does not overwrite them, only saving by hand.
+        # Sections that could not be read: they are not overwritten.
         self._unreadable: set[str] = set()
 
     # Reading
@@ -54,20 +55,21 @@ class ProjectExporterTool(Tool):
         self._read_project(keep=False)
         folder = self._project.get_project_path()
         warnings = [error for m in self._managers.values() for error in m.load_errors]
-        if not os.path.isfile(os.path.join(folder, BOM_CONFIG_FILENAME)):
+        if not self._managers[BOM].loaded:
             self._managers[BOM].use_default_columns()
-        self._unreadable = {TABLE_FILES[file] for file, m in self._managers.items() if m.load_errors}
+        failed = [TABLE_SECTIONS[file] for file, m in self._managers.items() if m.load_errors]
         try:
             config = read_config(folder, self._managers, self._copper(), bool(self._schematic()))
         except UserError as e:
             warnings.append(str(e))
-            self._unreadable.add(FILENAME)
+            failed.append(SECTION)
             config = default_config(self._copper(), bool(self._schematic()))
+        self._unreadable = {section for section in failed if _is_kept(folder, section)}
         return {
             "folder": folder,
             "config": config,
             "kinds": {kind: new_output(kind, self._copper()) for kind in KINDS},
-            "warnings": warnings,
+            "warnings": list(dict.fromkeys(warnings)),
             **self._board_state(),
         }
 
@@ -168,29 +170,7 @@ class ProjectExporterTool(Tool):
         self._managers[file].modify_rename_from_preview_table(column, rename)
         return self._state(file)
 
-    @command
-    def export_table_config(self, file: str, config: dict) -> str:
-        """Path written, or '' if the dialog was cancelled."""
-        self._apply(check_config(config))
-        path = self.host.dialogs.save_json(self._project.get_project_path(), TABLE_FILES[file])
-        if not path:
-            return ""
-        if not path.lower().endswith(".json"):
-            path += ".json"
-        return self._managers[file].export_configs(path)
-
-    @command
-    def import_table_config(self, file: str) -> dict | None:
-        """Brings columns, options and format. The folder and the name stay as they were."""
-        path = self.host.dialogs.open_json(self._project.get_project_path())
-        if not path:
-            return None
-        m = self._managers[file]
-        m.import_configs(path)
-        return {**self._state(file), "format": OUTPUT_FORMATS[m.get_output_format()]}
-
     def _apply(self, config: dict) -> None:
-        """The managers write the full folder to their file, so the previous plugin understands it."""
         for output in config["outputs"]:
             if output["kind"] in self._managers:
                 m = self._managers[output["kind"]]
@@ -201,37 +181,14 @@ class ProjectExporterTool(Tool):
     # Configuration
 
     @command
-    def save(self, config: dict) -> str:
-        self._unreadable.clear()
-        return self._save(check_config(config))
-
-    def _save(self, config: dict) -> str:
-        folder = self._project.get_project_path()
-        if not folder:
-            raise ExportError("The board is not saved. Save it before keeping the configuration in the project.")
-        self._apply(config)
-        kinds = {output["kind"] for output in config["outputs"]}
-        for file, m in self._managers.items():
-            if file in kinds and TABLE_FILES[file] not in self._unreadable:
-                m.save_to_project()
-        if FILENAME not in self._unreadable:
-            write_config(folder, config)
-        return os.path.join(folder, FILENAME)
-
-    @command
-    def copy_config(self) -> dict | None:
-        """The configuration of another project, or None if the dialog was cancelled. It is not saved by itself."""
-        folder = self.host.dialogs.folder(os.path.dirname(self._project.get_project_path()))
-        if not folder:
-            return None
-        found = [name for name in (FILENAME, *TABLE_FILES.values()) if os.path.isfile(os.path.join(folder, name))]
-        if not found:
-            raise ExportError(f"There is no export configuration in {folder}.")
-        for file, name in TABLE_FILES.items():
-            if name in found:
-                self._managers[file].import_configs(os.path.join(folder, name))
-        config = read_config(folder, self._managers, self._copper(), bool(self._schematic()))
-        return {"config": config, BOM: self._state(BOM), PNP: self._state(PNP)}
+    def save(self, folder: str, config: dict) -> None:
+        """'folder' is the one of the project the configuration came from: KiCad may have switched to another."""
+        sections = {SECTION: section_of(check_config(config)),
+                    **{TABLE_SECTIONS[file]: m.export_data() for file, m in self._managers.items()}}
+        write_sections(folder, {name: data for name, data in sections.items() if name not in self._unreadable})
+        if self._unreadable:
+            raise ExportError(f"Not everything was saved: {', '.join(sorted(self._unreadable))} could not be read from the "
+                              "file of the project. Fix or delete that part and open the tool again.")
 
     @command
     def pick_folder(self, base: str, current: str, is_base: bool = False) -> str | None:
@@ -266,7 +223,7 @@ class ProjectExporterTool(Tool):
     # Export
 
     @command
-    def export(self, config: dict, ids: list[str], names: dict[str, str], save: bool, progress) -> dict:
+    def export(self, folder: str, config: dict, ids: list[str], names: dict[str, str], save: bool, progress) -> dict:
         """Exports the outputs 'ids'. If there are unsaved changes and 'save' is false, it does nothing and reports it."""
         config = check_config(config)
         outputs = [output for output in config["outputs"] if output["id"] in ids]
@@ -276,6 +233,8 @@ class ProjectExporterTool(Tool):
         self._read_project()
         if not self._project.get_project_path():
             raise ExportError("The board is not saved. Save it in KiCad first.")
+        if self._project.get_project_path() != folder:
+            raise ExportError("KiCad switched to another project. Wait for this screen to load it.")
         board = self.host.get_board()
         if any(source_of(output) == "board" for output in outputs) and self._is_unsaved(board):
             if not save:
@@ -288,7 +247,7 @@ class ProjectExporterTool(Tool):
         results = exporter.run(config["base"], outputs, names, self._cli_path())
         warning = ""
         try:
-            self._save(config)
+            self.save(folder, config)
         except UserError as e:
             warning = str(e)
         return {"results": results, "state": self._board_state(), "warning": warning}
@@ -327,6 +286,14 @@ class ProjectExporterTool(Tool):
             os.startfile(folder)
         else:
             subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder])
+
+
+def _is_kept(folder: str, section: str) -> bool:
+    """An old file that cannot be read is no obstacle: it is never written."""
+    try:
+        return has_section(folder, section)
+    except UserError:
+        return True
 
 
 def _layer_order(layer) -> tuple[float, int]:

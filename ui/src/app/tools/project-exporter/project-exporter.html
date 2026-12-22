@@ -166,8 +166,10 @@
         @if (remindSchematic()) {
           <p class="warn">The schematic is open. If you changed it, save it in KiCad before exporting.</p>
         }
-        @if (!mustSave() && !remindSchematic()) {
-          <p class="hint">The configuration is saved in the project when you export.</p>
+        @if (saveError(); as error) {
+          <p class="error">Your last changes were not saved: {{ error }}</p>
+        } @else if (!mustSave() && !remindSchematic()) {
+          <p class="hint">Your changes are saved in the project.</p>
         }
       }
     </app-job-status>
@@ -177,17 +179,7 @@
       @if (exported()) {
         <button class="btn" type="button" (click)="openFolder()">Open folder</button>
       }
-      <app-menu label="Configuration">
-        <button type="button" [disabled]="!folder()" (click)="saveConfig()">Save in the project</button>
-        <button type="button" (click)="copyConfig()">Copy from another project</button>
-        @if (selected(); as output) {
-          @if (isTable(output.kind)) {
-            <button type="button" (click)="importTable()">Import {{ kinds[output.kind].name }} configuration</button>
-            <button type="button" (click)="exportTable()">Export {{ kinds[output.kind].name }} configuration</button>
-          }
-        }
-        <button type="button" (click)="reload()">Read the board again</button>
-      </app-menu>
+      <button class="btn" type="button" (click)="reload()">Read the board again</button>
       @if (shown().length && (!narrow() || inDetail())) {
         <button class="btn" type="button" [disabled]="!folder()" (click)="exportOne()">
           {{ oneMustSave() ? 'Save and export this one' : 'Export this one' }}

@@ -12,6 +12,7 @@ from kipy.proto.common.envelope_pb2 import ApiStatusCode
 from shapely.geometry import Point
 
 from host.errors import UserError
+from host.project_file import FILENAME, OLD_FILES
 from host.session import Settings
 from pcb.design_rules import rules_from_mapping
 from pcb.geometry import mm_to_nm
@@ -258,16 +259,16 @@ class SavedGroups(unittest.TestCase):
             self.assertEqual((saved["a"]["grid"], saved["b"]["grid"], saved["b"]["skipZones"]), (5, 2, ["z"]))
             self.assertNotIn("net", saved["a"])
 
-            (Path(folder) / STORE.filename).write_text("{}", encoding="utf-8")
+            (Path(folder) / FILENAME).write_text("{}", encoding="utf-8")
             with self.assertRaises(UserError):
                 STORE.save(folder, "c", STITCHING)
-            self.assertEqual((Path(folder) / STORE.filename).read_text(encoding="utf-8"), "{}")
+            self.assertEqual((Path(folder) / FILENAME).read_text(encoding="utf-8"), "{}")
 
     def test_a_group_made_with_the_whole_clearance_can_be_read(self):
         with tempfile.TemporaryDirectory() as folder:
             old = {"id": "a", "clearance": 0.3, "grid": 1, "pattern": "rectangular", "refill": True,
                    "skipZones": [], "crossZones": [], "singleZones": []}
-            (Path(folder) / STORE.filename).write_text(json.dumps({"version": 1, "groups": [old]}), encoding="utf-8")
+            (Path(folder) / OLD_FILES[STORE.section]).write_text(json.dumps({"version": 1, "groups": [old]}), encoding="utf-8")
             read = STORE.read(folder)["a"]
             self.assertEqual((read["clearance"], read["fill"], read["edgeGap"]), (0.3, "area", 0.5))
 

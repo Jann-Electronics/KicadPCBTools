@@ -17,7 +17,8 @@ from host.errors import UserError
 from pcb.geometry import board_area
 from pcb.board_reader import edge_geometry
 from tools.board_rotate.contents import count_contents
-from tools.board_rotate.home import FILENAME, Saved, read_angle
+from host.project_file import FILENAME, OLD_FILES
+from tools.board_rotate.home import SECTION, Saved, read_angle
 from tools.board_rotate.manager import BoardRotateManager
 from tools.board_rotate.rotation import Rotation, is_tilted, quarter_of
 from tools.board_rotate.sides import straight_sides
@@ -285,7 +286,7 @@ class ManagerTest(unittest.TestCase):
 
     def saved(self):
         with open(self.path, encoding="utf-8") as file:
-            return json.load(file)
+            return json.load(file)["tools"][SECTION]
 
     def orientations(self):
         return [fp.orientation.value_degrees for fp in self.board.items[KiCadObjectType.KOT_PCB_FOOTPRINT]]
@@ -407,7 +408,7 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual((self.board.commits, os.path.exists(self.path)), (0, False))
 
     def test_a_turn_from_the_old_plugin_around_another_point(self):
-        with open(self.path, "w", encoding="utf-8") as file:
+        with open(os.path.join(os.path.dirname(self.path), OLD_FILES[SECTION]), "w", encoding="utf-8") as file:
             json.dump({"views": [{"name": "Home", "angle": 0.0}], "pivot": "outline", "pivot_xy": None,
                        "home": {"a": -60, "b": 30}}, file)
         with self.assertRaises(UserError):

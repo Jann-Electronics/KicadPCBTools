@@ -55,6 +55,7 @@ In Python:
 2. Mark with `@command` what the interface can ask for. If the method takes `progress`, it can report its steps and be cancelled.
 3. Mark with `@poll` the quick reads that repeat on their own, such as the selection.
 4. Add the class to `TOOLS` in `tools/__init__.py`.
+5. To keep something in the project, use a section of `host/project_file.py`. If it makes sense in another project, add it to `PARTS` in `tools/project_import.py`.
 
 In Angular:
 

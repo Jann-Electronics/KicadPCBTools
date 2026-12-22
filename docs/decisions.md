@@ -24,6 +24,15 @@ Each point below is a decision that should not be reverted without reading why i
 - The last options of the via tools are kept in the plugin settings, without the net or the zones, and raised to the minimums of the open board.
 - If reading the board takes more than 1.5 s, the preview does not read it again on its own when you come back to the window: there is Reload board.
 
+## Project file
+
+- All the tools keep their data in `pcb_tools.json`, next to the project, with a section for each one. Not in the `.kicad_pro`: KiCad deletes from it what it does not know.
+- Up to 1.1.0 there were eight files. A section that is missing is read from its old file, which is never changed or deleted. Earlier versions do not see the new file.
+- If the file is damaged nothing is written to it, and each tool says so. One damaged file stops every tool: that is the price of having only one.
+- Import from another project replaces the outputs, the BOM and the Pick and Place, and adds profiles, templates and views without touching the ones there. What replaces starts unchecked.
+- Groups of vias and the home of Board Rotate are not imported: they hold ids of the items of one board.
+- After an import, only the screens of those tools start again. The others keep their typed values.
+
 ## Reading
 
 - Footprints and groups are read as protos (`pcb/footprints.py`): the kipy wrapper fails on types it does not know, such as reference points.
@@ -53,7 +62,7 @@ Each point below is a decision that should not be reverted without reading why i
 - Highlighting a group leaves the tracks selected in KiCad, because Route Shielding works on them.
 - A zone with copper on one layer gets vias only if asked: they connect nothing and the DRC reports them.
 - Zones of other nets block vias on every layer: each gap takes copper from a zone that is often carrying current. The user allows them one by one, because a ground plane inside can be covered by other nets on both sides.
-- The options of each group are kept next to the board, in `via_groups.json` and `shielding_groups.json`, to edit it later. Route Shielding also keeps the ids of the tracks: they survive a drag, but not a new route. Groups that are no longer on the board stay in the file, because Ctrl+Z can bring them back.
+- The options of each group are kept next to the board, to edit it later. Route Shielding also keeps the ids of the tracks: they survive a drag, but not a new route. Groups that are no longer on the board stay in the file, because Ctrl+Z can bring them back.
 - Replacing a group deletes its vias in the same commit that creates the new ones.
 - The inside of the outline of those zones blocks, not only their fill: a deleted via leaves its gap until the next refill.
 
@@ -61,7 +70,7 @@ Each point below is a decision that should not be reverted without reading why i
 
 - It turns the board itself, not the view: it is the only way for 45 degree routing to follow a slanted side. Everything goes in one commit and is undone with one Ctrl+Z.
 - The angle is not stored: it comes from the orientation of the components compared with the home position. A saved turn that explains where the components are wins; if none does, it is by majority. Before, turning most components by hand passed for a turn of the board. That way a Ctrl+Z in KiCad cannot leave it wrong.
-- Home, turns and views are kept in `slimeki-rotate.json`, the file of the original plugin.
+- Home, turns and views are kept with the same names as in the file of the original plugin, `slimeki-rotate.json`.
 - The turning point is chosen for each turn: board center, grid or drill origin, component, pad, corner, middle of a side or a free point. Several turns around different points equal a single turn around another point: that one is stored, and going home leaves the board exactly where it was.
 - If a Ctrl+Z goes back to an angle that was used with several points, the right turn comes from where the components are.
 - The center of a component is the center of its pads. The origin of a connector is often its pin 1.
@@ -101,7 +110,6 @@ Each point below is a decision that should not be reverted without reading why i
 - Compared with four Altium screenshots, the impedance differs by less than 1% and the delay by 1 to 4%. Those cases are tests.
 - Roughness and copper resistance are left out: the solver does not calculate losses.
 - The stackup always comes from the board and is not edited here, so there are never two versions of it.
-- Profiles are kept in `impedance_profiles.json`, next to the project: KiCad deletes from the `.kicad_pro` what it does not know.
 - The API cannot create KiCad 10 Tuning Profiles. So width and gap are written in the net class, which keeps one value for all layers.
 - `SetNetClasses` merges field by field, but sets the priority to 0 if it is not sent.
 - A new class only gets the values of the profile and takes the rest from Default.
@@ -133,7 +141,7 @@ Each point below is a decision that should not be reverted without reading why i
 - The grid step and the steps the user adds are kept in the plugin settings, not in the project.
 - While dragging, the center snaps to pads closer than 5 mm, to the center of their component and to the other labels, even off the grid.
 - One label is edited at a time. When you switch to another, the one you leave is saved to the board on its own. An untouched template is replaced by the next one. Deleting every item deletes the label from the board. A label copied whole from the board is pasted as another label; a part of it, into the one being edited.
-- Templates are kept in `label_templates.json`, next to the project or, for all projects, in the plugin settings folder. Changing one does not change labels already placed, and a label does not follow its connector.
+- Templates are kept in the project or, for all projects, in the plugin settings folder. Changing one does not change labels already placed, and a label does not follow its connector.
 - Selecting a label does not open it: it is marked in the list, in the drawing and in KiCad, and Edit or a double click opens it. Dragging it in the drawing does open it, because it moves it.
 - An ellipse keeps its angle in `turned`. A curved side keeps the tangent of a quarter of its arc, which does not change when the label is moved, turned or scaled. A corner that touches a curved side is always square.
 - Crossed lines are placed as two sets of polygons that overlap. Joined, a whole board has more than 30000 holes and each check takes over 5 seconds.
@@ -169,7 +177,7 @@ Each point below is a decision that should not be reverted without reading why i
 - The API does not say whether there are unsaved changes: the file is compared with a copy of what is in the editor. The schematic cannot be checked; the screen only warns when it is open.
 - The board is read again on export, so the Pick and Place and the Gerbers come from the same version.
 - Each file is made in a temporary folder and then replaces the previous one. If one output fails, the others go on.
-- `project_export.json` keeps the outputs and their folders. Columns and options stay in `bom_config.json` and `pnp_config.json`, in the format of the earlier plugin. They are saved on export, except a file that could not be read.
+- Every change is saved, so there is no button for it. The outputs, the BOM and the Pick and Place have their own sections, so that each one can be imported alone. A section that could not be read is not overwritten.
 - The factory options for Gerbers and drills are those of SlimeKi Project Export. Drills always use the same origin as the Gerbers.
 - Each `kicad-cli` call that makes a layers PDF takes 2 to 5 seconds, with one page or ten. So pages that differ only in their first layer are made together and then put in order with `pypdf`.
 - With the Fit scale, the board does not cover the frame or the title block. KiCad's automatic scale does cover them.

@@ -30,6 +30,18 @@ class UnknownItems(unittest.TestCase):
         self.assertTrue(fp.reference_field.visible)
         self.assertEqual(self.board.commits, 2)
 
+    def test_toggle_references_can_leave_out_types_and_what_kicad_would_damage(self):
+        uids = [f"{i}{i}111111-1111-1111-1111-111111111111" for i in range(4)]
+        parts = [footprint(uid) for uid in uids]
+        for part, reference in zip(parts, ("R1", "RN2", "U3", "12")):
+            part.reference_field.text.text.text = reference
+            part.reference_field.visible = True
+        self.board = FakeKiCad(*parts)
+        self.board.text = f'\t(footprint "a"\n\t\t(uuid "{uids[2]}")\n\t\t(dimension\n'
+        result = ToggleReferencesManager(lambda: self.board).apply_action(Action.HIDE, Scope.ALL, ["R"])
+        self.assertEqual((result.processed, result.hidden), (4, 2))
+        self.assertEqual([fp.reference_field.visible for fp in read_footprints(self.board)], [True, False, True, False])
+
 
 if __name__ == "__main__":
     unittest.main()

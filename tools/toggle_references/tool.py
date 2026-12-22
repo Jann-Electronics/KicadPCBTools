@@ -22,5 +22,5 @@ class ToggleReferencesTool(Tool):
         return [fp.id.value for fp in read_selected_footprints(self.host.get_poll_board())]
 
     @command
-    def apply(self, action: str, scope: str) -> dict:
-        return asdict(self.manager.apply_action(Action(action), Scope(scope)))
+    def apply(self, action: str, scope: str, skip_types: list[str]) -> dict:
+        return asdict(self.manager.apply_action(Action(action), Scope(scope), skip_types))

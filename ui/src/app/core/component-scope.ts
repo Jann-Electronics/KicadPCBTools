@@ -1,4 +1,4 @@
-import { computed, linkedSignal, signal } from '@angular/core';
+import { computed, DestroyRef, inject, linkedSignal, signal } from '@angular/core';
 
 import { Bridge } from './bridge';
 import { Job } from './job';
@@ -18,13 +18,16 @@ export class ComponentScope {
     computation: (count, previous) => (count > 0 && !this.userChose() ? 'selection' : (previous?.value ?? 'all')),
   });
 
-  /** Only in the constructor or the fields of a component. The tool must have the 'selection' poll. */
+  /** `onReturn` reads the board again. Only in the constructor or the fields of a component. The tool must have the 'selection' poll. */
   constructor(tool: string, bridge: Bridge, job: Job, onReturn: () => void) {
     pollWhileVisible(async () => {
       if (job.state().kind === 'running') return;
       const selection = await bridge.call<string[]>(tool, 'selection');
       if (selection.join() !== this.selection().join()) this.selection.set(selection);
     }, onReturn);
+    // A Ctrl+Z or a library update in KiCad changes the board without notice.
+    window.addEventListener('focus', onReturn);
+    inject(DestroyRef).onDestroy(() => window.removeEventListener('focus', onReturn));
   }
 
   choose(scope: Scope): void {

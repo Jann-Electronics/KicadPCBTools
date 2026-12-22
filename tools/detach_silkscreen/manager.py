@@ -15,18 +15,23 @@ from kipy.proto.board.board_types_pb2 import (
 
 from pcb.board_writer import BoardWriter
 from pcb.commits import commit
-from pcb.footprints import read_footprints, read_losses, read_selected_footprints, select_footprints, update_footprints
+from pcb.footprints import (
+    is_fragile,
+    read_footprints,
+    read_losses,
+    read_selected_footprints,
+    select_footprints,
+    update_footprints,
+)
 from pcb.items import WriteError, create_items
 from pcb.outline import bounds_mm, read_edges, svg_path
 from pcb.pads import draw_pad, pads_in
-from pcb.silkscreen import BACK, FRONT, draw_groups, graphics_in, read_loose
+from pcb.silkscreen import BACK, FRONT, draw_groups, graphics_in, read_loose, straighten
 
 COPY_NAMESPACE = uuid.UUID("5f0c6d0e-6a3b-4d0e-9a55-3a8f3f1b7c21")
 PREFIX_LENGTH = 18
 # The API does not give the border of a text box, so a copy of these would not be the same.
 NOT_COPIED = (BoardTextBox, Dimension, Barcode)
-# Drawings that KiCad damages when their component is sent again.
-FRAGILE = {"hatch", "dimension"}
 
 
 class Scope(Enum):
@@ -115,14 +120,6 @@ def loose_copy(item, footprint_id: str, index: int):
     return copy
 
 
-def straighten(item) -> None:
-    """KiCad only straightens texts that are inside a component."""
-    if isinstance(item, BoardText) and item.text.attributes.keep_upright:
-        angle = item.text.attributes.angle
-        if 90 < angle.value_degrees % 360 <= 270:
-            angle.value_degrees = (angle.value_degrees + 180) % 360
-
-
 class DetachSilkscreenManager:
     def __init__(self, get_board):
         """get_board returns the board open now; it is requested again on each operation."""
@@ -205,8 +202,7 @@ class DetachSilkscreenManager:
     def _components(footprints, loose, losses) -> list[Component]:
         copies = {item.id.value[:PREFIX_LENGTH] for item in loose}
         return [
-            Component(fp, footprint_silk(fp), copy_prefix(fp.id.value) in copies,
-                      not FRAGILE.isdisjoint(losses.get(fp.id.value, {}).get("kinds", ())))
+            Component(fp, footprint_silk(fp), copy_prefix(fp.id.value) in copies, is_fragile(fp, losses))
             for fp in footprints
         ]
 

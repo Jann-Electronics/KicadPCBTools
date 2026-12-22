@@ -41,6 +41,19 @@ class AgainstRealKiCad(KiCadTestCase):
         self.assertEqual(len(self.kicad.get_board().get_selection()), 2)
         undo(self.kicad)
 
+    def test_types_can_be_left_out(self):
+        self.assertEqual({p["type"] for p in self.manager.read_drawing()["parts"]}, {"R", "FID", "H", "C", "J", "Z"})
+        self.assertEqual(self.manager.apply_action(Action.HIDE, Scope.ALL, ["R", "C"]).hidden, 4)
+        self.assertEqual({r for r, on in self.visible().items() if on}, {"R1", "R2", "R3", "R10", "C1", "C2"})
+        undo(self.kicad)
+
+    def test_references_are_drawn_even_when_hidden(self):
+        before = [p["strokes"] for p in self.manager.read_drawing()["parts"]]
+        self.assertTrue(all(before))
+        self.manager.apply_action(Action.HIDE, Scope.ALL)
+        self.assertCountEqual([p["strokes"] for p in self.manager.read_drawing()["parts"]], before)
+        undo(self.kicad)
+
     def test_nothing_to_change_writes_nothing(self):
         result = self.manager.apply_action(Action.SHOW, Scope.ALL)
         self.assertEqual((result.hidden, result.shown), (0, 0))

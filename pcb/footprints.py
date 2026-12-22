@@ -21,6 +21,9 @@ from .items import update_items
 _FOOTPRINT_PARTS = re.compile(
     r'^\t(?:(\()|\t\(uuid "([^"]+)"|\t\((group|dimension)\b|\t\t\(fill (?:\w+_)?(hatch)\))', re.MULTILINE)
 
+# Losses that damage a drawing. Without a group, everything still looks the same.
+_FRAGILE = {"dimension", "hatch"}
+
 
 def _command(board, command_type):
     command = command_type()
@@ -72,6 +75,11 @@ def read_losses(board, footprints: list[FootprintInstance]) -> dict[str, dict]:
             found[uid] = kinds
     return {fp.id.value: {"reference": fp.reference_field.text.text.text, "kinds": sorted(found[fp.id.value])}
             for fp in footprints if fp.id.value in found}
+
+
+def is_fragile(footprint: FootprintInstance, losses: dict[str, dict]) -> bool:
+    """Whether KiCad would damage drawings of the footprint if it is sent again. 'losses' comes from read_losses."""
+    return not _FRAGILE.isdisjoint(losses.get(footprint.id.value, {}).get("kinds", ()))
 
 
 def update_footprints(board, footprints: list[FootprintInstance]) -> None:

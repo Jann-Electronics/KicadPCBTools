@@ -5,6 +5,7 @@ import subprocess
 from host.session import Host
 from pcb.footprints import add_to_selection, read_footprints, read_groups
 from tools.detach_silkscreen.tool import DetachSilkscreenTool
+from tools.toggle_references.manager import Action, Scope, ToggleReferencesManager
 
 from .isolated_kicad import BOARD_SCRIPTS, KICAD_BIN, SHORT, KiCadTestCase, undo
 
@@ -50,6 +51,14 @@ class DetachSilkscreen(KiCadTestCase):
         text = self.board.get_as_string()
         for kept in ("(fill hatch)", "(dimension", "(fp_text_box", '"${REFERENCE}"'):
             self.assertIn(kept, text)
+        self.undo_all(1)
+
+    def test_toggle_references_does_not_damage_them_either(self):
+        result = ToggleReferencesManager(self.kicad.get_board).apply_action(Action.SHOW, Scope.ALL)
+        self.assertEqual((result.processed, result.shown), (33, 31))
+        text = self.board.get_as_string()
+        self.assertIn("(fill hatch)", text)
+        self.assertIn("(dimension", text)
         self.undo_all(1)
 
     def test_a_group_for_each_component_and_the_copy_is_still_known(self):

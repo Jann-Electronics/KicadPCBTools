@@ -1,4 +1,4 @@
-import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 
 import { Bridge } from '../../core/bridge';
 import { ComponentScope, Scope } from '../../core/component-scope';
@@ -136,13 +136,6 @@ export class DetachSilkscreen {
   });
   protected readonly hasLogos = computed(() => this.parts().some((p) => p.isLogo && p.items));
   protected readonly busy = computed(() => this.job.state().kind === 'running');
-
-  constructor() {
-    // The library is updated in KiCad: when coming back to this window the board must be read again.
-    const refresh = () => this.refresh();
-    window.addEventListener('focus', refresh);
-    inject(DestroyRef).onDestroy(() => window.removeEventListener('focus', refresh));
-  }
 
   protected apply(scope: Scope | 'returned' = this.scope.value()): void {
     const args = { scope, keep_copy: this.keepCopy(), group: this.group() };

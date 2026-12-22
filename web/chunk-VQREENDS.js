@@ -1,1 +1,0 @@
-import{g as e,m as s,q as c}from"./chunk-3S2EOO6S.js";var m=300,f=5;function p(r,a){let t=e(c).nativeElement,n=!1,o=!0;e(s).onDestroy(()=>n=!0);let i=async()=>{if(n)return;let l=performance.now();t.isConnected&&(o||a?.(),await r().catch(()=>{})),o=t.isConnected,setTimeout(i,Math.max(m,(performance.now()-l)*f))};setTimeout(i)}export{p as a};

@@ -33,6 +33,14 @@ def read_loose(board) -> list:
     return graphics_in(board.client.send(command, GetItemsResponse).items)
 
 
+def straighten(item) -> None:
+    """Gives a text the angle KiCad draws it with inside a component; loose ones are not straightened."""
+    if isinstance(item, BoardText) and item.text.attributes.keep_upright:
+        angle = item.text.attributes.angle
+        if 90 < angle.value_degrees % 360 <= 270:
+            angle.value_degrees = (angle.value_degrees + 180) % 360
+
+
 def text_shapes(board, texts: list) -> list:
     """For each text, the shapes KiCad draws it with. One request for all."""
     if not texts:

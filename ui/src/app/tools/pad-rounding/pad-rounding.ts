@@ -1,4 +1,4 @@
-import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 
 import { Bridge } from '../../core/bridge';
 import { ComponentScope } from '../../core/component-scope';
@@ -138,13 +138,6 @@ export class PadRounding {
   protected readonly closeUp = computed(() => this.zoom.view().width < CLOSE_UP_MM);
   protected readonly hasBack = computed(() => this.pads().some((p) => p.back));
   protected readonly busy = computed(() => this.job.state().kind === 'running');
-
-  constructor() {
-    // A Ctrl+Z in KiCad changes the pads without notice: when coming back to this window they are read again.
-    const refresh = () => this.refresh();
-    window.addEventListener('focus', refresh);
-    inject(DestroyRef).onDestroy(() => window.removeEventListener('focus', refresh));
-  }
 
   protected apply(): void {
     const args = { options: this.options(), scope: this.scope.value(), refill: this.refill() };

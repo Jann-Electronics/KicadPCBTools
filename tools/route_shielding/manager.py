@@ -1,3 +1,4 @@
+from pcb.board_reader import TRACK_TYPES
 from pcb.geometry import mm_to_nm
 from pcb.outline import bounds_mm
 from pcb.placement import ProgressCallback
@@ -5,7 +6,7 @@ from pcb.scene import line_path, track_line, track_paths
 from pcb.snapshot import BoardSnapshot
 from pcb.via_manager import ViaManager
 
-from .placement import Plan, plan_vias, route_chains
+from .placement import Plan, plan_vias, route_chains, route_tracks
 from .route import PathPiece
 from .types import ShieldingOptions
 
@@ -15,6 +16,7 @@ MIN_ARROW_NM = mm_to_nm(0.25)
 class RouteShieldingManager(ViaManager):
     LABEL = "Route Shielding"
     GROUP_PREFIX = "RouteShielding"
+    KEEP_SELECTED = TRACK_TYPES
 
     def __init__(self, get_board):
         super().__init__(get_board, ShieldingOptions())
@@ -23,7 +25,7 @@ class RouteShieldingManager(ViaManager):
         return plan_vias(snapshot, self.options, progress)
 
     def draw_targets(self, snapshot: BoardSnapshot) -> dict:
-        tracks = snapshot.selected_tracks
+        tracks = route_tracks(snapshot, self.options)
         chains = route_chains(tracks)
         return {
             "route": track_paths(tracks),

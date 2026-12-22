@@ -17,7 +17,7 @@
           (click)="toggle(group)"
         >
           <strong>{{ group.net || 'No vias' }}</strong>
-          <span>{{ group.vias }} vias{{ group.options?.['grid'] ? ', ' + group.options!['grid'] + ' mm' : '' }}</span>
+          <span>{{ group.vias }} vias{{ spacing(group) }}</span>
           <small>{{ date(group) || group.name }}</small>
         </button>
         @if (confirming() === group.id) {

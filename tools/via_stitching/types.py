@@ -9,17 +9,6 @@ class PatternKind(Enum):
     CONCENTRIC = "concentric"
 
 
-class Skip(Enum):
-    """Why a spot of the grid gets no via."""
-    ITEM = "item"
-    EDGE = "edge"
-    NO_COPPER = "noCopper"
-    ONE_LAYER = "oneLayer"
-    EXISTING_VIA = "existingVia"
-    NEW_VIA = "newVia"
-    OTHER_ZONE = "otherZone"
-
-
 @dataclass
 class StitchingOptions:
     via: ViaSpec = field(default_factory=ViaSpec)

@@ -17,13 +17,12 @@ from pcb.geometry import mm_to_nm
 from pcb.scene import draw_board
 from pcb.snapshot import GroupData, TrackData, ViaData
 from tools.route_shielding.tool import RouteShieldingTool
-from tools.via_stitching.storage import FILENAME, read_groups, save_group
-from tools.via_stitching.tool import ViaStitchingTool
+from tools.via_stitching.tool import STORE, ViaStitchingTool
 
 from .test_via_stitching import B, F, IN1, nm, snapshot, zone
 
-SHIELDING = {"copper": 0.6, "drill": 0.3, "clearance": 0.2, "refill": True, "cross": False, "net": "GND",
-             "pitch": 2, "offset": 0.5, "side": "both"}
+SHIELDING = {"copper": 0.6, "drill": 0.3, "extraClearance": 0, "refill": True, "net": "GND",
+             "pitch": 2, "offset": 0.5, "side": "both", "crossZones": [], "tracks": []}
 STITCHING = {"copper": 0.6, "drill": 0.3, "clearance": 0.2, "refill": True, "net": "GND",
              "grid": 5, "pattern": "rectangular", "skipZones": [], "crossZones": [], "singleZones": []}
 
@@ -80,6 +79,15 @@ class Previewing(unittest.TestCase):
         self.assertEqual(answer["route"], [{"side": "front", "width": 0.25, "d": "M100.000 100.000L110.000 100.000"}])
         self.assertEqual(answer["focus"], (100, 100, 110, 100))
         self.assertEqual(answer["arrows"], "M104.750 99.750L105.000 100.000L104.750 100.250")
+
+    def test_the_tracks_of_a_group_do_not_depend_on_the_selection(self):
+        board = snapshot(tracks=[track("a", (100, 100), (110, 100), selected=True), track("b", (100, 120), (110, 120))])
+        self.open(RouteShieldingTool, board)
+        answer = self.preview({**SHIELDING, "tracks": ["b", "gone"]}, reload=True)
+        self.assertEqual(answer["focus"], (100, 120, 110, 120))
+        self.assertEqual((answer["missing"], answer["loose"]["count"], len(answer["vias"])), (1, 12, 12))
+        self.assertIn("GND", answer["loose"]["advice"])
+        self.assertIn("no longer on the board", self.preview({**SHIELDING, "tracks": ["gone"]})["problem"])
 
     def test_the_board_is_read_again_only_when_needed(self):
         self.open(RouteShieldingTool, snapshot(tracks=[
@@ -218,10 +226,9 @@ class Remembering(unittest.TestCase):
                 tool._used = used
                 tool.close()
                 self.assertEqual(self.open(tool_type, folder).defaults()["options"], used)
-                if tool_type is ViaStitchingTool:
-                    self.assertFalse(tool.advanced())
-                    tool.set_advanced(True)
-                    self.assertTrue(self.open(tool_type, folder).advanced())
+                self.assertFalse(tool.advanced())
+                tool.set_advanced(True)
+                self.assertTrue(self.open(tool_type, folder).advanced())
 
                 rules.return_value = rules_from_mapping({"min_via_diameter": 0.8})
                 self.assertEqual(self.open(tool_type, folder).defaults()["options"], {**used, "copper": 0.8})
@@ -236,17 +243,27 @@ class SavedGroups(unittest.TestCase):
 
     def test_options_are_kept_by_group(self):
         with tempfile.TemporaryDirectory() as folder:
-            self.assertEqual(read_groups(folder), {})
-            save_group(folder, "a", STITCHING)
-            save_group(folder, "b", {**STITCHING, "grid": 2, "skipZones": ["z"]})
-            saved = read_groups(folder)
+            self.assertEqual(STORE.read(folder), {})
+            STORE.save(folder, "a", STITCHING)
+            STORE.save(folder, "b", {**STITCHING, "grid": 2, "skipZones": ["z"]})
+            saved = STORE.read(folder)
             self.assertEqual((saved["a"]["grid"], saved["b"]["grid"], saved["b"]["skipZones"]), (5, 2, ["z"]))
             self.assertNotIn("net", saved["a"])
 
-            (Path(folder) / FILENAME).write_text("{}", encoding="utf-8")
+            (Path(folder) / STORE.filename).write_text("{}", encoding="utf-8")
             with self.assertRaises(UserError):
-                save_group(folder, "c", STITCHING)
-            self.assertEqual((Path(folder) / FILENAME).read_text(encoding="utf-8"), "{}")
+                STORE.save(folder, "c", STITCHING)
+            self.assertEqual((Path(folder) / STORE.filename).read_text(encoding="utf-8"), "{}")
+
+
+    def test_the_old_clearance_becomes_the_extra_one(self):
+        net = SimpleNamespace(name="GND")
+        board = mock.Mock(get_nets=lambda: [net], get_netclass_for_nets=lambda _nets: {"GND": SimpleNamespace(clearance=mm_to_nm(0.127))})
+        tool = RouteShieldingTool(mock.Mock(get_board=lambda: board))
+        with mock.patch("tools.route_shielding.tool.read_board_rules", return_value=snapshot().rules):
+            for saved, extra in (({"clearance": 0.05}, 0), ({"clearance": 0.327}, 0.2), ({"extraClearance": 0.1, "clearance": None}, 0.1)):
+                self.assertEqual(tool._from_store(saved, "GND"), {"extraClearance": extra})
+            self.assertEqual(tool._from_store({}, "GND"), {})
 
 
 class Drawing(unittest.TestCase):

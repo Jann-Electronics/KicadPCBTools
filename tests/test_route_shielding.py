@@ -277,9 +277,10 @@ class Nets(unittest.TestCase):
 
     def test_same_net_pad_needs_no_clearance(self):
         # One via at x=0 (radius 0.225); the pad is 0.1 mm away, less than the 0.127 clearance.
+        rules = DesignRules(mm_to_nm(0.127), 0, 0, 0, 0, 0, 0)
         placed = {}
         for net in ("GND", "VCC"):
-            board = Board().track((0, 0), (0.5, 0)).pad((0.825, -VIA_Y), net=net)
+            board = Board(rules).track((0, 0), (0.5, 0)).pad((0.825, -VIA_Y), net=net)
             placed[net] = run(board, side=Side.LEFT).result.placed
         self.assertEqual(placed, {"GND": 1, "VCC": 0})
 
@@ -304,7 +305,9 @@ class Nets(unittest.TestCase):
         rules = via_rules(board.snapshot, options().via, "GND")
         self.assertEqual(rules.clearance, mm_to_nm(0.6))
         # The selected track is now too close for every via.
-        self.assertEqual(run(board, side=Side.LEFT).result.placed, 0)
+        with self.assertRaisesRegex(ValueError, "gap must be at least 0.6 mm"):
+            run(board, side=Side.LEFT, pitch=2.0)
+        self.assertEqual(run(board, side=Side.LEFT, pitch=2.0, offset=0.6).result.placed, 3)
 
     def test_missing_net_is_reported(self):
         with self.assertRaisesRegex(ValueError, "not found"):
@@ -331,6 +334,68 @@ class ExistingVias(unittest.TestCase):
                 self.assertGreaterEqual(math.hypot(ax - bx, ay - by), rules.via_to_via)
 
 
+class Connection(unittest.TestCase):
+
+    def test_vias_do_not_depend_on_the_copper_of_their_net(self):
+        def placed(board):
+            result = run(board, side=Side.LEFT).result
+            return result.placed, result.loose
+
+        def route():
+            return Board().track((0, 0), (5, 0))
+
+        f_cu, b_cu = 3, 34
+        self.assertEqual(placed(route()), (6, 6))
+        one = route().zone(-5, -5, 9, 5, f_cu, net="GND")
+        self.assertEqual(placed(one), (6, 6))
+        self.assertEqual(placed(one.zone(-5, -5, 2.5, 5, b_cu, net="GND")), (6, 3))
+        guard = route().zone(-5, -5, 9, 5, b_cu, net="GND").track((0, -VIA_Y), (5, -VIA_Y), net="GND", selected=False)
+        guard.snapshot.tracks[-1].layer = f_cu
+        self.assertEqual(placed(guard), (6, 0))
+
+
+class Pairs(unittest.TestCase):
+
+    def test_no_vias_between_the_tracks_of_a_pair(self):
+        for one, other, inside in (("D+", "D-", 0), ("/USB_N", "/USB_P", 0), ("A", "B", 11)):
+            with self.subTest(one):
+                board = Board().track((0, 0), (10, 0), net=one).track((0, 3), (10, 3), net=other)
+                plan = run(board)
+                between = [y for _, y in mm_positions(plan) if 0 < y < 1.5]
+                self.assertEqual((len(between), plan.result.reasons.get("pair", 0)), (inside, 0 if inside else 22))
+                self.assertEqual(sum(y < 0 or y > 3 for _, y in mm_positions(plan)), 22)
+
+
+class Walls(unittest.TestCase):
+
+    def test_the_wall_has_no_opening_at_corners_and_arcs(self):
+        corner = Board().track((0, 0), (10.3, 0)).track((10.3, 0), (10.3, 10))
+        curve = Board().track((0, 0), (10, 0)).arc((10, 0), (12.121, 0.879), (13, 3)).track((13, 3), (13, 10))
+        for name, board in (("corner", corner), ("arc", curve)):
+            with self.subTest(name):
+                wall = run(board, side=Side.LEFT, pitch=1.27).positions
+                gaps = [math.dist(a, b) / MM for a, b in zip(wall, wall[1:])]
+                self.assertLess(max(gaps), 1.272)
+                self.assertGreater(min(gaps), 1.0)
+
+    def test_a_gap_equal_to_the_clearance_leaves_no_holes_in_a_corner(self):
+        rules = DesignRules(mm_to_nm(0.127), 0, 0, 0, 0, 0, 0)
+        for turn in ((5.6, 5.6), (5.6, 0), (3.1, 5.3), (5.6, -2)):
+            for side in (Side.LEFT, Side.RIGHT):
+                with self.subTest(turn=turn, side=side):
+                    plan = run(Board(rules).track(turn, (0, 0)).track((0, 0), (0, -15)), side=side, pitch=0.6, offset=0.127)
+                    gaps = [math.dist(a, b) / MM for a, b in zip(plan.positions, plan.positions[1:])]
+                    self.assertEqual(plan.result.skipped, 0, plan.result.reasons)
+                    self.assertGreater(min(gaps), 0.5999)
+                    self.assertLess(max(gaps), 0.95)
+
+    def test_another_pitch_does_not_mix_with_the_vias_there_are(self):
+        board = Board().track((0, 0), (20, 0))
+        for position in mm_positions(run(board, pitch=1.27)):
+            board.via(position)
+        self.assertEqual(run(board, pitch=2.0).result.reasons, {"existingVia": 22})
+
+
 class BoardRules(unittest.TestCase):
 
     def test_default_via_grows_to_the_board_minimums(self):
@@ -344,22 +409,34 @@ class BoardRules(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "board minimum"):
             check_board_minimums(options().via, rules)
 
-    def test_hole_to_hole_keeps_vias_apart(self):
-        board = Board(DesignRules(0, 0, 0, 0, 0, 0, mm_to_nm(1.0))).track((0, 0), (5, 0))
-        plan = run(board, side=Side.LEFT, pitch=1.0)
-        # Holes 0.2 mm: centres at least 1.2 mm apart, so every other position is skipped.
-        self.assertEqual(sorted(x for x, _ in mm_positions(plan)), [0.0, 2.0, 4.0])
+    def test_the_pitch_respects_the_distance_between_holes(self):
+        with self.assertRaisesRegex(ValueError, "at least 1.2 mm"):
+            run(Board(DesignRules(0, 0, 0, 0, 0, 0, mm_to_nm(1.0))).track((0, 0), (5, 0)), pitch=1.0)
 
-    def test_zones_of_other_nets_block_and_inner_ones_can_be_crossed(self):
+    def test_extra_clearance_is_added_to_the_other_nets_only(self):
+        rules = DesignRules(mm_to_nm(0.127), 0, 0, 0, 0, 0, 0)
+        # The edge of the VCC track is 0.3 mm away from the vias.
+        board = Board(rules).track((0, 0), (5, 0)).track((0, -1.35), (5, -1.35), width=0.2, net="VCC", selected=False)
+        o = options(side=Side.LEFT, offset=0.4)
+        for extra, placed in ((0, 6), (0.09, 6), (0.2, 0)):
+            o.extra_clearance_mm = extra
+            self.assertEqual(plan_vias(board.snapshot, o).result.placed, placed, extra)
+        # The route itself keeps the gap that was asked.
+        o.extra_clearance_mm, o.side = 0.5, Side.RIGHT
+        self.assertEqual(plan_vias(board.snapshot, o).result.placed, 6)
+
+    def test_zones_of_other_nets_block_and_can_be_crossed(self):
         f_cu, in1_cu, b_cu = 3, 4, 34
-        for layer, cross, expected in ((b_cu, False, 3), (b_cu, True, 3), (in1_cu, False, 3), (in1_cu, True, 6)):
+        for layer, cross, expected in ((b_cu, False, 3), (b_cu, True, 6), (in1_cu, False, 3), (in1_cu, True, 6)):
             with self.subTest(layer=layer, cross=cross):
                 board = Board().track((0, 0), (5, 0)).zone(2.5, -5, 9, 5, layer).zone(-5, -5, 9, 5, f_cu, net="GND")
                 o = options(side=Side.LEFT)
-                o.cross_inner_zones = cross
+                zone = board.snapshot.zones[0]
+                zone.id = "power"
+                o.cross_zones = frozenset({"power"}) if cross else frozenset()
                 plan = plan_vias(board.snapshot, o)
                 self.assertEqual(plan.result.placed, expected)
-                self.assertEqual(plan.result.skipped_inner_zones, 3 if layer == in1_cu and not cross else 0)
+                self.assertEqual((plan.result.blocked, plan.result.crossed), ({}, {"power": 3}) if cross else ({"power": 3}, {}))
 
     def test_obstacles_accept_an_empty_board(self):
         snapshot = Board().snapshot
@@ -369,13 +446,12 @@ class BoardRules(unittest.TestCase):
 
 class Validation(unittest.TestCase):
 
-    def test_gap_below_clearance_is_explained(self):
-        with self.assertRaisesRegex(ValueError, "at least the clearance"):
-            ShieldingOptions(offset_mm=0.1).validate()
-
-    def test_pitch_too_small_is_explained(self):
-        with self.assertRaisesRegex(ValueError, "Pitch must be at least"):
-            ShieldingOptions(pitch_mm=0.3).validate()
+    def test_gap_and_pitch_below_the_board_clearance_are_explained(self):
+        board = Board(DesignRules(mm_to_nm(0.2), 0, 0, 0, 0, 0, 0)).track((0, 0), (5, 0))
+        with self.assertRaisesRegex(ValueError, "gap must be at least 0.2 mm"):
+            run(board, offset=0.1)
+        with self.assertRaisesRegex(ValueError, "pitch must be at least 0.65 mm"):
+            run(board, pitch=0.6)
 
     def test_nothing_selected_is_reported(self):
         with self.assertRaisesRegex(RuntimeError, "No tracks selected"):

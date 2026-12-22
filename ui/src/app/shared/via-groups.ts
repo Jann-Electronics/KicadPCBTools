@@ -94,6 +94,11 @@ export class ViaGroups implements OnDestroy {
     });
   }
 
+  protected spacing(group: ViaGroup): string {
+    const mm = group.options?.['grid'] ?? group.options?.['pitch'];
+    return mm ? `, ${mm} mm` : '';
+  }
+
   protected date(group: ViaGroup): string {
     // The Swedish format is YYYY-MM-DD HH:MM.
     return group.created

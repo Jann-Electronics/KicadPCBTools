@@ -42,12 +42,17 @@ Each point below is a decision that should not be reverted without reading why i
 - Clearance is resolved by hand: pad, footprint and net class, with the board minimum as the floor.
 - A pad with a drill and no copper only adds the drill circle. An empty polygon has NaN bounds.
 - Rule areas without copper layers do not block vias.
-- Via Stitching skips a spot closer than half the grid to a via of the same net. With only the clearance, another grid over a filled zone put new vias between the old ones. Route Shielding does not do it: its row of vias is meant to be there.
+- A spot closer than half the grid or the pitch to a via of the same net is skipped. With only the clearance, another spacing put new vias between the old ones.
 - A zone that is not marked still counts as copper to connect to. Making it block left a small zone over a plane without any via.
 - Zones that overlap share one grid: with one each, two zones of different size on two layers got twice the vias. The grid moves only where few vias fit, because every position is tried, and it ignores the vias of the net, or a second run would move away from the first.
+- Route Shielding places vias whether their net has zones or not, because the zones are often drawn later. It only says how many are not connected yet. Pads do not count as a connection: vias never touch them.
+- The pitch of a wall is the straight distance between its vias. Along the track, it left openings of almost twice the pitch outside the corners.
+- The vias of a wall are placed 2 nm farther than the gap: with the gap equal to the clearance, rounding a position left some of them 1 nm too close.
+- Route Shielding asks for an extra clearance and not for the whole one: a value below the board rule did nothing, without saying it.
+- Highlighting a group leaves the tracks selected in KiCad, because Route Shielding works on them.
 - A zone with copper on one layer gets vias only if asked: they connect nothing and the DRC reports them.
-- Zones of other nets block vias on every layer: each gap takes copper from a zone that is often carrying current. Via Stitching lets the user allow them one by one, because a ground plane inside can be covered by other nets on both sides. Route Shielding keeps one option for all the inner planes.
-- Via Stitching keeps the options of each group in `via_groups.json`, next to the board, to edit it later. Groups that are no longer on the board stay in the file, because Ctrl+Z can bring them back.
+- Zones of other nets block vias on every layer: each gap takes copper from a zone that is often carrying current. The user allows them one by one, because a ground plane inside can be covered by other nets on both sides.
+- The options of each group are kept next to the board, in `via_groups.json` and `shielding_groups.json`, to edit it later. Route Shielding also keeps the ids of the tracks: they survive a drag, but not a new route. Groups that are no longer on the board stay in the file, because Ctrl+Z can bring them back.
 - Replacing a group deletes its vias in the same commit that creates the new ones.
 - The inside of the outline of those zones blocks, not only their fill: a deleted via leaves its gap until the next refill.
 
@@ -156,3 +161,7 @@ Each point below is a decision that should not be reverted without reading why i
 - A staggered grid.
 - Vias in pads, for the heat of a part. Off by default, because open holes take the solder.
 - Blind and buried vias.
+
+## Left for later in Route Shielding
+
+- Shield a whole net without selecting it. In KiCad, U selects the whole route.

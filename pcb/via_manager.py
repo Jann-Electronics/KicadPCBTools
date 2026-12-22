@@ -67,6 +67,7 @@ class ViaManager:
 
     LABEL = ""         # Name of the undo steps in KiCad.
     GROUP_PREFIX = ""  # Groups are named '<prefix>_<timestamp>'.
+    KEEP_SELECTED: tuple = ()  # Types that stay selected when a group is highlighted.
 
     def __init__(self, get_board: Callable, options):
         """get_board returns the board open now; normally it is KiCad.get_board."""
@@ -211,13 +212,19 @@ class ViaManager:
         """Selects the group's vias in the editor, so they are easy to see. Returns where they are."""
         via_ids = set(self._current(group_id).via_ids)
         board = self._get_board()
-        BoardWriter(board, self.LABEL).select_only(list(via_ids))
+        BoardWriter(board, self.LABEL).select_only([*via_ids, *self._kept(board)])
         self._highlighted = True
         return [(v.position.x, v.position.y) for v in board.get_vias() if v.id.value in via_ids]
 
+    def _kept(self, board) -> list[str]:
+        if not self.KEEP_SELECTED:
+            return []
+        return [item.id.value for item in board.get_selection(self.KEEP_SELECTED)]
+
     def clear_highlight(self) -> None:
         if self._highlighted:
-            self._get_board().clear_selection()
+            board = self._get_board()
+            BoardWriter(board, self.LABEL).select_only(self._kept(board))
             self._highlighted = False
 
     def delete_group(self, group_id: str) -> int:
@@ -228,7 +235,7 @@ class ViaManager:
         """
         current = self._current(group_id)
         board = self._get_board()
-        board.clear_selection()
+        BoardWriter(board, self.LABEL).select_only(self._kept(board))
         self._highlighted = False
         self._preview = None
         BoardWriter(board, self.LABEL).delete_items(current.via_ids + [current.group_id])

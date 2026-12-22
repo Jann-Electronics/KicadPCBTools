@@ -26,13 +26,6 @@ import { ViaSession } from './via-session';
     <section class="group">
       <h2>{{ placement() }}</h2>
       <ng-content />
-      @if (!compact()) {
-        <label class="check">
-          <input type="checkbox" [checked]="s.refill()" (change)="s.refill.set($any($event.target).checked)" />
-          Refill zones after placing
-        </label>
-      }
-      <ng-content select="[check]" />
       <ng-content select="[note]" />
     </section>
 
@@ -40,17 +33,12 @@ import { ViaSession } from './via-session';
       <h2>Via</h2>
       <app-number-field label="Copper diameter" [(value)]="s.copper" [error]="s.copperError()" />
       <app-number-field label="Drill diameter" [(value)]="s.drill" [error]="s.drillError()" />
-      @if (!compact()) {
-        <app-number-field label="Clearance" [step]="0.01" [(value)]="s.clearance" [error]="s.clearanceError()" />
-      }
     </section>
   `,
 })
 export class ViaOptions {
   readonly session = input.required<ViaSession<any>>();
   readonly placement = input.required<string>();
-  /** Leaves the clearance and the refill to the tool. */
-  readonly compact = input(false);
 
   /** Only the nets with copper zones, if the tool lists zones. */
   protected readonly nets = computed(() => {

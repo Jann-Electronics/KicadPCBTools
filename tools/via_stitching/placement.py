@@ -9,14 +9,15 @@ from shapely.geometry.base import BaseGeometry
 from pcb.geometry import XY, mm_to_nm
 from pcb.obstacles import CircleObstacle, ObstacleIndex
 from pcb.placement import (
-    PROGRESS_EVERY, ProgressCallback, ViaRules, build_obstacles, build_zone_obstacles, check_board_minimums, via_distance,
+    PROGRESS_EVERY, ProgressCallback, ViaRules, build_obstacles, build_zone_obstacles, check_board_minimums, existing_vias,
     via_rules,
 )
 from pcb.snapshot import BoardSnapshot, ZoneData
+from tools.via_skips import Skip
 
 from .patterns import get_pattern
 from .patterns.points import BBoxNm
-from .types import PatternKind, Skip, StitchingOptions, StitchingResult
+from .types import PatternKind, StitchingOptions, StitchingResult
 
 
 # A grid is moved to fit more vias only in areas with room for this many, because every position is tried.
@@ -181,11 +182,7 @@ def plan_vias(snapshot: BoardSnapshot, options: StitchingOptions,
     spots = _Spots(snapshot, options, rules, step, progress)
     other_zones = build_zone_obstacles(snapshot, rules, options.net_name)
     pattern = get_pattern(options.pattern)
-    # A via of the net closer than half the grid already does the work of a new one.
-    existing, new = ObstacleIndex(), ObstacleIndex()
-    for via in snapshot.vias:
-        if via.net == options.net_name:
-            existing.add(CircleObstacle(*via.position, max(via_distance(rules, via), step // 2)))
+    existing, new = existing_vias(snapshot, rules, options.net_name, step // 2), ObstacleIndex()
     spacing = max(rules.via_to_via, step // 2)
 
     result = StitchingResult(zones_processed=len(zones), zones_unfilled=len(marked) - len(zones))
@@ -201,7 +198,7 @@ def plan_vias(snapshot: BoardSnapshot, options: StitchingOptions,
             return Skip.EXISTING_VIA
         if new.collides(x, y):
             return Skip.NEW_VIA
-        hit = {obstacle.zone_id for index in other_zones for obstacle in index.hitting(x, y)}
+        hit = {obstacle.zone_id for obstacle in other_zones.hitting(x, y)}
         closed = hit - options.cross_zones
         blocked.update(closed)
         if closed:

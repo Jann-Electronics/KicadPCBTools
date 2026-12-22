@@ -27,6 +27,10 @@ import { ZoomControls } from './zoom-controls';
         @for (zone of zones(); track zone.id) {
           <path class="zone" [class]="zone.side" [class.off]="zone.off" [attr.d]="zone.fill" />
         }
+        @for (zone of blockingZones(); track zone.id) {
+          <path class="zone" [class]="zone.side" [attr.d]="zone.fill" />
+          <path class="edge blocking" [attr.d]="zone.outline" />
+        }
         <g class="copper" [class.dim]="plan.vias.length || plan.route.length">
           @for (track of board.tracks; track $index) {
             <path class="line" [class]="track.side" [attr.d]="track.d" [attr.stroke-width]="track.width" />
@@ -87,6 +91,9 @@ import { ZoomControls } from './zoom-controls';
       @if (board?.vias?.length) {
         <span class="key via" aria-hidden="true"></span> Vias already on the board
       }
+      @if (blockingZones().length) {
+        <span class="key blocking" aria-hidden="true"></span> Zones in the way
+      }
       @if (s.updating()) {
         <span class="updating">Updating...</span>
       }
@@ -112,6 +119,7 @@ import { ZoomControls } from './zoom-controls';
     .via { stroke: #8d99a6; }
     .hole { stroke: var(--kc-bg); }
     .edge { fill: none; stroke: var(--kc-edge); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+    .edge.blocking { stroke: #ffc46b; stroke-dasharray: 5 4; }
     .target { stroke: #fff; stroke-dasharray: 5 4; }
     .hovered { stroke: #ffc46b; stroke-width: 2.5px; }
     .chosen { stroke: #fff; }
@@ -124,6 +132,7 @@ import { ZoomControls } from './zoom-controls';
     .key.chosen { margin-left: 8px; border-color: #fff; }
     .key.removed { margin-left: 8px; border-color: #ff7a7a; }
     .key.via { margin-left: 8px; border-color: #8d99a6; }
+    .key.blocking { margin-left: 8px; border: 1px dashed #ffc46b; border-radius: 2px; }
     .failed { position: absolute; top: 14px; left: 14px; max-width: 46ch; color: #ffc46b; pointer-events: none; }
     .updating { margin-left: 8px; color: #e3ebf5; }
   `,
@@ -133,6 +142,9 @@ export class ViaPreview {
 
   /** The zones of the net can be marked with a click. */
   readonly pickable = input(false);
+  /** Zones of other nets to draw because they keep vias out, by id. */
+  readonly blocking = input<string[]>([]);
+  /** A zone that can be marked was clicked. */
   readonly zoneClick = output<string>();
 
   /** The largest first, so a zone inside another can be clicked. */
@@ -144,6 +156,10 @@ export class ViaPreview {
       .filter((z) => filled.has(z.id) || area.has(z.id))
       .map((z) => ({ ...z, off: !filled.has(z.id) }))
       .sort((a, b) => (area.get(b.id) ?? 0) - (area.get(a.id) ?? 0));
+  });
+  protected readonly blockingZones = computed(() => {
+    const ids = new Set(this.blocking());
+    return (this.session().board()?.zones ?? []).filter((z) => ids.has(z.id));
   });
   protected readonly hoveredOutline = computed(() => {
     const id = this.session().hovered();

@@ -1,20 +1,55 @@
 <app-tool-page [toolId]="session.toolId" [loader]="session.loader">
   <app-split>
-    <div options>
+    <div options (input)="session.job.dismiss()" (change)="session.job.dismiss()">
       <app-via-groups [session]="session" />
-      <app-via-options placement="Wall" [session]="session" (input)="session.job.dismiss()" (change)="session.job.dismiss()">
-        <app-number-field label="Pitch along track" [(value)]="pitch" [error]="pitchError()" />
+      @if (session.editing()) {
+        <div class="route">
+          @if (session.plan().missing; as missing) {
+            <p class="warn">{{ missing }} {{ missing === 1 ? 'track' : 'tracks' }} of this group {{ missing === 1 ? 'is' : 'are' }} no longer on the board.</p>
+          }
+          <p class="hint">
+            {{ tracks().length ? 'The vias follow the tracks of the group.' : 'The vias follow the tracks selected in KiCad.' }}
+          </p>
+          @if (tracks().length) {
+            <button class="btn small" type="button" [disabled]="!session.selection()?.length" (click)="tracks.set([])">
+              Use the tracks selected in KiCad
+            </button>
+          }
+        </div>
+      }
+      <app-via-options placement="Wall" [session]="session">
+        <app-number-field label="Pitch" [(value)]="pitch" [error]="pitchError()" />
         <app-number-field label="Gap, track to via" [(value)]="offset" [error]="offsetError()" />
         <app-segmented label="Side" [options]="sides" [(value)]="side" />
-        <label check class="check">
-          <input type="checkbox" [checked]="cross()" (change)="cross.set($any($event.target).checked)" />
-          Allow vias through inner planes of other nets
-        </label>
-        <p note class="hint">Left and right follow the direction of the route, marked with an arrow.</p>
+        @if (side() !== 'both') {
+          <p note class="hint">Left and right follow the direction of the route, marked with an arrow.</p>
+        }
       </app-via-options>
+      @if (session.plan().loose; as loose) {
+        <p class="hint loose">
+          {{ loose.count }} {{ loose.count === 1 ? 'via has' : 'vias have' }} no copper of {{ session.net() }} to join yet. {{ loose.advice }}
+        </p>
+      }
+      <app-via-advanced [session]="session" [changes]="crossZones().length ? 1 : 0" [notice]="notice()" clearanceLabel="Extra clearance">
+        @if (session.plan().inTheWay; as zones) {
+          @if (zones.length) {
+            <app-zone-list
+              heading="Other nets in the way"
+              hint="They block the vias. Mark the ones the vias can cross."
+              [session]="session"
+              [zones]="zones"
+              [(listed)]="crossZones"
+            />
+          }
+        }
+        <p clearanceHint class="hint">
+          @if (session.plan().clearance; as clearance) { The board already asks for {{ clearance }} mm. }
+          This is added to it, to keep the vias farther from other nets. The gap to the shielded track does not change.
+        </p>
+      </app-via-advanced>
     </div>
 
-    <app-via-preview preview [session]="session" />
+    <app-via-preview preview [session]="session" [blocking]="blocking()" />
   </app-split>
 
   <app-via-actions actions [session]="session" [hint]="hint()" (place)="place()" />

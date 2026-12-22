@@ -9,7 +9,7 @@ import { describeVias, ViaResult, ViaSession } from './via-session';
 const BOARD = { outline: '', bounds: [0, 0, 10, 10], zones: [], tracks: [], pads: [], vias: [], holes: [] };
 const PLAN = { vias: [[1, 1]], skipped: 0, reason: '', problem: '', route: [], arrows: '', zones: [], focus: null };
 const RESULT: ViaResult = {
-  placed: 1, skipped: 0, reason: '', cancelled: false, group_error: '', refilled: true, refill_error: '',
+  placed: 1, skipped: 0, reason: '', cancelled: false, group_error: '', refilled: true, refill_error: '', settings_error: '',
 };
 
 @Component({ selector: 'app-screen', imports: [ViaPreview], template: '<app-via-preview [session]="session" />' })
@@ -49,7 +49,7 @@ describe('ViaSession', () => {
     const text = () => fixture.nativeElement.textContent as string;
     await vi.waitFor(() => expect(session.plan().vias.length).toBe(1));
 
-    await session.place((result) => describeVias(result, 'Placed', [], ''));
+    await session.place((result) => describeVias(result, 'Placed', []));
     await vi.waitFor(() => expect(text()).toContain('could not be updated. KiCad is busy.'));
     expect(session.board()).toBeNull();
     expect(session.job.state()).toMatchObject({ kind: 'done', title: 'Placed' });
@@ -62,8 +62,8 @@ describe('ViaSession', () => {
 });
 
 describe('describeVias', () => {
-  it('prefers the reason the user can change', () => {
-    const none = describeVias({ ...RESULT, placed: 0, skipped: 5, reason: 'Zones in the way.' }, '', [], 'Other reason.');
+  it('says why no via was placed', () => {
+    const none = describeVias({ ...RESULT, placed: 0, skipped: 5, reason: 'Zones in the way.' }, '', []);
     expect(none.detail).toBe('Zones in the way.');
   });
 });

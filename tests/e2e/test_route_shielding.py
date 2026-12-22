@@ -6,7 +6,7 @@ import unittest
 from kipy.proto.common.types import KiCadObjectType
 from shapely.geometry import Point
 
-from pcb.board_reader import BoardReader, polyset_area
+from pcb.board_reader import TRACK_TYPES, BoardReader, polyset_area
 from pcb.geometry import mm_to_nm
 from pcb.via_manager import GroupNotFoundError, read_board_rules
 from tools.route_shielding.manager import RouteShieldingManager
@@ -15,7 +15,7 @@ from tools.route_shielding.types import ShieldingOptions, Side
 from .isolated_kicad import KiCadTestCase, undo
 
 
-def options(copper=0.6, drill=0.3, pitch=1.27, offset=0.5, side=Side.BOTH, net="GND", refill=True, cross=False) -> ShieldingOptions:
+def options(copper=0.6, drill=0.3, pitch=1.27, offset=0.5, side=Side.BOTH, net="GND", refill=True) -> ShieldingOptions:
     o = ShieldingOptions()
     o.via.copper_diameter_mm = copper
     o.via.drill_diameter_mm = drill
@@ -24,7 +24,6 @@ def options(copper=0.6, drill=0.3, pitch=1.27, offset=0.5, side=Side.BOTH, net="
     o.side = side
     o.net_name = net
     o.refill_zones = refill
-    o.cross_inner_zones = cross
     return o
 
 
@@ -72,7 +71,7 @@ class Features(_Session):
         self.select_route()
         result = self.manager().apply()
         self.assertGreater(result.placed, 80, result)
-        self.assertEqual(result.tracks_processed, 3)
+        self.assertEqual(len(result.tracks), 3)
         self.assertEqual(result.group_error, "")
         self.assertTrue(result.refilled, result.refill_error)
 
@@ -98,11 +97,14 @@ class Planes(_Session):
         self.select_route()
         result = self.manager().apply()
         self.assertEqual(result.placed, 0, result)
-        self.assertGreater(result.skipped_inner_zones, 110)
+        self.assertGreater(sum(result.blocked.values()), 110)
 
     def test_2_allowed_foreign_plane_is_refilled_around_the_vias(self):
         self.select_route()
-        result = self.manager(cross=True).apply()
+        manager = self.manager()
+        manager.options.cross_zones = frozenset(
+            z.id.value for z in self.kicad.get_board().get_zones() if z.proto.copper_settings.net.name == "VCC")
+        result = manager.apply()
         # 80 mm route, both sides, minus the positions next to the end pads.
         self.assertGreater(result.placed, 110, result)
         self.assertTrue(result.refilled, result.refill_error)
@@ -146,8 +148,9 @@ class Groups(_Session):
         first.highlight_group(newest.group_id)
         selected = {v.id.value for v in board().get_selection(KiCadObjectType.KOT_PCB_VIA)}
         self.assertEqual(selected, set(newest.via_ids))
+        self.assertEqual(len(board().get_selection(TRACK_TYPES)), 1, "the route stays selected")
         first.clear_highlight()
-        self.assertEqual(len(board().get_selection()), 0)
+        self.assertEqual(len(board().get_selection()), 1)
 
         self.assertEqual(first.delete_group(newest.group_id), b)
         self.assertEqual(len(board().get_vias()), a)

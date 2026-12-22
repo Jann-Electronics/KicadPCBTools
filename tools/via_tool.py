@@ -3,19 +3,35 @@ import time
 from dataclasses import asdict
 
 from kipy.errors import ApiError
+from kipy.util.board_layer import canonical_name
 
-from host.errors import BUSY_CODES
+from host.errors import BUSY_CODES, UserError
 from host.tool import Tool, command, poll
 from pcb.geometry import nm_to_mm
 from pcb.scene import draw_board
 from pcb.via_manager import ViaManager, without_group
+
+from .via_skips import SKIPPED
+from .via_storage import GroupStore
 
 
 # KiCad can still be busy for a moment after it refills the zones of a large board.
 BUSY_SECONDS = 10.0
 BUSY_RETRY_SECONDS = 0.25
 # Options that belong to the board, so they are not kept for the next time.
-BOARD_OPTIONS = ("net", "skipZones", "crossZones", "singleZones")
+BOARD_OPTIONS = ("net", "skipZones", "crossZones", "singleZones", "tracks")
+
+
+def zone_row(zone) -> dict:
+    x0, y0, x1, y1 = zone.outline.bounds
+    return {
+        "id": zone.id,
+        "name": zone.name,
+        "net": zone.net,
+        "layers": [canonical_name(layer) for layer in zone.layers],
+        "copper": round(sum(fill.area for fill in zone.fills.values()) / 1e12, 1),  # In mm2, all its layers.
+        "size": [round(nm_to_mm(x1 - x0), 1), round(nm_to_mm(y1 - y0), 1)],
+    }
 
 
 class ViaTool(Tool):
@@ -23,6 +39,8 @@ class ViaTool(Tool):
 
     manager_type: type[ViaManager]
     selectable: tuple  # What is selected in KiCad to choose where the vias go.
+    store: GroupStore
+    unknown: dict      # Options of a group that is not in the store.
 
     def __init__(self, host):
         super().__init__(host)
@@ -54,9 +72,28 @@ class ViaTool(Tool):
         """What keeps every via out, when the user can do something about it."""
         return ""
 
-    def _describe_zones(self, snapshot, result) -> dict:
-        """What the screen lists about the zones. Without a plan, result is None."""
-        return {}
+    def _describe(self, snapshot, result) -> dict:
+        """What the screen says about the plan. Without a plan, result is None."""
+        o = self.manager.options
+        counts = {} if result is None else {**result.blocked, **result.crossed}
+        zones = [z for z in snapshot.zones
+                 if z.net != o.net_name and not z.is_teardrop and (z.id in counts or z.id in o.cross_zones)]
+        zones.sort(key=lambda z: (z.net, z.layers, z.id))
+        reasons = {} if result is None else result.reasons
+        return {
+            "inTheWay": [{**zone_row(z), "vias": counts.get(z.id, 0)} for z in zones],
+            "skips": [{"count": reasons[s.value], "text": text} for s, text in SKIPPED.items() if s.value in reasons],
+        }
+
+    def _from_store(self, saved: dict, net_name: str) -> dict:
+        return saved
+
+    def _to_store(self, options: dict, result) -> dict:
+        """What is kept with a new group."""
+        return options
+
+    def _project_folder(self) -> str:
+        return self.host.get_board().get_project().path
 
     def _remember(self) -> None:
         """Keeps the last options for the next time, except those of the board."""
@@ -89,7 +126,6 @@ class ViaTool(Tool):
         return {
             "copper": via.copper_diameter_mm,
             "drill": via.drill_diameter_mm,
-            "clearance": via.clearance_mm,
             "refill": self.manager.options.refill_zones,
         }
 
@@ -97,7 +133,6 @@ class ViaTool(Tool):
         o = self.manager.options
         o.via.copper_diameter_mm = float(options["copper"])
         o.via.drill_diameter_mm = float(options["drill"])
-        o.via.clearance_mm = float(options["clearance"])
         o.net_name = options["net"]
         o.refill_zones = bool(options["refill"])
 
@@ -132,7 +167,7 @@ class ViaTool(Tool):
             except (ValueError, RuntimeError) as e:
                 answer["problem"] = str(e)
         manager.options.net_name = net
-        return {**answer, **manager.draw_targets(snapshot), **self._describe_zones(snapshot, result)}
+        return {**answer, **manager.draw_targets(snapshot), **self._describe(snapshot, result)}
 
     def _read_preview(self, reload: bool, progress):
         deadline = time.monotonic() + BUSY_SECONDS
@@ -150,15 +185,42 @@ class ViaTool(Tool):
         self._used = options
         self._remember()
         result = self.manager.apply(progress, replaced)
-        return {**asdict(result), "reason": "" if result.placed else self._reason(result)}
+        settings_error = ""
+        folder = self._project_folder() if result.group_id else ""
+        if folder:
+            try:
+                self.store.save(folder, result.group_id, self._to_store(options, result))
+            except UserError as e:  # The vias are already on the board.
+                settings_error = str(e)
+        return {**asdict(result), "reason": "" if result.placed else self._reason(result), "settings_error": settings_error}
+
+    @command
+    def advanced(self) -> bool:
+        """Whether the advanced options were left open."""
+        return self.id in self.host.settings["viaAdvanced"]
+
+    @command
+    def set_advanced(self, is_open: bool) -> None:
+        others = [i for i in self.host.settings["viaAdvanced"] if i != self.id]
+        self.host.settings.update(viaAdvanced=others + [self.id] if is_open else others)
 
     @command
     def groups(self) -> list[dict]:
-        return [
-            {"id": g.group_id, "name": g.name, "net": g.net_name, "vias": g.via_count, "created": g.created_timestamp,
-             "copper": nm_to_mm(g.copper_diameter), "drill": nm_to_mm(g.drill_diameter)}
-            for g in self.manager.list_groups()
-        ]
+        """'options' is what the group was made with, as far as it is known."""
+        try:
+            saved = self.store.read(self._project_folder())
+        except UserError:
+            saved = {}
+        rows = []
+        for g in self.manager.list_groups():
+            copper, drill = nm_to_mm(g.copper_diameter), nm_to_mm(g.drill_diameter)
+            rows.append({
+                "id": g.group_id, "name": g.name, "net": g.net_name, "vias": g.via_count, "created": g.created_timestamp,
+                "copper": copper,
+                "options": {**self.unknown, **self._from_store(saved.get(g.group_id, {}), g.net_name),
+                            "net": g.net_name, "copper": copper, "drill": drill},
+            })
+        return rows
 
     @command
     def highlight_group(self, group_id: str) -> list[list[float]]:

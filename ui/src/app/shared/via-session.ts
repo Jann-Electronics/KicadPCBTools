@@ -16,12 +16,12 @@ export interface ViaResult {
   group_error: string;
   refilled: boolean;
   refill_error: string;
+  settings_error: string;
 }
 
 interface ViaValues {
   copper: number;
   drill: number;
-  clearance: number;
   refill: boolean;
   net: string;
 }
@@ -91,6 +91,13 @@ interface Plan {
   focus: number[] | null;
   targets?: ZoneRow[];
   inTheWay?: ZoneRow[];
+  /** Vias that will be placed but are not connected yet. */
+  loose?: { count: number; advice: string } | null;
+  /** Tracks of the group being edited that are no longer on the board. */
+  missing?: number;
+  /** What the board asks for, in mm: the clearance, and the gap to the tracks. */
+  clearance?: number;
+  minGap?: number;
   /** Copper zones of each net. */
   netZones?: Record<string, number>;
   /** Why spots are skipped. */
@@ -104,9 +111,11 @@ interface OwnOptions<T> {
   valid: () => boolean;
   /** Forgets what belongs to the zones of the old net. */
   netChanged?: () => void;
+  /** What the clearance field means: the whole clearance, or what is added to the one of the board. */
+  clearance?: 'clearance' | 'extraClearance';
 }
 
-export const DEFAULT_CLEARANCE = 0.127;
+const DEFAULT_CLEARANCE = 0.127;
 const NO_PLAN: Plan = {
   vias: [], skipped: 0, reason: '', problem: '', route: [], arrows: '', zones: [], focus: null,
 };
@@ -123,7 +132,7 @@ export class ViaSession<T extends object> {
 
   readonly copper = signal(0.45);
   readonly drill = signal(0.2);
-  readonly clearance = signal(DEFAULT_CLEARANCE);
+  readonly clearance = signal(0);
   readonly refill = signal(true);
   readonly net = signal('');
   readonly nets = signal<string[]>([]);
@@ -157,6 +166,8 @@ export class ViaSession<T extends object> {
   readonly hovered = signal('');
   /** Changes when the groups of the board have to be read again. */
   readonly groupsVersion = signal(0);
+  readonly usualClearance: number;
+  private readonly clearanceKey: string;
   private beforeEditing: (ViaValues & T) | null = null;
   private readonly selectionKey = computed(() => this.selection()?.join() ?? null);
   private wanted: 'board' | 'plan' | null = null;
@@ -181,6 +192,8 @@ export class ViaSession<T extends object> {
     readonly toolId: string,
     private readonly own: OwnOptions<T>,
   ) {
+    this.clearanceKey = own.clearance ?? 'clearance';
+    this.usualClearance = this.clearanceKey === 'clearance' ? DEFAULT_CLEARANCE : 0;
     const onFocus = () => {
       void this.refreshNets();
       this.refreshAfterEdit();
@@ -259,7 +272,7 @@ export class ViaSession<T extends object> {
     this.net.set(options.net);
     this.copper.set(options.copper);
     this.drill.set(options.drill);
-    this.clearance.set(options.clearance);
+    this.clearance.set((options as Record<string, unknown>)[this.clearanceKey] as number);
     this.refill.set(options.refill);
     this.own.write(options);
   }
@@ -273,11 +286,11 @@ export class ViaSession<T extends object> {
     return {
       copper: this.copper(),
       drill: this.drill(),
-      clearance: this.clearance(),
+      [this.clearanceKey]: this.clearance(),
       refill: this.refill(),
       net: this.net(),
       ...this.own.read(),
-    };
+    } as ViaValues & T;
   }
 
   /** The board may have changed in KiCad while this screen was not being looked at. */
@@ -344,14 +357,14 @@ export class ViaSession<T extends object> {
 }
 
 /** Result message; `notes` is what belongs to each tool. */
-export function describeVias(result: ViaResult, title: string, notes: string[], noneFit: string): Outcome {
+export function describeVias(result: ViaResult, title: string, notes: string[]): Outcome {
   if (result.cancelled) return { title: 'Cancelled', detail: 'The board was not changed.', tone: 'warn' };
   if (!result.placed) {
-    const reason = result.reason || noneFit;
-    return { title: 'No vias placed', detail: [...notes, reason].filter(Boolean).join('\n'), tone: 'warn' };
+    return { title: 'No vias placed', detail: [...notes, result.reason].filter(Boolean).join('\n'), tone: 'warn' };
   }
   const lines = [...notes];
   if (result.group_error) lines.push(`The vias were placed but not grouped: ${result.group_error}`);
+  if (result.settings_error) lines.push(`The options of the group were not saved, so editing it will not bring them all back: ${result.settings_error}`);
   if (result.refill_error) lines.push(`Zones were not refilled: ${result.refill_error} Press B in KiCad to refill them.`);
   else if (!result.refilled) lines.push('Press B in KiCad to refill the zones around the new vias.');
   const steps = 1 + (result.group_error ? 0 : 1) + (result.refilled ? 1 : 0);

@@ -56,6 +56,11 @@ export class FieldSolver {
     this.timer = setTimeout(() => void this.pump(), DEBOUNCE_MS);
   }
 
+  /** Without the field, for when nothing is drawn. */
+  async impedance(section: Section): Promise<number> {
+    return (await this.ask({ op: 'compute', g: section, opts: { precision: 'normal' } })).Z;
+  }
+
   /** Width that gives the target impedance, or the highest one reached and at what width. */
   async fitWidth(section: Section, target: number): Promise<{ width: number } | { highest: number; narrowest: number }> {
     return this.whileFitting(async () => {

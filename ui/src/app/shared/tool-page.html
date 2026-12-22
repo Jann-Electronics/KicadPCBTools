@@ -5,11 +5,14 @@
       [routerLink]="['/', item.id]"
       routerLinkActive="active"
       ariaCurrentWhenActive="page"
-      [attr.aria-label]="item.name"
-      [title]="item.name"
+      [attr.aria-label]="labelOf(item)"
+      [title]="labelOf(item)"
     >
       <app-glyph [path]="item.glyph" />
       <span>{{ item.name }}</span>
+      @if (warnings.of(item.id).length; as count) {
+        <b class="badge" aria-hidden="true">{{ count }}</b>
+      }
     </a>
   }
 </nav>

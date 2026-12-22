@@ -214,7 +214,13 @@ class LabelEditor(KiCadTestCase):
 
         def outdated():
             self.tool.drawing()
-            return self.tool.outdated([spec])
+            found = self.tool.outdated([spec])
+            # The review of the home page reads the board on its own.
+            self.assertIn(spec["replace"], [row["id"] for row in self.tool.placed()["labels"]])
+            marks = self.tool.placed_outdated([spec])
+            self.assertEqual(list(marks), found)
+            self.assertEqual(self.tool.placed_outdated([spec]), marks)
+            return found
 
         self.assertEqual(outdated(), [])
         fp.position = Vector2.from_xy(fp.position.x + 1_000_000, fp.position.y)

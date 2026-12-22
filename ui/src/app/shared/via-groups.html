@@ -19,6 +19,9 @@
           <strong>{{ group.net || 'No vias' }}</strong>
           <span>{{ group.vias }} vias{{ spacing(group) }}</span>
           <small>{{ date(group) || group.name }}</small>
+          @if (problems()[group.id]; as problem) {
+            <small class="warn">{{ problem }}</small>
+          }
         </button>
         @if (confirming() === group.id) {
           <button class="btn small" type="button" (click)="confirming.set('')">Keep</button>

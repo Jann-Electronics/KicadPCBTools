@@ -4,6 +4,8 @@ Ten tools for the KiCad 10 PCB editor, in one window. Select something in KiCad,
 
 ![The home page lists the ten tools](docs/images/home.png)
 
+The home page also warns when something a tool made no longer matches the board, such as a shield whose track moved.
+
 PCB Tools talks to KiCad through its IPC API, so it runs next to the editor: you can keep working in KiCad while the window is open.
 
 ## Tools

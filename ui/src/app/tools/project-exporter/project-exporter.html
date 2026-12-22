@@ -5,6 +5,10 @@
     <button class="btn small" type="button" (click)="pickBase()">Browse</button>
   </div>
 
+  <div class="page">
+  @if (others().length) {
+    <app-warning-list [warnings]="others()" />
+  }
   <div class="layout" [class.narrow]="narrow()" [style.--list.px]="listWidth()">
     @if (!narrow() || !inDetail()) {
       <div class="list">
@@ -153,6 +157,7 @@
         }
       </div>
     }
+  </div>
   </div>
 
   <ng-container actions>

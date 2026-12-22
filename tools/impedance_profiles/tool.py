@@ -25,6 +25,12 @@ class ImpedanceProfilesTool(Tool):
         return self._state(self.host.get_poll_board())
 
     @poll
+    def saved(self) -> dict:
+        """What 'open' gives, without waiting for the running operation."""
+        state = self.state()
+        return {**state, "profiles": read_profiles(state["folder"])}
+
+    @poll
     def checks(self) -> dict:
         return read_checks(self.host.get_poll_board())
 

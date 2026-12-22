@@ -10,8 +10,12 @@
           <p class="hint">
             {{ tracks().length ? 'The vias follow the tracks of the group.' : 'The vias follow the tracks selected in KiCad.' }}
           </p>
+          @if (added().length; as count) {
+            <p class="hint">{{ count }} new {{ count === 1 ? 'track' : 'tracks' }} of the route {{ count === 1 ? 'is' : 'are' }} included.</p>
+            <button class="btn small" type="button" (click)="leaveOut()">Leave {{ count === 1 ? 'it' : 'them' }} out</button>
+          }
           @if (tracks().length) {
-            <button class="btn small" type="button" [disabled]="!session.selection()?.length" (click)="tracks.set([])">
+            <button class="btn small" type="button" [disabled]="!session.selection()?.length" (click)="useSelected()">
               Use the tracks selected in KiCad
             </button>
           }

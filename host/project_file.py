@@ -50,6 +50,15 @@ def has_section(folder: str, section: str) -> bool:
     return section in _read_sections(folder)
 
 
+def file_problem(folder: str) -> str:
+    """Why the file of the project cannot be read, or ''."""
+    try:
+        _read_sections(folder)
+    except UserError as e:
+        return str(e)
+    return ""
+
+
 def write_sections(folder: str, sections: dict[str, object]) -> None:
     """The other sections stay as they are."""
     if not os.path.isdir(folder):

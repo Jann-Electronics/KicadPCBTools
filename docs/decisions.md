@@ -24,6 +24,17 @@ Each point below is a decision that should not be reverted without reading why i
 - The last options of the via tools are kept in the plugin settings, without the net or the zones, and raised to the minimums of the open board.
 - If reading the board takes more than 1.5 s, the preview does not read it again on its own when you come back to the window: there is Reload board.
 
+## Warnings
+
+- Each tool says what it made that the board no longer agrees with, wherever the change was made: old cuts and overlaps, tracks and classes that left their profile, shields away from their track, vias that join fewer than two layers, and a turned board. The DRC is still needed: clearances are not checked here.
+- They are on the home page, the sidebar and Project Exporter, and they never stop anything.
+- The board is reviewed when it opens, when you come back to the window or change of tool, and after each operation, never in a poll. If it takes more than 3 s, only where the warnings are listed and after an operation. A board of 900 tracks and 1000 vias takes about 1.5 s.
+- A shield is right if its vias have any track of another net at their gap, and not only the tracks it was made with: a new route has other ids.
+- Where each via of a shield was placed is kept in `pcb_tools.json`. A via that is not there any more was moved by hand, on purpose, and gives no warning. The group is compared as a whole, so turning or flipping the board moves no via.
+- How much of the shielded nets had no vias beside it is kept too. If it grows by more than the pitch, the route got longer. What was left out on purpose does not count, and a via deleted by hand still covers its place.
+- Shields from before this are remembered the first time they are reviewed, except their vias that are already wrong. Nobody knows what they left out on purpose, so all of it is said until it is ignored.
+- An ignored warning comes back when what it is about changes, even if the count is the same: the cut a drawing would have, what two drawings share, the gap of the vias. What is ignored is kept in the plugin settings, for each board.
+
 ## Project file
 
 - All the tools keep their data in `pcb_tools.json`, next to the project, with a section for each one. Not in the `.kicad_pro`: KiCad deletes from it what it does not know.

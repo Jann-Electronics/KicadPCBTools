@@ -7,11 +7,14 @@ from kipy.util.board_layer import canonical_name
 
 from host.errors import BUSY_CODES, UserError
 from host.tool import Tool, command, poll
+from pcb.board_reader import BoardReader
+from pcb.footprints import read_groups
 from pcb.geometry import mm_to_nm, nm_to_mm
 from pcb.placement import via_rules
 from pcb.scene import draw_board
 from pcb.via_manager import ViaManager, read_board_rules, without_group
 
+from .via_review import find_loose, mark_of
 from .via_skips import SKIPPED
 from .via_storage import GroupStore
 
@@ -202,9 +205,13 @@ class ViaTool(Tool):
         if folder:
             try:
                 self.store.save(folder, result.group_id, self._to_store(options, result))
+                self._after_placing(folder, result)
             except UserError as e:  # The vias are already on the board.
                 settings_error = str(e)
         return {**asdict(result), "reason": "" if result.placed else self._reason(result), "settings_error": settings_error}
+
+    def _after_placing(self, folder: str, result) -> None:
+        """What else is kept with a new group."""
 
     @command
     def advanced(self) -> bool:
@@ -233,6 +240,34 @@ class ViaTool(Tool):
                             "net": g.net_name, "copper": copper, "drill": drill},
             })
         return rows
+
+    @poll
+    def review(self) -> list[dict]:
+        """The groups with something wrong: 'loose', 'unfilled' and 'off' say how many of 'vias'. 'marks' changes with them."""
+        board = self.host.get_poll_board()
+        groups = [g for g in read_groups(board) if self.manager_type.is_own_group(g.name)]
+        if not groups:
+            return []
+        folder = board.get_project().path
+        saved = self.store.read(folder)
+        snapshot = BoardReader(board).read_copper(read_board_rules(board))
+        vias = {via.id: via for via in snapshot.vias}
+        rows = []
+        for group in groups:
+            own = [vias[i.value] for i in group.items if i.value in vias]
+            options = saved.get(group.id.value, {})
+            loose, unfilled = find_loose(snapshot, own, frozenset(options.get("singleZones", ())))
+            row = {"id": group.id.value, "net": own[0].net if own else "", "vias": len(own), "loose": len(loose),
+                   "unfilled": len(unfilled), "off": 0, "bare": 0,
+                   "marks": {"loose": mark_of(sorted(loose)), "unfilled": mark_of(sorted(unfilled))}}
+            if own and options:
+                self._review_route(row, snapshot, own, options, folder)
+            if any(row.get(key) for key in ("loose", "unfilled", "off", "bare", "unsaved")):
+                rows.append(row)
+        return rows
+
+    def _review_route(self, row: dict, snapshot, vias: list, options: dict, folder: str) -> None:
+        """Adds to the row what only this tool looks for."""
 
     @command
     def highlight_group(self, group_id: str) -> list[list[float]]:

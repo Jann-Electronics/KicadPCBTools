@@ -3,13 +3,17 @@ import math
 import time
 import unittest
 
+from kipy.board_types import Track
+from kipy.geometry import Vector2
 from kipy.proto.common.types import KiCadObjectType
 from shapely.geometry import Point
 
 from pcb.board_reader import TRACK_TYPES, BoardReader, polyset_area
 from pcb.geometry import mm_to_nm
 from pcb.via_manager import GroupNotFoundError, read_board_rules
+from host.session import Host
 from tools.route_shielding.manager import RouteShieldingManager
+from tools.route_shielding.tool import RouteShieldingTool
 from tools.route_shielding.types import ShieldingOptions, Side
 
 from .isolated_kicad import KiCadTestCase, undo
@@ -88,6 +92,62 @@ class Features(_Session):
                     offset = abs(math.hypot(x - 150, y - 130) - 10)
                     self.assertAlmostEqual(offset, 0.925, delta=0.002)
         self.assert_drc_clean("features")
+
+
+class Review(_Session):
+    BOARD = "features"
+
+    def test_it_warns_when_the_track_moves_and_stops_when_it_is_undone(self):
+        self.select_route()
+        tool = RouteShieldingTool(Host(connect=lambda **_: self.kicad))
+        options = {**tool.defaults()["options"], "net": "GND", "copper": 0.6, "drill": 0.3, "offset": 0.5, "pitch": 1.27, "side": "both"}
+        placed = tool.apply(options, lambda *_, **__: True)
+        self.assertGreater(placed["placed"], 50)
+        self.assertEqual(placed["settings_error"], "")
+        self.assertEqual([row["off"] for row in tool.review()], [0] if placed["loose"] else [])
+
+        board = self.kicad.get_board()
+        track = next(t for t in board.get_tracks() if t.net.name == "SIG")
+        track.width = track.width + 100_000
+        commit = board.begin_commit()
+        board.update_items(track)
+        board.push_commit(commit)
+        row, = tool.review()
+        self.assertEqual(row["vias"], placed["placed"])
+        self.assertGreater(row["off"], 5)
+        undo(self.kicad)
+        self.assertFalse(any(row["off"] for row in tool.review()))
+
+        # A via moved by hand is on purpose.
+        board = self.kicad.get_board()
+        via = board.get_vias()[0]
+        via.position = Vector2.from_xy(via.position.x + 150_000, via.position.y + 150_000)
+        self.push(via)
+        self.assertFalse(any(row["off"] or row["bare"] for row in tool.review()))
+        undo(self.kicad)
+
+        # The route gets longer.
+        board = self.kicad.get_board()
+        end = next(t for t in board.get_tracks() if t.net.name == "SIG")
+        longer = Track()
+        longer.net, longer.layer, longer.width = end.net, end.layer, end.width
+        longer.start, longer.end = end.start, Vector2.from_xy(end.start.x, end.start.y + 6_000_000)
+        commit = board.begin_commit()
+        made, = board.create_items(longer)
+        board.push_commit(commit)
+        row, = [row for row in tool.review() if row["bare"]]
+        self.assertAlmostEqual(row["bare"], 5, delta=1.2)
+        self.assertEqual(row["route"], "SIG")
+        self.assertEqual(tool.added_tracks(placed["group_id"]), [made.id.value])
+        shielded = tool.groups()[0]["options"]["tracks"]
+        tool.apply({**options, "tracks": [*shielded, made.id.value]}, lambda *_, **__: True, placed["group_id"])
+        self.assertFalse(any(row["off"] or row["bare"] for row in tool.review()))
+
+    def push(self, item):
+        board = self.kicad.get_board()
+        commit = board.begin_commit()
+        board.update_items(item)
+        board.push_commit(commit)
 
 
 class Planes(_Session):

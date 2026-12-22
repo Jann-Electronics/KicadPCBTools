@@ -1,4 +1,4 @@
-from host.tool import Tool, command
+from host.tool import Tool, command, poll
 
 from .manager import BoardRotateManager
 
@@ -14,9 +14,9 @@ class BoardRotateTool(Tool):
     def read(self) -> dict:
         return self.manager.read()
 
-    @command
+    @poll
     def angle(self) -> float:
-        return self.manager.angle()
+        return BoardRotateManager(self.host.get_poll_board).angle()
 
     @command
     def turn(self, angle: float, around: list[float] | None = None) -> int:

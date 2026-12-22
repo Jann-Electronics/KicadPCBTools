@@ -1,0 +1,1 @@
+import"./chunk-7CGTOI24.js";async function n(r){let e=await r.call("board-rotate","angle");return e?[{key:`turned ${e}`,text:`The board is turned ${e}\xB0 from home, and the files would come out turned.`}]:[]}export{n as review};

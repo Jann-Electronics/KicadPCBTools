@@ -73,6 +73,7 @@ class ViaManager:
         """get_board returns the board open now; normally it is KiCad.get_board."""
         self._get_board = get_board
         self.options = options
+        self.placed_ids: list[str] = []  # The vias of the last apply, in the order of the plan.
         self._highlighted = False
         self._preview: BoardSnapshot | None = None
         self._preview_unknown: set[str] = set()
@@ -139,7 +140,7 @@ class ViaManager:
     def _write(self, writer: BoardWriter, board, snapshot: BoardSnapshot, positions: list[XY], result,
                replaced_group: str) -> None:
         net = next(n for n in board.get_nets() if n.name == self.options.net_name)
-        via_ids = writer.place_vias(
+        self.placed_ids = via_ids = writer.place_vias(
             positions,
             net,
             mm_to_nm(self.options.via.copper_diameter_mm),
@@ -155,8 +156,9 @@ class ViaManager:
 
     # --- groups ----------------------------------------------------------------
 
-    def is_own_group(self, name: str) -> bool:
-        return name == self.GROUP_PREFIX or name.startswith(self.GROUP_PREFIX + "_")
+    @classmethod
+    def is_own_group(cls, name: str) -> bool:
+        return name == cls.GROUP_PREFIX or name.startswith(cls.GROUP_PREFIX + "_")
 
     def parse_group_timestamp(self, name: str) -> int:
         """Trailing timestamp of '<prefix>_<ts>', or 0 if absent."""

@@ -241,13 +241,15 @@ class Collisions(unittest.TestCase):
                 shape = BoardGraphicShape()
                 if item.Unpack(shape):
                     silk.append((shape, [shape.shape]))
-            return obstacles(pad, silk).is_outdated(art, [30, 10], False, cut, "made")
+            return obstacles(pad, silk).outdated_mark(art, [30, 10], False, cut, "made")
 
         pad, moved, away = box(32, 12, 34, 14), box(32.2, 12, 34.2, 14), box(1, 1, 2, 2)
         self.assertFalse(is_outdated(pad, pad))
         self.assertFalse(is_outdated(pad, pad, cut={**cut, "clearance": 1.5}))
         self.assertTrue(is_outdated(moved, pad))
         self.assertTrue(is_outdated(pad, away))
+        self.assertEqual(is_outdated(moved, pad), is_outdated(moved, pad))
+        self.assertNotEqual(is_outdated(moved, pad), is_outdated(away, pad))
         self.assertTrue(is_outdated(away, pad))
         # Without its font, only what came closer.
         self.assertFalse(is_outdated(away, pad, art=[]))
@@ -265,7 +267,7 @@ class Collisions(unittest.TestCase):
         other.id.value = "other"
         self.footprints.append(other)
         self.silk.append([line(33, 37, 11)])
-        self.assertEqual(overlaps(), [["made", "other"]])
+        self.assertEqual([pair for *pair, _ in overlaps()], [["made", "other"]])
         self.silk[2] = [line(35, 37, 11)]
         self.assertEqual(overlaps(), [])
         self.silk[2] = [line(33, 37, 11, BoardLayer.BL_B_SilkS)]

@@ -2,7 +2,7 @@ import { computed, DestroyRef, effect, inject, signal, untracked } from '@angula
 
 import { Bridge, messageOf } from '../core/bridge';
 import { Point } from '../core/geometry';
-import { Job, Outcome } from '../core/job';
+import { boardChange, Job, Outcome } from '../core/job';
 import { boardLoader } from '../core/loader';
 import { pollWhileVisible } from '../core/poll';
 import { ZoomView } from '../core/zoom-view';
@@ -254,6 +254,7 @@ export class ViaSession<T extends object> {
   /** The tool itself changed the board. */
   boardChanged(): void {
     this.groupsVersion.update((version) => version + 1);
+    boardChange.set({ tool: '' });
     this.refresh('board');
   }
 

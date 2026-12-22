@@ -3,8 +3,9 @@ import { provideRouter } from '@angular/router';
 import { vi } from 'vitest';
 
 import { Bridge } from '../../core/bridge';
-import { rect } from './design';
+import { rect, text } from './design';
 import { LabelEditor } from './label-editor';
+import { review } from './review';
 
 const DRAWING = { items: [rect({ width: 5 })], origin: [3, 4], back: false, cut: { pads: true, silk: false, loose: false, edge: false, clearance: 0.3 }, label: null };
 const DRAFT = { drawings: [DRAWING], removed: [] };
@@ -161,6 +162,24 @@ describe('LabelEditor', () => {
     await vi.waitFor(() => expect(button('Cut again')).toBeTruthy());
     button('Cut again').click();
     await vi.waitFor(() => expect(status()).toContain('Rectangle: Nothing is left.'));
+  });
+
+  it('finds the same from the home page as inside the editor', async () => {
+    const label = { ...LABEL.label, anchor: [1, 2] as const, angle: 90, items: [rect({ width: 5, fill: 'hatch', stroke: 0.2 }), text({ text: 'A' })] };
+    answers['open'] = { ...answers['open'], draft: null };
+    answers['measure'] = [{ path: '', bounds: [-1, -1, 1, 1], cap: 1 }];
+    answers['drawing'] = { ...answers['drawing'], parts: [{ ...LABEL, label }] };
+    await vi.waitFor(() => expect(sent('outdated').length).toBe(1));
+    const asked: any[] = [];
+    const call = async (_: string, command: string, args: unknown) => {
+      asked.push(args);
+      return ({ placed: { labels: [{ id: 'x', label }], overlaps: [['x', 'y', 'm'], ['y', 'z', 'n']] }, measure: answers['measure'], placed_outdated: { x: 'm' } } as Record<string, unknown>)[command];
+    };
+    expect((await review({ call } as never)).map((found) => found.text)).toEqual(['1 drawing has an old cut: something moved since then.', '3 drawings overlap.']);
+    expect((await review({ call } as never)).map(({ key }) => key)).toEqual(['cut x=m', 'overlap x+y+m y+z+n']);
+    const [inside] = sent('outdated')[0].drawings;
+    const bare = (drawing: any) => ({ ...drawing, items: undefined, steps: drawing.steps.map((step: object) => ({ ...step, item: '' })) });
+    expect(bare(asked.at(-1).drawings[0])).toEqual(bare(inside));
   });
 
   it('pastes what was copied last, here or in another program', async () => {

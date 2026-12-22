@@ -1,4 +1,4 @@
-import { Component, computed, effect, signal } from '@angular/core';
+import { Component, computed, effect, signal, untracked } from '@angular/core';
 
 import { FrequencyHint } from '../../shared/frequency-hint';
 import { NumberField } from '../../shared/number-field';
@@ -10,7 +10,7 @@ import { ViaAdvanced } from '../../shared/via-advanced';
 import { ViaGroups } from '../../shared/via-groups';
 import { ViaOptions } from '../../shared/via-options';
 import { ViaPreview } from '../../shared/via-preview';
-import { describeVias, ViaResult, ViaSession } from '../../shared/via-session';
+import { describeVias, ViaGroup, ViaResult, ViaSession } from '../../shared/via-session';
 import { ZoneList } from '../../shared/zone-list';
 
 type Side = 'left' | 'right' | 'both';
@@ -49,6 +49,8 @@ export class RouteShielding {
   protected readonly crossZones = signal<string[]>([]);
   /** The tracks of the group being edited. Empty: the ones selected in KiCad. */
   protected readonly tracks = signal<string[]>([]);
+  /** Those of them that the route got since it was shielded. */
+  protected readonly added = signal<string[]>([]);
   protected readonly session: ViaSession<Options> = new ViaSession('route-shielding', {
     read: () => ({
       pitch: this.pitch(), offset: this.offset(), side: this.side(), crossZones: this.crossZones(),
@@ -79,8 +81,28 @@ export class RouteShielding {
 
   constructor() {
     effect(() => {
-      if (!this.session.editing()) this.tracks.set([]);
+      const group = this.session.editing();
+      this.added.set([]);
+      if (group) void untracked(() => this.addNew(group));
+      else this.tracks.set([]);
     });
+  }
+
+  private async addNew({ id }: ViaGroup): Promise<void> {
+    const found = await this.session.bridge.call<string[]>(this.session.toolId, 'added_tracks', { group_id: id }).catch(() => []);
+    if (!found?.length || this.session.editing()?.id !== id || !this.tracks().length) return;
+    this.added.set(found);
+    this.tracks.update((tracks) => [...tracks, ...found]);
+  }
+
+  protected leaveOut(): void {
+    this.tracks.update((tracks) => tracks.filter((id) => !this.added().includes(id)));
+    this.added.set([]);
+  }
+
+  protected useSelected(): void {
+    this.tracks.set([]);
+    this.added.set([]);
   }
 
   protected place(): void {

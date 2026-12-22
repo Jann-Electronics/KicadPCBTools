@@ -1,6 +1,7 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 
 import { Bridge, messageOf } from '../../core/bridge';
+import { boardChange } from '../../core/job';
 import { stepsOf } from './artwork';
 import { follow as placeOf, Pose, resolve, Text } from './design';
 import { Drawing, Part } from './drawing';
@@ -228,6 +229,7 @@ export class Sync {
     for (const [key, { id }] of this.bound()) this.former.set(id, key);
     this.isBehind = true;
     await this.follow();
+    boardChange.set({ tool: ID });
   }
 
   private async follow(): Promise<void> {

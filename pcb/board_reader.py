@@ -4,6 +4,8 @@ Most work is done on the protobuf messages: some kipy wrappers drop data the
 plugin needs (get_pad_shapes_as_polygons skips pads without a shape, so its
 list no longer matches the pads it was given).
 """
+from functools import lru_cache
+
 import shapely
 from shapely.geometry import LineString, MultiLineString, Polygon
 from shapely.geometry.base import BaseGeometry
@@ -11,7 +13,7 @@ from shapely.geometry.base import BaseGeometry
 from kipy.proto.board import board_commands_pb2, board_types_pb2
 from kipy.proto.board.board_types_pb2 import BoardLayer, ZoneType
 from kipy.proto.common.commands import base_commands_pb2
-from kipy.proto.common.types import KiCadObjectType
+from kipy.proto.common.types import KiCadObjectType, PolySet
 from kipy.proto.common.types.base_types_pb2 import GraphicFillType
 
 from .footprints import read_footprints, read_groups
@@ -68,6 +70,12 @@ def polyset_area(polyset) -> BaseGeometry:
     if not parts:
         return Polygon()
     return parts[0] if len(parts) == 1 else areas_only(shapely.union_all(parts))
+
+
+@lru_cache(maxsize=64)
+def fill_area(shapes: bytes) -> BaseGeometry:
+    """A PolySet as bytes. Kept for what is read again on each return to the window: a large fill takes seconds."""
+    return polyset_area(PolySet.FromString(shapes))
 
 
 def polyset_rings(polyset) -> list[list[XY]]:
@@ -211,6 +219,18 @@ class BoardReader:
         self.read_selection(snapshot)
         return snapshot
 
+    def read_copper(self, rules: DesignRules) -> BoardSnapshot:
+        """Only the zones, the tracks, the vias and the groups: what tells if the vias still connect something."""
+        board = self.board
+        snapshot = BoardSnapshot(rules=rules)
+        zones = [z.proto for z in board.get_zones()] + footprint_items(read_footprints(board))["Zone"]
+        for zone in zones:
+            if zone.type != ZoneType.ZT_RULE_AREA:
+                self._add_zone(snapshot, zone)
+        self._add_tracks(snapshot, board.get_tracks())
+        self._add_vias(snapshot, board.get_vias())
+        return snapshot
+
     def read_selection(self, snapshot: BoardSnapshot) -> None:
         """Marks the tracks and zones selected now."""
         selected = {item.id.value for item in self.board.get_selection(TRACK_TYPES + ZONE_TYPES)}
@@ -252,7 +272,7 @@ class BoardReader:
             net=net,
             layers=layers,
             outline=polyset_area(zone.outline),
-            fills={e.layer: polyset_area(e.shapes) for e in zone.filled_polygons if is_copper(e.layer)},
+            fills={e.layer: fill_area(e.shapes.SerializeToString()) for e in zone.filled_polygons if is_copper(e.layer)},
             clearance=max(local, self._clearance_of_net(net)),
             thermal_gap=_distance(settings.connection.thermal_spokes.gap),
             name=zone.name,

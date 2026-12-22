@@ -5,7 +5,9 @@ From the plugin folder, with any Python that has shapely (the plugin's venv has 
     python -m unittest tests.test_route_shielding
 """
 import math
+import tempfile
 import unittest
+from unittest import mock
 
 from shapely.geometry import LineString, Point, Polygon
 
@@ -13,9 +15,12 @@ from pcb.geometry import board_area, dist_point_arc, mm_to_nm
 from pcb.placement import build_obstacles, check_board_minimums, fit_default_via_to_board, via_rules
 from pcb.snapshot import BoardSnapshot, PadData, TrackData, ViaData, ZoneData
 from pcb.types import DesignRules
+from tools.route_shielding.placed import Placed, bare_length, moved_by_hand, places_now, read_placed, save_placed
 from tools.route_shielding.placement import plan_vias
 from tools.route_shielding.route import PathPiece, build_chains, iter_shielding_points
+from tools.route_shielding.tool import RouteShieldingTool
 from tools.route_shielding.types import ShieldingOptions, Side
+from tools.via_review import find_loose, find_off_track
 
 MM = 1_000_000
 # Via radius 0.225 + gap 0.5 + half track width 0.1
@@ -104,6 +109,142 @@ def mm_positions(plan):
 
 def ys(plan):
     return {y for _, y in mm_positions(plan)}
+
+
+class Review(unittest.TestCase):
+    """What tells that a shield is no longer right."""
+
+    def shielded(self, build):
+        """The board of 'build' with the vias of its shield, as they are placed."""
+        plan = run(build())
+        self.assertGreater(plan.result.placed, 5)
+        return [ViaData(str(i), p, mm_to_nm(0.45), mm_to_nm(0.2), "GND", 0) for i, p in enumerate(plan.positions)]
+
+    def off(self, board, vias, tracks=()):
+        return len(find_off_track(board.snapshot, vias, list(tracks), mm_to_nm(0.5)))
+
+    def test_a_shield_as_it_was_placed_is_right(self):
+        def bent():
+            return (Board().track((0, 0), (10, 0)).track((10, 0), (15, 5), width=0.4).track((15, 5), (15, 12))
+                    .arc((15, 12), (18, 15), (21, 12)))
+        self.assertEqual(self.off(bent(), self.shielded(bent)), 0)
+
+    def test_it_notices_a_track_that_moved_or_changed_its_width(self):
+        vias = self.shielded(lambda: Board().track((0, 0), (10, 0)))
+        self.assertEqual(self.off(Board().track((0, 0.05), (10, 0.05)), vias), len(vias))
+        self.assertEqual(self.off(Board().track((0, 0), (10, 0), width=0.3), vias), len(vias))
+        self.assertEqual(self.off(Board(), vias), len(vias))
+        self.assertEqual(self.off(Board().track((0, 0), (5, 0)), vias), sum(x > 5 * MM for via in vias for x in via.position[:1]))
+
+    def test_tracks_of_the_net_of_the_vias_count_only_if_they_were_shielded(self):
+        vias = self.shielded(lambda: Board().track((0, 0), (10, 0)))
+        board = Board().track((0, 0), (10, 0), net="GND")
+        board.snapshot.tracks[0].id = "t"
+        self.assertEqual(self.off(board, vias), len(vias))
+        self.assertEqual(self.off(board, vias, ["t"]), 0)
+
+    def test_it_counts_the_vias_that_do_not_join_two_layers(self):
+        vias = [ViaData(str(x), P(x, 0), mm_to_nm(0.45), mm_to_nm(0.2), "GND", 0) for x in (1, 11)]
+        board = Board().zone(0, -5, 20, 5, 1, net="GND").zone(0, -5, 10, 5, 2, net="GND")
+        self.assertEqual(find_loose(board.snapshot, vias, frozenset()), (["11"], []))
+        board.snapshot.zones[0].id = "one"
+        self.assertEqual(find_loose(board.snapshot, vias, frozenset({"one"})), ([], []))
+        board.track((11, 0), (12, 0), net="GND")
+        board.snapshot.tracks[0].layer = 2
+        self.assertEqual(find_loose(board.snapshot, vias, frozenset()), ([], []))
+        board.snapshot.zones[0].fills = {}
+        self.assertEqual(find_loose(board.snapshot, vias, frozenset()), ([], ["1", "11"]))
+
+    def test_it_knows_who_moved_when_the_board_is_turned_or_flipped(self):
+        vias = self.shielded(lambda: Board().track((0, 0), (10, 0)).track((10, 0), (15, 5)))
+        placed = Placed({via.id: via.position for via in vias}, ["SIG"])
+        for flip in (1, -1):
+            turn = complex(math.cos(0.7), math.sin(0.7))
+            for via in vias:
+                x, y = placed.places[via.id]
+                z = complex(x * flip, y) * turn + complex(3 * MM, -MM)
+                via.position = round(z.real), round(z.imag)
+            self.assertEqual(moved_by_hand(placed, places_now(placed.places, vias), vias), set())
+            x, y = vias[4].position
+            vias[4].position = x + mm_to_nm(0.2), y
+            now = places_now(placed.places, vias)
+            self.assertEqual(moved_by_hand(placed, now, vias), {"4"})
+            self.assertLess(math.dist(now["4"], (x, y)), 1000)
+
+    def test_it_measures_what_has_no_vias_beside_it(self):
+        def bent():
+            return Board().track((0, 0), (10, 0)).track((10, 0), (15, 5), width=0.4).arc((15, 5), (17, 10), (15, 15))
+        points = [via.position for via in self.shielded(bent)]
+        gap = mm_to_nm(0.725)
+        self.assertLess(bare_length(bent().snapshot.tracks, points, gap, MM), 0.5)
+        longer = bent().track((0, 0), (-5, 0)).snapshot.tracks
+        self.assertAlmostEqual(bare_length(longer, points, gap, MM), 4.4, delta=0.1)
+        self.assertEqual(bare_length(Board().track((0, 0), (5, 0)).snapshot.tracks, [], gap, MM), 5)
+
+    def test_what_is_kept_can_be_read_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(read_placed(folder), {})
+            a, b = Placed({"v": (1, -2), "w": None}, ["SIG"], ["t"], 1.5), Placed({}, [])
+            save_placed(folder, {"a": a})
+            save_placed(folder, {"b": b})
+            self.assertEqual(read_placed(folder), {"a": a, "b": b})
+
+
+class ReviewOfOldGroups(unittest.TestCase):
+    """The ones made before their places were kept."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        self.board = Board().track((0, 0), (10, 0))
+        plan = run(self.board)
+        self.vias = [ViaData(str(i), p, mm_to_nm(0.45), mm_to_nm(0.2), "GND", 0) for i, p in enumerate(plan.positions)]
+        self.board.snapshot.vias = self.vias
+        self.track, = self.board.snapshot.tracks
+        self.track.id = "t"
+        self.tool = RouteShieldingTool(mock.Mock())
+        self.options = {"tracks": ["t"], "offset": 0.5, "pitch": 1.0}
+
+    def review(self):
+        row = {"id": "g", "marks": {}}
+        self.tool._review_route(row, self.board.snapshot, self.vias, self.options, self.folder)
+        return row
+
+    def remember(self, accept):
+        groups = {"g": (self.vias, self.options)}
+        with mock.patch.object(self.tool, "_read_groups", lambda ids: (self.board.snapshot, self.folder, read_placed(self.folder), groups)):
+            self.tool.remember(["g"], accept)
+
+    def move(self, via, mm):
+        via.position = via.position[0], via.position[1] + mm_to_nm(mm)
+
+    def test_a_right_one_is_remembered_and_then_who_moved_is_known(self):
+        self.assertTrue(self.review()["unsaved"])
+        self.remember(False)
+        self.assertFalse(self.review()["unsaved"])
+        self.move(self.vias[3], 0.3)
+        self.assertEqual(self.review()["off"], 0)
+        self.track.width += mm_to_nm(0.1)
+        self.assertEqual(self.review()["off"], len(self.vias) - 1)
+
+    def test_a_wrong_one_keeps_warning_until_it_is_accepted(self):
+        self.move(self.vias[3], 0.3)
+        self.remember(False)
+        first = self.review()
+        self.assertEqual(first["off"], 1)
+        self.move(self.vias[3], 0.1)
+        self.assertNotEqual(self.review()["marks"]["off"], first["marks"]["off"])
+        self.remember(True)
+        self.move(self.vias[3], 0.1)
+        self.assertEqual(self.review()["off"], 0)
+
+    def test_what_has_no_vias_is_said_from_the_start(self):
+        self.board.track((10, 0), (20, 0))
+        self.remember(False)
+        row = self.review()
+        self.assertTrue(row["partial"])
+        self.assertAlmostEqual(row["bare"], 9.4, delta=0.2)
 
 
 class SidesAndPitch(unittest.TestCase):

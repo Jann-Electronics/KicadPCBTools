@@ -62,7 +62,8 @@ In Angular:
 1. Create `ui/src/app/tools/<id>/` with the screen, inside `<app-tool-page>`, and the drawing for the home page.
 2. Call the commands with `Bridge.call(id, command, arguments)`.
 3. Add the entry to `TOOLS` in `ui/src/app/core/tools.ts`, with the same `id`.
-4. Build.
+4. If what the tool makes can stop being right when the board changes, give that entry a `review`, and the home page will say it.
+5. Build.
 
 ## Tests
 

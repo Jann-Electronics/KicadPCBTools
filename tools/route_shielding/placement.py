@@ -6,12 +6,13 @@ import shapely
 from shapely.geometry import LineString, MultiLineString, Point
 
 from pcb.geometry import XY, board_area, flatten_arc, mm_to_nm, nm_to_mm
-from pcb.obstacles import CircleObstacle, ObstacleIndex, ShapeObstacle
+from pcb.obstacles import CircleObstacle, ObstacleIndex
 from pcb.placement import (
     PROGRESS_EVERY, ProgressCallback, build_obstacles, build_zone_obstacles, check_board_minimums, check_spacing,
-    existing_vias, track_obstacle, via_rules,
+    existing_vias, via_rules,
 )
 from pcb.snapshot import BoardSnapshot, TrackData
+from tools.via_review import own_copper
 from tools.via_skips import Skip
 
 from .route import ROUNDING_NM, PathPiece, build_chains, iter_shielding_points
@@ -90,20 +91,6 @@ def _between(x: int, y: int, one: MultiLineString, other: MultiLineString) -> bo
     return (ax - x) * (bx - x) + (ay - y) * (by - y) < 0
 
 
-def _own_copper(snapshot: BoardSnapshot, net_name: str, reach: int) -> list[ObstacleIndex]:
-    """For each layer, where a via touches the zones or the tracks of its net."""
-    layers: dict[int, ObstacleIndex] = {}
-    for zone in snapshot.zones:
-        if zone.net == net_name:
-            for layer, fill in zone.fills.items():
-                if not fill.is_empty:
-                    layers.setdefault(layer, ObstacleIndex()).add(ShapeObstacle(fill, reach))
-    for track in snapshot.tracks:
-        if track.net == net_name:
-            layers.setdefault(track.layer, ObstacleIndex()).add(track_obstacle(track, track.width // 2 + reach))
-    return list(layers.values())
-
-
 def plan_vias(snapshot: BoardSnapshot, options: ShieldingOptions,
               progress: ProgressCallback | None = None) -> Plan:
     options.validate()
@@ -130,7 +117,7 @@ def plan_vias(snapshot: BoardSnapshot, options: ShieldingOptions,
                                 frozenset(t.net for t in tracks))
     existing, new = existing_vias(snapshot, rules, options.net_name, pitch_nm // 2), ObstacleIndex()
     other_zones = build_zone_obstacles(snapshot, rules, options.net_name, extra)
-    own_copper = _own_copper(snapshot, options.net_name, rules.radius // 2)
+    own_layers = own_copper(snapshot, options.net_name, rules.radius // 2)
     outline = board_area(snapshot.edges)
     if outline is not None:
         shapely.prepare(outline)
@@ -173,7 +160,7 @@ def plan_vias(snapshot: BoardSnapshot, options: ShieldingOptions,
                         reasons[found.value] += 1
                         continue
                     positions.append((x, y))
-                    result.loose += sum(copper.collides(x, y) for copper in own_copper) < 2
+                    result.loose += sum(copper.collides(x, y) for copper in own_layers) < 2
                     new.add(CircleObstacle(x, y, rules.via_to_via - 2 * ROUNDING_NM))
     result.placed, result.skipped = len(positions), reasons.total()
     result.reasons, result.blocked, result.crossed = dict(reasons), dict(blocked), dict(crossed)

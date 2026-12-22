@@ -1,7 +1,12 @@
 from pcb.footprints import read_footprints
 from pcb.outline import bounds_mm, read_edges
 
+from .project_file import file_problem
 from .tool import Tool, command, poll
+
+
+# Boards whose ignored warnings are remembered.
+BOARDS_KEPT = 50
 
 
 class AppTool(Tool):
@@ -34,6 +39,23 @@ class AppTool(Tool):
             "project": board.document.project.path,
             "kicad": self.host.poll_kicad.get_version().full_version,
         }
+
+    @poll
+    def file_problem(self) -> str:
+        """All the tools keep their data in the same file, so it is said once."""
+        return file_problem(self.host.get_poll_board().document.project.path)
+
+    @command
+    def ignored(self, board: str) -> list[str]:
+        """The warnings of that board the user does not want to see. 'board' and what they say are of the interface."""
+        return self.host.settings["ignored"].get(board, [])
+
+    @command
+    def set_ignored(self, board: str, warnings: list[str]) -> None:
+        kept = {k: v for k, v in self.host.settings["ignored"].items() if k != board}
+        if warnings:
+            kept[board] = warnings
+        self.host.settings.update(ignored=dict(list(kept.items())[-BOARDS_KEPT:]))
 
     @command
     def board_details(self) -> dict:

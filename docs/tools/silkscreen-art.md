@@ -48,7 +48,7 @@ Front and Back choose the side you look at. F moves what is selected to the othe
 
 The drawing is cut around pads and exposed copper (vias without solder mask and other openings in the mask), and around the silkscreen of the components with its references. It is also cut at the edge of the board, cutouts included: what is outside looks faint in the editor and does not reach KiCad. Each one can be turned off, and you choose the space left around all of them. So is the silkscreen drawn on the board, outside the components. Other drawings placed with this tool are not cut around: the editor only warns. You see the cut while you draw. It is on for new drawings, 0.2 mm; your last choice is used for the next ones, and each drawing keeps its own.
 
-If you move a component, or the drawing in KiCad, the cut stays where it was. The editor looks for this each time it reads the board: the list marks those drawings with Old cut, and Cut again cuts them all around what is there now, as one Ctrl+Z in KiCad. It only knows while Silkscreen Art is open, so open it before you export if you moved something.
+If you move a component, or the drawing in KiCad, the cut stays where it was. The editor looks for this each time it reads the board: the list marks those drawings with Old cut, and Cut again cuts them all around what is there now, as one Ctrl+Z in KiCad. The home page and Project Exporter say it too, without opening Silkscreen Art.
 
 ## Warnings
 

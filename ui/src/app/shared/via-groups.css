@@ -7,3 +7,4 @@ li.selected { background: var(--accent-soft); }
 .name { flex: 1; display: flex; flex-wrap: wrap; column-gap: 8px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .name strong { font-weight: 600; overflow-wrap: anywhere; }
 .name small { flex-basis: 100%; color: var(--muted); }
+.name .warn { color: var(--warn); }

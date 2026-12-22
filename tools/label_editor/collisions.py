@@ -1,4 +1,6 @@
 """What a label runs into on the board: pads, other silkscreen and the board's edge."""
+from zlib import crc32
+
 import shapely
 from kipy.proto.board.board_types_pb2 import BoardText
 from shapely.affinity import translate
@@ -51,22 +53,22 @@ class Obstacles:
             return art, bool(found)
         return printable(inside), True
 
-    def is_outdated(self, art: list, origin: list[float], back: bool, cut: dict, uid: str) -> bool:
+    def outdated_mark(self, art: list, origin: list[float], back: bool, cut: dict, uid: str) -> str:
         """
-        Whether what is printed of that label is not cut as it would be now: something came closer, or left a hole.
+        '' if what is printed of that label is cut as it would be now. If something came closer or left a hole, a mark
+        that changes with the cut it would have.
         'art' is the whole label, or empty if its letters cannot be drawn again here: then a hole is not looked for.
         """
         tree, owners = self._side(back)
         printed = [shape for (kind, own, _), shape in zip(owners, tree.geometries) if kind == LABEL and own == uid]
         if not printed:
-            return False
+            return ""
         slack = SLACK_MM + SLACK_SHARE * cut["clearance"]
         left, _ = self.cut(printed, [0, 0], back, {**cut, "clearance": max(0, cut["clearance"] - slack)})
-        if shapely.area(printed).sum() - shapely.area(left).sum() > SMALLEST_MM2:
-            return True
         wanted = [translate(piece, *origin) for piece in self.cut(art, origin, back, cut)[0]]
         missing = shapely.difference(shapely.union_all(wanted), shapely.union_all(printed))
-        return missing.buffer(-slack).area > SMALLEST_MM2
+        is_closer = shapely.area(printed).sum() - shapely.area(left).sum() > SMALLEST_MM2
+        return _mark([*left, *wanted]) if is_closer or missing.buffer(-slack).area > SMALLEST_MM2 else ""
 
     def component_silk(self, back: bool) -> list[Opening]:
         return self._silk_of(SILK, back)
@@ -112,18 +114,19 @@ class Obstacles:
         }
 
     def overlaps(self) -> list[list[str]]:
-        """The ids of each two labels that print one over the other."""
-        found = set()
+        """The ids of each two labels that print one over the other, and a mark that changes with what they share."""
+        found: dict[tuple, list] = {}
         for back in (False, True):
             tree, owners = self._side(back)
             mine = [i for i, (kind, *_) in enumerate(owners) if kind == LABEL]
             shapes = tree.geometries[mine]
             for i, other in tree.query(shapes, predicate="intersects").T:
                 pair = owners[mine[i]][1], owners[other][1]
-                if owners[other][0] == LABEL and pair[0] < pair[1] and pair not in found:
-                    if shapes[i].intersection(tree.geometries[other]).area > SMALLEST_LABEL_MM2:
-                        found.add(pair)
-        return sorted(map(list, found))
+                if owners[other][0] == LABEL and pair[0] < pair[1]:
+                    shared = shapes[i].intersection(tree.geometries[other])
+                    if shared.area > SMALLEST_LABEL_MM2:
+                        found.setdefault(pair, []).append(shared)
+        return [[*pair, _mark(found[pair])] for pair in sorted(found)]
 
     def _read_side(self, back: bool) -> tuple:
         shapes, owners = [], []
@@ -156,6 +159,11 @@ def _reference(footprint) -> str:
 
 def _ink(item, drawn) -> BaseGeometry | None:
     return letters_area(drawn) if isinstance(item, BoardText) else copper_geometry(item.shape)
+
+
+def _mark(shapes: list) -> str:
+    merged = shapely.normalize(shapely.set_precision(shapely.union_all(shapes), 0.01))
+    return format(crc32(merged.wkb), "x")
 
 
 def _areas(shape: BaseGeometry) -> BaseGeometry:

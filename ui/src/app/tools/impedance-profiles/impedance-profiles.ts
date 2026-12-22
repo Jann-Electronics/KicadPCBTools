@@ -11,31 +11,15 @@ import { Segmented } from '../../shared/segmented';
 import { ToolPage } from '../../shared/tool-page';
 import { CrossSection } from './cross-section';
 import { FieldSolver, GAPS, keyOf, Result } from './field-solver';
+import { changesFor, classClearance, clearanceFor, differs, layerOf, nearly, NetClass, queryKey, same, Tracks, widthField } from './net-class';
 import { copperLayers, Cut, cutOf, isComplete, Layer, Line, lineOn, maskOver, Profile, references, topWidth } from './profile';
 import { applyLabel, boardStatus, countTracks, defaultName, nameOf } from './wording';
-
-type ValueName = 'trackWidth' | 'pairWidth' | 'pairGap' | 'clearance';
-
-/** A null value is inherited from Default. */
-type NetClass = { name: string } & Record<ValueName, number | null>;
 
 interface State {
   /** Project folder, or '' if the board has not been saved. */
   folder: string;
   stackup: Layer[];
   classes: NetClass[];
-}
-
-/** Routed tracks of the class with the same dimensions on one layer, in mm. Without 'gap' they do not run next to the other one of the pair. */
-interface Tracks {
-  layer: string;
-  width: number;
-  gap: number | null;
-  count: number;
-  length: number;
-  /** Locked, or in a length tuning pattern, or paired with one that is. */
-  locked: number;
-  tuned: number;
 }
 
 interface Checks {
@@ -114,6 +98,7 @@ export class ImpedanceProfiles {
   protected readonly profile = computed(
     () => this.profiles().find((p) => p.id === this.selectedId()) ?? this.profiles().at(0) ?? null,
   );
+  private readonly setup = computed(() => ({ stackup: this.stackup(), classes: this.classes() }));
   private readonly copper = computed(() => copperLayers(this.stackup()));
   /** Layer being looked at. Which one feeds the net class is chosen apart, so looking changes nothing. */
   private readonly viewed = linkedSignal({ source: () => this.profile()?.id, computation: () => '' });
@@ -684,14 +669,11 @@ export class ImpedanceProfiles {
   }
 
   private classClearance(profile: Profile): number {
-    const find = (name: string) => this.classes().find((c) => c.name === name)?.clearance;
-    return find(profile.netClass) ?? find('Default') ?? 0.2;
+    return classClearance(profile, this.classes());
   }
 
-  /** The clearance the class will end up with: its own, or the one the profile sets. */
   private clearanceFor(profile: Profile): number {
-    const own = profile.coplanar && profile.setClearance ? profile.lines[this.layerOf(profile)?.id ?? '']?.ground : null;
-    return own ?? this.classClearance(profile);
+    return clearanceFor(profile, this.setup());
   }
 
   /** Only for the warnings: if they cannot be read, there are none. */
@@ -735,18 +717,12 @@ export class ImpedanceProfiles {
     }
   }
 
-  /** Whether the profile gives other dimensions to these tracks. */
-  private differs(profile: Profile, { layer, width, gap }: Tracks): boolean {
-    if (!this.copper().some((l) => l.id === layer)) return false;
-    const line = lineOn(profile, layer, this.stackup());
-    return line.used && !(same(line.width, width) && nearly(gap ? line.gap : 0, gap ?? 0));
+  private differs(profile: Profile, tracks: Tracks): boolean {
+    return differs(profile, tracks, this.stackup());
   }
 
-  /** The layer whose values go to the class: the chosen one if the profile uses it, or else the first it uses. */
   private layerOf(profile: Profile | null): Layer | null {
-    const used = profile ? this.copper().filter((l) => lineOn(profile, l.id, this.stackup()).used) : [];
-    const candidates = used.length ? used : this.copper();
-    return candidates.find((l) => l.id === profile?.layer) ?? candidates.at(0) ?? null;
+    return layerOf(profile, this.stackup());
   }
 
   private errorOf(found: Case | null): string {
@@ -759,21 +735,7 @@ export class ImpedanceProfiles {
   }
 
   private changesFor(profile: Profile, target: NetClass | null) {
-    const layer = this.layerOf(profile);
-    if (!layer) return [];
-    const line = lineOn(profile, layer.id, this.stackup());
-    const base = this.classes().find((c) => c.name === 'Default');
-    const change = (name: ValueName, label: string, after: number) => {
-      const own = target?.[name] ?? null;
-      const now = own ?? base?.[name] ?? null;
-      return { name, label, after, now, inherited: own === null, same: now !== null && same(now, after) };
-    };
-    const changes =
-      profile.type === 'pair'
-        ? [change('pairWidth', 'Pair width', line.width), change('pairGap', 'Pair gap', line.gap)]
-        : [change('trackWidth', 'Track width', line.width)];
-    if (profile.coplanar && profile.setClearance) changes.push(change('clearance', 'Clearance', line.ground ?? this.clearanceFor(profile)));
-    return changes;
+    return changesFor(profile, target, this.setup());
   }
 
   private async save(folder: string, text: string): Promise<void> {
@@ -787,25 +749,6 @@ export class ImpedanceProfiles {
   }
 }
 
-/** KiCad stores nanometers: less than that is not a difference. */
-function same(a: number, b: number): boolean {
-  return Math.abs(a - b) < 1e-6;
-}
-
-/** The track gap is read to the micron. */
-function nearly(a: number, b: number): boolean {
-  return Math.abs(a - b) < 6e-4;
-}
-
 function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
-}
-
-function widthField(profile: Profile | null): 'pairWidth' | 'trackWidth' {
-  return profile?.type === 'pair' ? 'pairWidth' : 'trackWidth';
-}
-
-/** The tracks depend on the class and on whether they are read as pairs. */
-function queryKey(profile: Profile): string {
-  return `${widthField(profile)} ${profile.netClass}`;
 }

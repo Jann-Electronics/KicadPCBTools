@@ -1,14 +1,11 @@
 """Where the routed tracks of a class have no copper on their reference plane."""
-from functools import lru_cache
-
 import shapely
 from kipy.board_types import ArcTrack
 from kipy.proto.board.board_types_pb2 import BoardLayer, ZoneType
-from kipy.proto.common.types import PolySet
 from shapely.geometry import LineString, Polygon
 from shapely.geometry.base import BaseGeometry
 
-from pcb.board_reader import polyset_area
+from pcb.board_reader import fill_area
 from pcb.geometry import flatten_arc, mm_to_nm
 
 from .tracks import tracks_of_class, xy
@@ -47,14 +44,8 @@ def _read_planes(board, layers: set[int]) -> dict[int, BaseGeometry]:
         if zone.proto.type != ZoneType.ZT_COPPER or not zone.proto.copper_settings.net.name:
             continue
         for layer in layers.intersection(zone.proto.layers):
-            fills.setdefault(layer, []).extend(_fill_area(f.shapes.SerializeToString()) for f in zone.proto.filled_polygons if f.layer == layer)
+            fills.setdefault(layer, []).extend(fill_area(f.shapes.SerializeToString()) for f in zone.proto.filled_polygons if f.layer == layer)
     return {layer: _without_small_holes(shapely.union_all(own)) for layer, own in fills.items()}
-
-
-@lru_cache(maxsize=64)
-def _fill_area(shapes: bytes) -> BaseGeometry:
-    """Kept because it is read again on each return to the window, and a large fill takes seconds."""
-    return polyset_area(PolySet.FromString(shapes))
 
 
 def _without_small_holes(area: BaseGeometry) -> BaseGeometry:

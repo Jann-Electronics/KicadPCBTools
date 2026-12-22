@@ -5,12 +5,14 @@ import { RouterLink } from '@angular/router';
 import { Bridge, messageOf } from '../../core/bridge';
 import { Job, Outcome } from '../../core/job';
 import { boardLoader } from '../../core/loader';
+import { Warnings } from '../../core/warnings';
 import { elementWidth } from '../../shared/element-size';
 import { Glyph } from '../../shared/glyph';
 import { JobStatus } from '../../shared/job-status';
 import { Option, Segmented } from '../../shared/segmented';
 import { Resizer } from '../../shared/resizer';
 import { ToolPage } from '../../shared/tool-page';
+import { WarningList } from '../../shared/warning-list';
 import { Menu } from './menu';
 import { OutputOptions } from './output-options';
 import {
@@ -58,7 +60,7 @@ const SAVE_MS = 300;
 
 @Component({
   selector: 'app-project-exporter',
-  imports: [Glyph, JobStatus, Menu, NgTemplateOutlet, OutputOptions, Resizer, RouterLink, Segmented, TableOutput, ToolPage],
+  imports: [Glyph, JobStatus, Menu, NgTemplateOutlet, OutputOptions, Resizer, RouterLink, Segmented, TableOutput, ToolPage, WarningList],
   templateUrl: './project-exporter.html',
   styleUrl: './project-exporter.css',
 })
@@ -68,6 +70,9 @@ export class ProjectExporter {
     { value: 'xlsx', label: 'XLSX' },
     { value: 'txt', label: 'TXT' },
   ];
+  private readonly warnings = inject(Warnings);
+  /** The files show what is wrong on the board. Those of this tool are beside each output. */
+  protected readonly others = computed(() => this.warnings.all().filter(({ tool }) => tool !== ID));
   protected readonly kinds = KINDS;
   protected readonly backGlyph = 'M15 6l-6 6 6 6';
 

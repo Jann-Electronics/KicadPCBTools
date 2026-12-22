@@ -6,6 +6,7 @@ import { Board, onBoard } from '../core/board';
 import { Bridge } from '../core/bridge';
 import { Theme, ThemeMode } from '../core/theme';
 import { TOOLS } from '../core/tools';
+import { Warnings } from '../core/warnings';
 import { ImportProject } from './import-project';
 
 interface Details {
@@ -23,6 +24,7 @@ interface Details {
 export class Home {
   protected readonly tools = TOOLS;
   protected readonly board = inject(Board);
+  protected readonly warnings = inject(Warnings);
   protected readonly theme = inject(Theme);
   protected readonly details = signal('');
   protected readonly importing = signal(false);

@@ -30,15 +30,32 @@
   <app-import-project (closed)="importing.set(false)" />
 }
 
+@if (warnings.fileProblem(); as problem) {
+  <p class="problem" role="alert">No tool can use what it saved in this project. {{ problem }}</p>
+}
+
 <nav class="panel" aria-label="Tools">
   <span class="hole"></span><span class="hole"></span><span class="hole"></span><span class="hole"></span>
   <div class="boards">
     @for (tool of tools; track tool.id) {
-      <a class="board" [routerLink]="tool.id">
+      <div class="board">
         <span class="art" aria-hidden="true"><ng-container [ngComponentOutlet]="tool.art" /></span>
-        <span class="name">{{ tool.name }}</span>
+        <a class="name" [routerLink]="tool.id">{{ tool.name }}</a>
         <span class="description">{{ tool.description }}</span>
-      </a>
+        @if (warnings.of(tool.id); as own) {
+          @if (own.length) {
+            <b class="badge" aria-hidden="true">{{ own.length }}</b>
+            <ul class="warnings">
+              @for (warning of own; track warning.key) {
+                <li>
+                  {{ warning.text }}
+                  <button type="button" title="Hides it until it changes" [attr.aria-label]="'Ignore: ' + warning.text" (click)="warnings.ignore(warning)">Ignore</button>
+                </li>
+              }
+            </ul>
+          }
+        }
+      </div>
     }
   </div>
 </nav>
@@ -46,5 +63,8 @@
 @if (board.info(); as info) {
   <footer class="hint">
     <p>Connected to KiCad {{ info.kicad }}</p>
+    @if (warnings.ignored(); as count) {
+      <button type="button" class="btn small" (click)="warnings.showIgnored()">Show {{ count }} ignored {{ count === 1 ? 'warning' : 'warnings' }}</button>
+    }
   </footer>
 }

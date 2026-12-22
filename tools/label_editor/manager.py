@@ -48,11 +48,17 @@ class LabelManager:
             "exposed": {side: exposed.draw(obstacles.openings[back]) for side, back in SIDES},
             "componentSilk": {side: exposed.draw(obstacles.component_silk(back)) for side, back in SIDES},
             "looseSilk": {side: exposed.draw(obstacles.loose_silk(back)) for side, back in SIDES},
-            "overlaps": obstacles.overlaps(),
+            "overlaps": [pair for *pair, _ in obstacles.overlaps()],
             "outline": svg_path(edges),
             "area": "" if obstacles.area is None else lettering.svg_path(exposed.seen(obstacles.area, False)),
             "bounds": bounds_mm(edges),
         }
+
+    def read_placed(self) -> dict:
+        """Only the drawings of this tool, to look for those that are wrong. It leaves the board read for 'outdated'."""
+        footprints, *_, self._obstacles = self._read(self._get_board())
+        placed = [(fp.id.value, label.read(fp)) for fp in footprints]
+        return {"labels": [{"id": uid, "label": own} for uid, own in placed if own], "overlaps": self._obstacles.overlaps()}
 
     def measure(self, texts: list[dict]) -> list[dict]:
         return [
@@ -78,10 +84,10 @@ class LabelManager:
             })
         return _join(found)
 
-    def outdated(self, drawings: list[dict]) -> list[str]:
+    def outdated(self, drawings: list[dict]) -> dict[str, str]:
         """
-        The ids of the drawings that are not cut as they would be now, as of the last read_drawing. See 'save' for them:
-        'replace' has the id of each one.
+        The drawings that are not cut as they would be now, as of the last read_drawing, each id with a mark that changes
+        with the cut. See 'save' for them: 'replace' has the id of each one.
         """
         if self._obstacles is None:
             self.read_drawing()
@@ -89,10 +95,11 @@ class LabelManager:
         # Another font takes the place of one that is missing, and the letters would always be different.
         is_known = [all(not s["font"] or s["font"] in fonts for s in d["steps"] if s["kind"] == "text") for d in drawings]
         arts = self._compose(self._get_board(), drawings)
-        return [
-            d["replace"] for d, art, known in zip(drawings, arts, is_known)
-            if self._obstacles.is_outdated(art if known else [], d["origin"], d["back"], check_cut(d["cut"]), d["replace"])
-        ]
+        marks = {
+            d["replace"]: self._obstacles.outdated_mark(art if known else [], d["origin"], d["back"], check_cut(d["cut"]), d["replace"])
+            for d, art, known in zip(drawings, arts, is_known)
+        }
+        return {uid: mark for uid, mark in marks.items() if mark}
 
     @staticmethod
     def _compose(board, drawings: list[dict]) -> list[list]:

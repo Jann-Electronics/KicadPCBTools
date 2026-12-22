@@ -27,6 +27,8 @@ class LabelEditorTool(Tool):
     def __init__(self, host):
         super().__init__(host)
         self.manager = LabelManager(host.get_board)
+        # Apart, so that a review does not change what the editor has read.
+        self._reviewer = LabelManager(lambda: host.get_poll_board())
         self._copied_at: int | None = None
 
     @command
@@ -116,7 +118,16 @@ class LabelEditorTool(Tool):
 
     @command
     def outdated(self, drawings: list[dict]) -> list[str]:
-        return self.manager.outdated(drawings)
+        return list(self.manager.outdated(drawings))
+
+    @poll
+    def placed(self) -> dict:
+        return self._reviewer.read_placed()
+
+    @poll
+    def placed_outdated(self, drawings: list[dict]) -> dict[str, str]:
+        """As 'outdated', but with the board that 'placed' read."""
+        return self._reviewer.outdated(drawings)
 
     @command
     def write(self, path: str, drawings: list[dict], remove: list[str]) -> dict:

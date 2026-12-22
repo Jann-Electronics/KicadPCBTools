@@ -27,6 +27,10 @@ The vias are placed with the net you choose, whether it has zones there or not, 
 
 Placed vias go into a group. Edit loads its options and its tracks, whatever is selected in KiCad. To move the wall to another route, select it and press Use the tracks selected in KiCad. The options are kept in `pcb_tools.json`, next to the board. A group made before its options were kept only keeps its net and via size, and uses the selected tracks.
 
+If the track moves, gets another width or is routed somewhere else, the group says how many of its vias no longer keep their gap to it, here and on the home page. Edit the group and place it again. Vias that you move by hand do not count.
+
+If the route gets longer than what was shielded, the group says how many mm have no vias beside them. Edit includes the new tracks, and Leave them out takes them away again.
+
 ## Good to know
 
 - With both tracks of a differential pair selected, no via goes between them. The pair is known by the names of its nets, ending in `+` and `-`, or in `_P` and `_N`.

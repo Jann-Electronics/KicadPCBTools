@@ -1,10 +1,11 @@
-import { Component, effect, ElementRef, inject, input, linkedSignal, OnDestroy, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, effect, ElementRef, inject, input, linkedSignal, OnDestroy, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, NavigationStart, Router } from '@angular/router';
 
 import { onBoard } from '../core/board';
 import { messageOf } from '../core/bridge';
 import { Point } from '../core/geometry';
+import { GroupReview, viaFindings } from './via-review';
 import { ViaGroup, ViaSession } from './via-session';
 
 @Component({
@@ -16,6 +17,8 @@ export class ViaGroups implements OnDestroy {
   readonly session = input.required<ViaSession<any>>();
 
   protected readonly groups = signal<ViaGroup[] | null>(null);
+  /** What is wrong with each group, by its id. */
+  protected readonly problems = signal<Readonly<Record<string, string>>>({});
   protected readonly selected = signal('');
   protected readonly error = signal('');
   protected readonly busy = signal(false);
@@ -36,6 +39,11 @@ export class ViaGroups implements OnDestroy {
       wasEditing = editing;
     });
     const element: HTMLElement = inject(ElementRef).nativeElement;
+    const onFocus = () => {
+      if (element.isConnected && this.groups() && !this.busy()) void this.review();
+    };
+    window.addEventListener('focus', onFocus);
+    inject(DestroyRef).onDestroy(() => window.removeEventListener('focus', onFocus));
     inject(Router).events.pipe(takeUntilDestroyed()).subscribe((event) => {
       // The screen is kept when switching tools, but the highlight in KiCad is not.
       if (event instanceof NavigationStart) this.deselect();
@@ -47,12 +55,19 @@ export class ViaGroups implements OnDestroy {
     this.deselect();
   }
 
-  protected load(): Promise<void> {
-    return this.work(async () => {
+  protected async load(): Promise<void> {
+    await this.work(async () => {
       const groups = await this.call<ViaGroup[]>('groups');
       this.groups.set(groups);
       if (!groups.some((g) => g.id === this.selected())) this.forget();
     });
+    await this.review();
+  }
+
+  private async review(): Promise<void> {
+    // Only a warning: if it cannot be read, there is none.
+    const rows = await this.call<GroupReview[]>('review').catch(() => []);
+    this.problems.set(Object.fromEntries((rows ?? []).map((row) => [row.id, viaFindings([row]).map(({ text }) => text).join(' ')])));
   }
 
   /** While a group is edited, the preview shows its vias and no others. */

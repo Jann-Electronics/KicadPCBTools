@@ -30,7 +30,7 @@
           {{ loose.count }} {{ loose.count === 1 ? 'via has' : 'vias have' }} no copper of {{ session.net() }} to join yet. {{ loose.advice }}
         </p>
       }
-      <app-via-advanced [session]="session" [changes]="crossZones().length ? 1 : 0" [notice]="notice()" clearanceLabel="Extra clearance">
+      <app-via-advanced [session]="session" [changes]="crossZones().length ? 1 : 0" [notice]="notice()">
         @if (session.plan().inTheWay; as zones) {
           @if (zones.length) {
             <app-zone-list
@@ -42,10 +42,7 @@
             />
           }
         }
-        <p clearanceHint class="hint">
-          @if (session.plan().clearance; as clearance) { The board already asks for {{ clearance }} mm. }
-          This is added to it, to keep the vias farther from other nets. The gap to the shielded track does not change.
-        </p>
+        <span clearanceHint>The gap to the shielded track does not change.</span>
       </app-via-advanced>
     </div>
 

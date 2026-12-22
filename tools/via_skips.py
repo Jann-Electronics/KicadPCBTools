@@ -27,4 +27,7 @@ SKIPPED = {
 
 
 def main_reason(reasons: dict[str, int]) -> Skip | None:
+    # It is checked last: those spots only need the zone to be marked.
+    if Skip.OTHER_ZONE.value in reasons:
+        return Skip.OTHER_ZONE
     return Skip(max(reasons, key=reasons.get)) if reasons else None

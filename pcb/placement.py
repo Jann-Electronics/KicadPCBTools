@@ -76,15 +76,14 @@ def check_board_minimums(via: ViaSpec, rules: DesignRules) -> None:
 
 
 def via_rules(snapshot: BoardSnapshot, via: ViaSpec, net_name: str) -> ViaRules:
-    clearance = mm_to_nm(via.clearance_mm)
     rules = snapshot.rules
     return ViaRules(
         radius=mm_to_nm(via.copper_diameter_mm) // 2,
         drill_radius=mm_to_nm(via.drill_diameter_mm) // 2,
-        clearance=max(clearance, snapshot.net_clearance.get(net_name, 0), rules.min_clearance),
-        edge_clearance=max(clearance, rules.copper_edge_clearance),
-        hole_to_hole=max(clearance, rules.hole_to_hole),
-        hole_clearance=max(clearance, rules.hole_clearance),
+        clearance=max(snapshot.net_clearance.get(net_name, 0), rules.min_clearance),
+        edge_clearance=rules.copper_edge_clearance,
+        hole_to_hole=rules.hole_to_hole,
+        hole_clearance=rules.hole_clearance,
     )
 
 
@@ -119,12 +118,12 @@ def track_obstacle(track: TrackData, required: int) -> Obstacle:
 
 
 def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "", extra: int = 0,
-                    route_nets: frozenset[str] = frozenset()) -> ObstacleIndex:
+                    near_nets: frozenset[str] = frozenset()) -> ObstacleIndex:
     """Everything a new via must keep away from.
 
     Copper of own_net needs no clearance: its tracks do not block, and its pads
     only must not be touched. Without own_net, every net blocks the same.
-    `extra` is added to the distance to the copper of other nets, except the tracks of route_nets.
+    `extra` is added to the distance to copper, except the one of near_nets.
     Zones are apart, in build_zone_obstacles.
     """
     def same_net(net: str) -> bool:
@@ -136,8 +135,9 @@ def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "",
             copper_required = rules.radius
             hole_required = rules.drill_radius + pad.hole_radius + rules.hole_to_hole
         else:
-            copper_required = rules.required_from_copper(0, max(rules.clearance, pad.clearance)) + extra
-            hole_required = rules.required_from_hole(pad.hole_radius) + extra
+            added = 0 if pad.net in near_nets else extra
+            copper_required = rules.required_from_copper(0, max(rules.clearance, pad.clearance)) + added
+            hole_required = rules.required_from_hole(pad.hole_radius) + added
         hole = CircleObstacle(*pad.position, hole_required) if pad.hole_radius > 0 else None
         if not pad.copper.is_empty:
             index.add(ShapeObstacle(pad.copper, copper_required, hole))
@@ -152,7 +152,7 @@ def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "",
         if same_net(track.net):
             continue
         required = rules.required_from_copper(track.width // 2, max(rules.clearance, track.clearance))
-        if track.net not in route_nets:
+        if track.net not in near_nets:
             required += extra
         index.add(track_obstacle(track, required))
 

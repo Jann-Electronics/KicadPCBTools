@@ -7,9 +7,10 @@ from kipy.util.board_layer import canonical_name
 
 from host.errors import BUSY_CODES, UserError
 from host.tool import Tool, command, poll
-from pcb.geometry import nm_to_mm
+from pcb.geometry import mm_to_nm, nm_to_mm
+from pcb.placement import via_rules
 from pcb.scene import draw_board
-from pcb.via_manager import ViaManager, without_group
+from pcb.via_manager import ViaManager, read_board_rules, without_group
 
 from .via_skips import SKIPPED
 from .via_storage import GroupStore
@@ -81,12 +82,21 @@ class ViaTool(Tool):
         zones.sort(key=lambda z: (z.net, z.layers, z.id))
         reasons = {} if result is None else result.reasons
         return {
+            "clearance": nm_to_mm(via_rules(snapshot, o.via, o.net_name).clearance),
             "inTheWay": [{**zone_row(z), "vias": counts.get(z.id, 0)} for z in zones],
             "skips": [{"count": reasons[s.value], "text": text} for s, text in SKIPPED.items() if s.value in reasons],
         }
 
     def _from_store(self, saved: dict, net_name: str) -> dict:
-        return saved
+        options = {k: v for k, v in saved.items() if k not in ("clearance", "extraClearance")}
+        extra = saved.get("extraClearance")
+        if extra is None and saved.get("clearance") is not None:
+            board = self.host.get_board()
+            nets = [n for n in board.get_nets() if n.name == net_name]
+            classes = board.get_netclass_for_nets(nets).values() if nets else []
+            asked = max([read_board_rules(board).min_clearance, *(c.clearance or 0 for c in classes)])
+            extra = nm_to_mm(max(0, mm_to_nm(saved["clearance"]) - asked))
+        return options if extra is None else {**options, "extraClearance": extra}
 
     def _to_store(self, options: dict, result) -> dict:
         """What is kept with a new group."""
@@ -126,6 +136,7 @@ class ViaTool(Tool):
         return {
             "copper": via.copper_diameter_mm,
             "drill": via.drill_diameter_mm,
+            "extraClearance": self.manager.options.extra_clearance_mm,
             "refill": self.manager.options.refill_zones,
         }
 
@@ -133,6 +144,7 @@ class ViaTool(Tool):
         o = self.manager.options
         o.via.copper_diameter_mm = float(options["copper"])
         o.via.drill_diameter_mm = float(options["drill"])
+        o.extra_clearance_mm = float(options["extraClearance"])
         o.net_name = options["net"]
         o.refill_zones = bool(options["refill"])
 

@@ -71,13 +71,13 @@ export class ViaStitching {
         this.skipZones().length, this.crossZones().length, this.singleZones().length, this.pattern() !== 'rectangular',
       ].filter(Boolean).length,
   );
+  protected readonly blocking = computed(() => this.session.blocking(this.crossZones()));
   /** What the simple view has to say about the zones. */
   protected readonly notice = computed(() => {
-    const { targets = [], inTheWay = [] } = this.session.plan();
+    const { targets = [] } = this.session.plan();
     const empty = targets.filter((zone) => zone.problem && !zone.done).length;
     if (empty) return empty === 1 ? '1 zone gets no vias.' : `${empty} zones get no vias.`;
-    const blocked = inTheWay.some((zone) => zone.vias && !this.crossZones().includes(zone.id));
-    return blocked ? 'Zones of other nets block some vias.' : '';
+    return this.blocking().length ? 'Zones of other nets block some vias.' : '';
   });
 
   protected toggleZone(id: string): void {

@@ -12,6 +12,7 @@ class PatternKind(Enum):
 @dataclass
 class StitchingOptions:
     via: ViaSpec = field(default_factory=ViaSpec)
+    extra_clearance_mm: float = 0.0  # Added to the clearance of the board, except to the net of the vias.
     pattern: PatternKind = PatternKind.RECTANGULAR
     grid_mm: float = 2.54
     net_name: str = "GND"
@@ -23,6 +24,7 @@ class StitchingOptions:
     def validate(self) -> None:
         self.via.validate()
         check_size("Grid", self.grid_mm)
+        check_size("Extra clearance", self.extra_clearance_mm, minimum=0.0)
         if self.grid_mm < self.via.copper_diameter_mm:
             raise ValueError("Grid cannot be smaller than the via copper diameter")
         if not self.net_name:

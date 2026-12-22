@@ -25,8 +25,12 @@ import { ViaSession } from './via-session';
       <section class="group more">
         <h2>More options</h2>
         <ng-content select="[more]" />
-        <app-number-field [label]="clearanceLabel()" [step]="0.01" [(value)]="s.clearance" [error]="s.clearanceError()" />
-        <ng-content select="[clearanceHint]" />
+        <app-number-field label="Extra clearance" [step]="0.01" [(value)]="s.extraClearance" [error]="s.clearanceError()" />
+        <p class="hint">
+          @if (s.plan().clearance; as clearance) { The board already asks for {{ clearance }} mm. }
+          This is added to it, to keep the vias farther from other nets.
+          <ng-content select="[clearanceHint]" />
+        </p>
         <label class="check">
           <input type="checkbox" [checked]="s.refill()" (change)="s.refill.set($any($event.target).checked)" />
           Refill zones after placing
@@ -64,15 +68,14 @@ export class ViaAdvanced implements OnInit {
   /** Options of the tool in here that are not the usual ones. */
   readonly changes = input.required<number>();
   readonly notice = input('');
-  readonly clearanceLabel = input('Clearance');
 
   private readonly bridge = inject(Bridge);
   private readonly opened = signal(false);
   /** A wrong value is never hidden. */
   readonly open = computed(() => this.opened() || !!this.session().clearanceError());
   protected readonly allChanges = computed(() => {
-    const { refill, clearance, usualClearance } = this.session();
-    return this.changes() + (refill() ? 0 : 1) + (clearance() === usualClearance ? 0 : 1);
+    const { refill, extraClearance } = this.session();
+    return this.changes() + (refill() ? 0 : 1) + (extraClearance() ? 1 : 0);
   });
 
   ngOnInit(): void {

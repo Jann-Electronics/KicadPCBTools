@@ -12,7 +12,7 @@ class Side(Enum):
 
 @dataclass
 class ShieldingOptions:
-    via: ViaSpec = field(default_factory=lambda: ViaSpec(clearance_mm=0))  # The clearance comes from the board.
+    via: ViaSpec = field(default_factory=ViaSpec)
     extra_clearance_mm: float = 0.0  # Added to the clearance of the board, except to the shielded nets.
     pitch_mm: float = 1.27           # Distance between vias along the route.
     offset_mm: float = 0.5           # Gap from the edge of the track to the edge of the via.

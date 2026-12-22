@@ -48,7 +48,7 @@ Each point below is a decision that should not be reverted without reading why i
 - Route Shielding places vias whether their net has zones or not, because the zones are often drawn later. It only says how many are not connected yet. Pads do not count as a connection: vias never touch them.
 - The pitch of a wall is the straight distance between its vias. Along the track, it left openings of almost twice the pitch outside the corners.
 - The vias of a wall are placed 2 nm farther than the gap: with the gap equal to the clearance, rounding a position left some of them 1 nm too close.
-- Route Shielding asks for an extra clearance and not for the whole one: a value below the board rule did nothing, without saying it.
+- The via tools ask for an extra clearance and not for the whole one: a value below the board rule did nothing, without saying it.
 - Highlighting a group leaves the tracks selected in KiCad, because Route Shielding works on them.
 - A zone with copper on one layer gets vias only if asked: they connect nothing and the DRC reports them.
 - Zones of other nets block vias on every layer: each gap takes copper from a zone that is often carrying current. The user allows them one by one, because a ground plane inside can be covered by other nets on both sides.

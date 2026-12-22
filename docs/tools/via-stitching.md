@@ -10,12 +10,12 @@ Fills copper zones with stitching vias of one net, usually GND.
 2. Set the via size, the grid and the pattern. The preview shows the new vias and the ones already on the board, and the bottom line says how many will be placed and how many spots were skipped.
 3. Press Place vias.
 
-Open Advanced to choose the zones, let vias cross zones of other nets, and change the pattern, the clearance or the refill. While it is closed, a line says if a zone gets no vias, and the button counts the advanced options that are not the usual ones: they still apply.
+Open Advanced to choose the zones, let vias cross zones of other nets, and change the pattern, the extra clearance or the refill. While it is closed, a line says if a zone gets no vias, and the button counts the advanced options that are not the usual ones: they still apply.
 
 ## Options
 
 - **Copper diameter, drill diameter:** the size of each via. They cannot be smaller than the minimums of the board.
-- **Clearance:** the space between a new via and copper of other nets. The tool uses the largest of this value, the clearance of the pad, footprint or net class it meets, and the board minimum.
+- **Extra clearance,** in Advanced: the vias always keep the clearance the board asks for: the largest of the board minimum and the one of the pad, footprint or net class. This is added to it, to keep them farther from the copper of other nets.
 - **Grid and pattern:** Rectangular places vias in rows and columns. Concentric places them in circles around the center of the zone. A spot closer than half the grid to a via of the same net is skipped, so a zone that is already filled only gets more vias with a smaller grid.
 - **Refill zones after placing:** refills the zones so the vias connect.
 
@@ -25,7 +25,7 @@ Open Advanced to choose the zones, let vias cross zones of other nets, and chang
 - **Place vias anyway:** appears in a zone with copper on only one layer. Its vias connect nothing, and the DRC of KiCad reports them as dangling until another layer has copper of the net.
 - **Other nets in the way:** each zone shows how many vias it blocks. They all block until marked. Mark one when the vias have to cross it, such as a full power plane, or a zone on the front that covers a GND plane inside. KiCad leaves a gap around each via when the zones are refilled.
 
-Point at a zone in the list to see it in the preview.
+The zones that block vias have a dashed orange outline in the preview. Point at a zone in the list to see it there.
 
 ## Why a zone gets no vias
 
@@ -34,7 +34,7 @@ The list says it under each zone; open the message to see what to do. "Why spots
 - **Only one layer:** a stitching via joins copper of the net on two layers or more. Draw a zone of the net on another layer.
 - **Not filled:** without the fill there is no copper to connect. Press B in KiCad, then Reload board.
 - **Zones of other nets in the way:** mark the ones the vias can go through.
-- **No room:** pads, tracks, the board edge or a copper too narrow for the via. Use a smaller via or clearance.
+- **No room:** pads, tracks, the board edge or a copper too narrow for the via. Use a smaller via or less extra clearance.
 - **It already has them:** use a smaller grid to add more.
 
 ## Groups

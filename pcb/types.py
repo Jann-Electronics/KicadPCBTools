@@ -16,12 +16,10 @@ def check_size(name: str, value: float, minimum: float = _MIN_SIZE_MM) -> None:
 class ViaSpec:
     copper_diameter_mm: float = 0.45
     drill_diameter_mm: float = 0.20
-    clearance_mm: float = 0.127
 
     def validate(self) -> None:
         check_size("Copper diameter", self.copper_diameter_mm)
         check_size("Drill diameter", self.drill_diameter_mm)
-        check_size("Clearance", self.clearance_mm, minimum=0.0)
         if self.drill_diameter_mm >= self.copper_diameter_mm:
             raise ValueError("Drill must be smaller than copper diameter")
 

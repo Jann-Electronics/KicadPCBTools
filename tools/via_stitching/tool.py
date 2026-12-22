@@ -13,7 +13,7 @@ from .types import PatternKind
 # For a zone that gets no vias: the problem, and what to do about it.
 ADVICE = {
     Skip.ITEM: ("No room for vias", "Pads, tracks, rule areas or the board edge take every spot. "
-                                    "Try a smaller via, clearance or grid."),
+                                    "Try a smaller via or grid."),
     Skip.EDGE: ("Copper too narrow", "The via would stick out of the copper. Try a smaller one."),
     Skip.NO_COPPER: ("No copper at these spots", "KiCad left them empty, because other items or zones with priority "
                                                  "take them. Try a smaller grid."),
@@ -29,8 +29,7 @@ NO_SPOTS = ("Grid too large", "No spot of the grid falls on this zone. Use a sma
 
 STORE = GroupStore(
     "via_groups.json",
-    {"clearance": float, "grid": float, "pattern": str, "refill": bool, "skipZones": list, "crossZones": list,
-     "singleZones": list},
+    {"grid": float, "pattern": str, "skipZones": list, "crossZones": list, "singleZones": list},
     check=lambda group: PatternKind(group["pattern"]),
 )
 
@@ -40,7 +39,7 @@ class ViaStitchingTool(ViaTool):
     manager_type = ViaStitchingManager
     selectable = ZONE_TYPES
     store = STORE
-    unknown = {"skipZones": [], "crossZones": [], "singleZones": []}
+    unknown = {"skipZones": [], "crossZones": [], "singleZones": [], "extraClearance": 0}
 
     def _preferred_net(self, nets: list[str]) -> str:
         preferred = self.manager.selected_zone_net() or self.manager.options.net_name
@@ -48,14 +47,13 @@ class ViaStitchingTool(ViaTool):
 
     def _own_values(self) -> dict:
         o = self.manager.options
-        return {"clearance": o.via.clearance_mm, "grid": o.grid_mm, "pattern": o.pattern.value,
+        return {"grid": o.grid_mm, "pattern": o.pattern.value,
                 "skipZones": sorted(o.skip_zones), "crossZones": sorted(o.cross_zones),
                 "singleZones": sorted(o.single_zones)}
 
     def _set_options(self, options: dict) -> None:
         self._set_via_values(options)
         o = self.manager.options
-        o.via.clearance_mm = float(options["clearance"])
         o.grid_mm = float(options["grid"])
         o.pattern = PatternKind(options["pattern"])
         o.skip_zones = frozenset(options["skipZones"])

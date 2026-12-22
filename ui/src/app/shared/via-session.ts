@@ -22,6 +22,8 @@ export interface ViaResult {
 interface ViaValues {
   copper: number;
   drill: number;
+  /** Added to the clearance of the board. */
+  extraClearance: number;
   refill: boolean;
   net: string;
 }
@@ -111,11 +113,8 @@ interface OwnOptions<T> {
   valid: () => boolean;
   /** Forgets what belongs to the zones of the old net. */
   netChanged?: () => void;
-  /** What the clearance field means: the whole clearance, or what is added to the one of the board. */
-  clearance?: 'clearance' | 'extraClearance';
 }
 
-const DEFAULT_CLEARANCE = 0.127;
 const NO_PLAN: Plan = {
   vias: [], skipped: 0, reason: '', problem: '', route: [], arrows: '', zones: [], focus: null,
 };
@@ -132,7 +131,7 @@ export class ViaSession<T extends object> {
 
   readonly copper = signal(0.45);
   readonly drill = signal(0.2);
-  readonly clearance = signal(0);
+  readonly extraClearance = signal(0);
   readonly refill = signal(true);
   readonly net = signal('');
   readonly nets = signal<string[]>([]);
@@ -142,10 +141,10 @@ export class ViaSession<T extends object> {
     if (this.drill() <= 0) return 'Must be greater than 0.';
     return this.drill() >= this.copper() ? 'The drill must be smaller than the copper.' : '';
   });
-  readonly clearanceError = computed(() => (this.clearance() < 0 ? 'Cannot be negative.' : ''));
+  readonly clearanceError = computed(() => (this.extraClearance() < 0 ? 'Cannot be negative.' : ''));
   readonly valid = computed(
     () =>
-      [this.copper(), this.drill(), this.clearance()].every(Number.isFinite) &&
+      [this.copper(), this.drill(), this.extraClearance()].every(Number.isFinite) &&
       !this.copperError() && !this.drillError() && !this.clearanceError() &&
       !!this.net() && this.own.valid(),
   );
@@ -166,8 +165,6 @@ export class ViaSession<T extends object> {
   readonly hovered = signal('');
   /** Changes when the groups of the board have to be read again. */
   readonly groupsVersion = signal(0);
-  readonly usualClearance: number;
-  private readonly clearanceKey: string;
   private beforeEditing: (ViaValues & T) | null = null;
   private readonly selectionKey = computed(() => this.selection()?.join() ?? null);
   private wanted: 'board' | 'plan' | null = null;
@@ -192,8 +189,6 @@ export class ViaSession<T extends object> {
     readonly toolId: string,
     private readonly own: OwnOptions<T>,
   ) {
-    this.clearanceKey = own.clearance ?? 'clearance';
-    this.usualClearance = this.clearanceKey === 'clearance' ? DEFAULT_CLEARANCE : 0;
     const onFocus = () => {
       void this.refreshNets();
       this.refreshAfterEdit();
@@ -224,6 +219,11 @@ export class ViaSession<T extends object> {
       const timer = setTimeout(() => this.refresh('plan'), TYPING_MS);
       onCleanup(() => clearTimeout(timer));
     });
+  }
+
+  /** Zones of other nets that keep vias out, except the ones they can cross. */
+  blocking(crossed: string[]): string[] {
+    return (this.plan().inTheWay ?? []).filter((zone) => zone.vias && !crossed.includes(zone.id)).map((zone) => zone.id);
   }
 
   chooseNet(name: string): void {
@@ -272,7 +272,7 @@ export class ViaSession<T extends object> {
     this.net.set(options.net);
     this.copper.set(options.copper);
     this.drill.set(options.drill);
-    this.clearance.set((options as Record<string, unknown>)[this.clearanceKey] as number);
+    this.extraClearance.set(options.extraClearance);
     this.refill.set(options.refill);
     this.own.write(options);
   }
@@ -286,7 +286,7 @@ export class ViaSession<T extends object> {
     return {
       copper: this.copper(),
       drill: this.drill(),
-      [this.clearanceKey]: this.clearance(),
+      extraClearance: this.extraClearance(),
       refill: this.refill(),
       net: this.net(),
       ...this.own.read(),

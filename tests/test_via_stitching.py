@@ -136,10 +136,21 @@ class Obstacles(unittest.TestCase):
         s = snapshot(zone(), rules=rules,
                      pads=[PadData(rect(119.5, 129.5, 120.5, 130.5), nm(120, 130), mm_to_nm(0.4), 0)])
         o = options(0.45, 0.2)
-        o.via.clearance_mm = 0
         # Copper needs 0.4 + 0.225 + 1.0 = 1.625 from the hole centre.
         self.assertTrue(rejects(s, o, 121.62, 130), "only the pad hole is too close here")
         self.assertFalse(rejects(s, o, 121.63, 130))
+
+    def test_extra_clearance_keeps_the_vias_farther_from_other_nets_only(self):
+        copper = rect(119.5, 129.5, 120.5, 130.5)
+        o = options(grid=1)
+        # Via radius 0.3 + clearance 0.2, plus 0.7 only for another net.
+        for net, extra, farther in (("SIG", 0, False), ("SIG", 0.7, True), ("GND", 0.7, False)):
+            with self.subTest(net=net, extra=extra):
+                o.extra_clearance_mm = extra
+                board = snapshot(zone(area=(110, 120, 130, 140)), pads=[PadData(copper, nm(120, 130), 0, 0, net=net)])
+                nearest = min(copper.distance(Point(*p)) for p in plan_vias(board, o).positions)
+                self.assertGreaterEqual(nearest, mm_to_nm(0.5))
+                self.assertEqual(nearest >= mm_to_nm(1.2), farther)
 
     def test_pad_clearance_override_is_used(self):
         pad = PadData(rect(119.5, 129.5, 120.5, 130.5), nm(120, 130), 0, mm_to_nm(1.0))

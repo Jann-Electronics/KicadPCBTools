@@ -1,4 +1,5 @@
 """The preview of the via tools, on hand-made boards."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,7 +24,7 @@ from .test_via_stitching import B, F, IN1, nm, snapshot, zone
 
 SHIELDING = {"copper": 0.6, "drill": 0.3, "extraClearance": 0, "refill": True, "net": "GND",
              "pitch": 2, "offset": 0.5, "side": "both", "crossZones": [], "tracks": []}
-STITCHING = {"copper": 0.6, "drill": 0.3, "clearance": 0.2, "refill": True, "net": "GND",
+STITCHING = {"copper": 0.6, "drill": 0.3, "extraClearance": 0, "refill": True, "net": "GND",
              "grid": 5, "pattern": "rectangular", "skipZones": [], "crossZones": [], "singleZones": []}
 
 
@@ -157,6 +158,13 @@ class Previewing(unittest.TestCase):
         self.assertEqual((len(answer["vias"]), answer["reason"]), (blocked, ""))
         self.assertEqual(answer["inTheWay"][0]["vias"], blocked)
 
+    def test_a_zone_blocked_by_another_says_it_even_if_more_spots_are_lost_to_pads(self):
+        board = snapshot(zone(), zone(net="VCC", area=(100, 100, 120, 160)),
+                         via_keepouts=[shapely.box(*nm(121, 100), *nm(200, 160))])
+        self.open(ViaStitchingTool, board)
+        answer = self.preview(STITCHING, reload=True)
+        self.assertEqual((answer["vias"], answer["targets"][0]["problem"]), ([], "Blocked by zones of other nets"))
+
     def test_a_group_is_planned_again_as_if_it_was_not_there(self):
         board = snapshot(zone(), zone(net="VCC"))
         ground, power = board.zones
@@ -255,12 +263,18 @@ class SavedGroups(unittest.TestCase):
                 STORE.save(folder, "c", STITCHING)
             self.assertEqual((Path(folder) / STORE.filename).read_text(encoding="utf-8"), "{}")
 
+    def test_a_group_made_with_the_whole_clearance_can_be_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            old = {"id": "a", "clearance": 0.3, "grid": 1, "pattern": "rectangular", "refill": True,
+                   "skipZones": [], "crossZones": [], "singleZones": []}
+            (Path(folder) / STORE.filename).write_text(json.dumps({"version": 1, "groups": [old]}), encoding="utf-8")
+            self.assertEqual(STORE.read(folder)["a"]["clearance"], 0.3)
 
     def test_the_old_clearance_becomes_the_extra_one(self):
         net = SimpleNamespace(name="GND")
         board = mock.Mock(get_nets=lambda: [net], get_netclass_for_nets=lambda _nets: {"GND": SimpleNamespace(clearance=mm_to_nm(0.127))})
-        tool = RouteShieldingTool(mock.Mock(get_board=lambda: board))
-        with mock.patch("tools.route_shielding.tool.read_board_rules", return_value=snapshot().rules):
+        tool = ViaStitchingTool(mock.Mock(get_board=lambda: board))
+        with mock.patch("tools.via_tool.read_board_rules", return_value=snapshot().rules):
             for saved, extra in (({"clearance": 0.05}, 0), ({"clearance": 0.327}, 0.2), ({"extraClearance": 0.1, "clearance": None}, 0.1)):
                 self.assertEqual(tool._from_store(saved, "GND"), {"extraClearance": extra})
             self.assertEqual(tool._from_store({}, "GND"), {})

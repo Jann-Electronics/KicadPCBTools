@@ -34,7 +34,7 @@
       </app-via-advanced>
     </div>
 
-    <app-via-preview preview [session]="session" [pickable]="advanced.open()" (zoneClick)="toggleZone($event)" />
+    <app-via-preview preview [session]="session" [blocking]="blocking()" [pickable]="advanced.open()" (zoneClick)="toggleZone($event)" />
   </app-split>
 
   <app-via-actions actions [session]="session" [hint]="session.net() ? '' : 'Choose the net to fill.'" (place)="place()" />

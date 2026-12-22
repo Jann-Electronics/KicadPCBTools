@@ -50,14 +50,14 @@ def target_zones(snapshot: BoardSnapshot, net_name: str) -> list[ZoneData]:
     return [z for z in snapshot.zones if z.net == net_name and not z.is_teardrop]
 
 
-def _target_fills(snapshot: BoardSnapshot, net_name: str, fallback_gap: int) -> list[_TargetFill]:
+def _target_fills(snapshot: BoardSnapshot, net_name: str, min_gap: int) -> list[_TargetFill]:
     """One entry per copper layer of every zone of the net."""
     out = []
     for zone in snapshot.zones:
         if zone.net != net_name:
             continue
         # Largest gap the zone leaves in its fill: clearance or thermal gap.
-        gap = max(fallback_gap, zone.clearance, snapshot.net_clearance.get(net_name, 0), zone.thermal_gap)
+        gap = max(min_gap, zone.clearance, zone.thermal_gap)
         for layer in zone.layers:
             fill = zone.fills.get(layer)
             if fill is None or fill.is_empty:
@@ -109,8 +109,9 @@ class _Spots:
     def __init__(self, snapshot: BoardSnapshot, options: StitchingOptions, rules: ViaRules, step: int,
                  progress: ProgressCallback | None):
         others = [via for via in snapshot.vias if via.net != options.net_name]
-        self._obstacles = build_obstacles(replace(snapshot, vias=others), rules)
-        self._fills = _target_fills(snapshot, options.net_name, mm_to_nm(options.via.clearance_mm))
+        self._obstacles = build_obstacles(replace(snapshot, vias=others), rules, extra=mm_to_nm(options.extra_clearance_mm),
+                                          near_nets=frozenset({options.net_name}))
+        self._fills = _target_fills(snapshot, options.net_name, rules.clearance)
         self._single = options.single_zones - options.skip_zones
         self._radius, self._step, self._progress = rules.radius, step, progress
         self._examined = 0
@@ -180,7 +181,7 @@ def plan_vias(snapshot: BoardSnapshot, options: StitchingOptions,
     step = mm_to_nm(options.grid_mm)
     rules = via_rules(snapshot, options.via, options.net_name)
     spots = _Spots(snapshot, options, rules, step, progress)
-    other_zones = build_zone_obstacles(snapshot, rules, options.net_name)
+    other_zones = build_zone_obstacles(snapshot, rules, options.net_name, mm_to_nm(options.extra_clearance_mm))
     pattern = get_pattern(options.pattern)
     existing, new = existing_vias(snapshot, rules, options.net_name, step // 2), ObstacleIndex()
     spacing = max(rules.via_to_via, step // 2)

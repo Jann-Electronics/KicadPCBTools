@@ -11,7 +11,7 @@ const ANSWERS: Record<string, unknown> = {
   defaults: {
     nets: ['GND'],
     options: {
-      net: 'GND', copper: 0.5, drill: 0.3, clearance: 0.127, refill: true,
+      net: 'GND', copper: 0.5, drill: 0.3, extraClearance: 0, refill: true,
       grid: 1, pattern: 'rectangular', skipZones: [], crossZones: [], singleZones: [],
     },
   },

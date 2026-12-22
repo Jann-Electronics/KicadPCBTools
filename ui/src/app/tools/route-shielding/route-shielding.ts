@@ -60,7 +60,6 @@ export class RouteShielding {
       this.crossZones.set(crossZones);
       this.tracks.set(tracks);
     },
-    clearance: 'extraClearance',
     netChanged: () => this.crossZones.set([]),
     valid: () => [this.pitch(), this.offset()].every(Number.isFinite) && !this.pitchError() && !this.offsetError(),
   });
@@ -77,10 +76,7 @@ export class RouteShielding {
     if (!this.session.net()) return 'Choose the net of the vias, usually the ground net.';
     return !this.tracks().length && this.session.selection()?.length === 0 ? 'Select the tracks to shield in KiCad.' : '';
   });
-  /** Zones of other nets that keep vias out. */
-  protected readonly blocking = computed(() =>
-    (this.session.plan().inTheWay ?? []).filter((z) => z.vias && !this.crossZones().includes(z.id)).map((z) => z.id),
-  );
+  protected readonly blocking = computed(() => this.session.blocking(this.crossZones()));
   protected readonly notice = computed(() => (this.blocking().length ? 'Zones of other nets block some vias.' : ''));
 
   constructor() {

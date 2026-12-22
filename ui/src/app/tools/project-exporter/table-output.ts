@@ -15,6 +15,7 @@ import { File, PnpOptions, Tables } from './tables';
     :host { display: grid; min-height: 0; }
     .group { margin-top: 22px; }
     app-bom-columns { margin-top: 22px; }
+    .warn { color: var(--warn); }
     .none { padding: 14px 10px; }
   `,
 })

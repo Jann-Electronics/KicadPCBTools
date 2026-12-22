@@ -15,6 +15,7 @@ export interface Bom extends Table {
   /** The first option is no grouping. */
   groupings: string[];
   grouping: number;
+  notes: string[];
 }
 
 export interface PnpOptions {
@@ -39,7 +40,7 @@ export const ID = 'project-exporter';
 
 /** The content of the BOM and the Pick and Place. Python calculates it on every change. */
 export class Tables {
-  readonly bom = signal<Bom>({ headers: [], rows: [], fields: [], groupings: [], grouping: 0 });
+  readonly bom = signal<Bom>({ headers: [], rows: [], fields: [], groupings: [], grouping: 0, notes: [] });
   readonly pnp = signal<Pnp>({
     headers: [],
     rows: [],

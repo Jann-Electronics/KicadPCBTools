@@ -31,7 +31,9 @@ from tools.project_exporter.models.components import (  # noqa: E402
 )
 from tools.project_exporter.models.configs import BOM_CONFIG_FILENAME, PNP_CONFIG_FILENAME  # noqa: E402
 from tools.project_exporter.models.origin import ORIGIN_DRILL, ORIGIN_GRID, BoardOrigins, Coordinates  # noqa: E402
+from tools.project_exporter.models.table_data import TableData  # noqa: E402
 from tools.project_exporter.utils.errors import ExportError  # noqa: E402
+from tools.project_exporter.utils.table_data_exporter import export_table  # noqa: E402
 
 
 def component(ref, value, x, y, rot=0.0, smd=True, bottom=False, dnp=False,
@@ -139,6 +141,13 @@ class PickAndPlaceTests(ManagerTestCase):
         pnp.set_smd_only(True)
         self.assertNotIn("J1", self.pnp_rows(pnp))
 
+    def test_warns_when_the_gerbers_have_another_origin(self):
+        pnp = PickAndPlaceManager(self.project)
+        self.assertEqual(pnp.get_notes(gerbers_from_drill=True), [])
+        self.assertIn("page corner", pnp.get_notes(gerbers_from_drill=False)[0])
+        pnp.set_selected_origin(ORIGIN_GRID)
+        self.assertIn("drill/place", pnp.get_notes(gerbers_from_drill=True)[0])
+
     def test_the_total_ignores_the_filters(self):
         pnp = PickAndPlaceManager(self.project)
         pnp.set_include_top_components(False)
@@ -229,6 +238,53 @@ class BOMTests(ManagerTestCase):
         bom.set_grouping(values.index("MPN") + 1)
         rows = {row[3]: row for row in bom.get_table_data().components}
         self.assertEqual(rows["RC0402-10K"][:2], ["2", "R1, R10"])
+
+    def test_components_without_the_grouping_value_keep_their_row(self):
+        bom = self.bom_with_columns("Reference", "Value", "MPN")
+        bom.set_grouping([f.parameter for f in bom.get_visible_fields()].index("MPN") + 1)
+        alone = [row for row in bom.get_table_data().components if not row[3]]
+        self.assertGreater(len(alone), 1)
+        self.assertTrue(all(row[0] == "1" for row in alone))
+        self.assertEqual(bom.get_notes(), [f"{len(alone)} components have no MPN, so each one has its own row."])
+        bom.set_grouping(0)
+        self.assertEqual(bom.get_notes(), [])
+
+    def test_warns_when_a_group_joins_different_values(self):
+        bom = self.bom_with_columns("Reference", "Value", "Footprint")
+        names = [f.parameter for f in bom.get_visible_fields()]
+        bom.set_grouping(names.index("Value") + 1)
+        self.assertEqual(bom.get_notes(), ["Same Value but different values in other columns: 10k (Footprint). "
+                                           "Check that they are the same part."])
+        footprint = next(f for f in bom.get_available_fields() if f.parameter == "Footprint")
+        bom.modify_item_from_config_table(footprint.index, False, "")
+        self.assertEqual(bom.get_notes(), [])
+
+    def test_a_saved_column_that_is_not_on_the_board_is_kept(self):
+        path = self.write_json("other.json", {"version": 2, "grouped_by": "LCSC", "parameters": [
+            {"field": "Reference", "rename": ""}, {"field": "LCSC", "rename": "Part"}]})
+        bom = BOMManager(self.project)
+        bom.import_configs(path)
+        bom.set_project(ProjectManager(self.snapshot))
+        self.assertEqual(bom.get_table_data().headers, ["Qty", "Reference", "Part"])
+        self.assertTrue(all(row[0] == "1" and row[2] == "" for row in bom.get_table_data().components))
+        self.assertEqual(bom.get_notes()[0], "No component has the field LCSC, so its column is empty.")
+        with open(bom.export_configs(path), encoding="utf-8") as file:
+            saved = json.load(file)
+        self.assertEqual((saved["grouped_by"], saved["parameters"][1]), ("LCSC", {"field": "LCSC", "rename": "Part"}))
+        lcsc = next(f for f in bom.get_available_fields() if f.parameter == "LCSC")
+        bom.modify_item_from_config_table(lcsc.index, False, "")
+        self.assertEqual(bom.get_notes(), [])
+
+    def test_xlsx_values_are_always_text(self):
+        try:
+            import openpyxl
+        except ImportError:
+            self.skipTest("openpyxl is not installed")
+        path = os.path.join(self.tmp, "a.xlsx")
+        export_table(path, TableData(["A"], [["=5V"], ["x\x0bz"]]), "xlsx")
+        book = openpyxl.load_workbook(path)
+        self.assertEqual([(c.value, c.data_type) for c in book.active["A"]][1:], [("=5V", "s"), ("xz", "s")])
+        book.close()
 
     def test_hiding_grouped_field_removes_grouping(self):
         bom = self.bom_with_columns("Reference", "Value", "MPN")

@@ -216,6 +216,15 @@ class PickAndPlaceManager:
         origins = self._project.get_origins()
         return origins.grid if self._origin.selected == ORIGIN_GRID else origins.drill
 
+    def get_notes(self, gerbers_from_drill: bool) -> list[str]:
+        """Warns if the Gerbers count from another point: the assembler places the parts over them."""
+        gerbers = self._project.get_origins().drill if gerbers_from_drill else Coordinates(0.0, 0.0)
+        own = self._origin_coordinates()
+        if abs(gerbers.x - own.x) < 1e-6 and abs(gerbers.y - own.y) < 1e-6:
+            return []
+        return [f"The Gerbers count from the {'drill/place origin' if gerbers_from_drill else 'page corner'} and this file "
+                "from another point, so the parts will not match the board. Use the same origin in both."]
+
     def get_origins_list(self) -> List[str]:
         return ORIGINS_VALUES
 

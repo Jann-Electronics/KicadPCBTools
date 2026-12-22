@@ -13,6 +13,7 @@ from tools.project_exporter.utils.table_data_exporter import export_table
 from tools.project_exporter.utils.text import natural_key
 
 NO_GROUPING = -1
+MAX_MIXED = 3
 DEFAULT_COLUMNS = ("Reference", "Value", "Footprint")
 
 
@@ -53,7 +54,7 @@ class BOMManager:
         """Switch to a new read of the board while keeping the configuration.
 
         Visible columns, renames and grouping are kept by field
-        name; fields that no longer exist on the board disappear.
+        name; a column whose field is no longer on the board stays, empty.
         """
         previous = {item.parameter: item for item in self._available_fields}
         grouping = (
@@ -65,7 +66,9 @@ class BOMManager:
         self._project = project
         self._available_fields = []
         self._grouping_index = NO_GROUPING
-        for i, param in enumerate(project.get_all_unique_fields()):
+        names = project.get_all_unique_fields()
+        names += [name for name, item in previous.items() if item.show and name not in names]
+        for i, param in enumerate(names):
             old = previous.get(param)
             item = FieldItem(i, param, old.show if old else False, old.rename if old else "")
             self._available_fields.append(item)
@@ -114,6 +117,21 @@ class BOMManager:
         components.sort(key=lambda c: natural_key(c.fields.get("Reference", "")))
         return components
 
+    def _groups(self, components: list[Component]) -> list[list[Component]]:
+        """The components of each row, in the order of their first reference."""
+        name = self._available_fields[self._grouping_index].parameter
+        groups: dict[object, list[Component]] = {}
+        for component in components:
+            # Without a value nothing says they are the same part, so each one keeps its row.
+            key = str(component.fields.get(name, "")).strip() or id(component)
+            groups.setdefault(key, []).append(component)
+        return list(groups.values())
+
+    @staticmethod
+    def _values(components: list[Component], name: str) -> list[str]:
+        values = {str(c.fields.get(name, "")).strip() for c in components}
+        return sorted((value for value in values if value), key=natural_key)
+
     def _update_table_data(self):
         """Recalculate the preview table data"""
         items = [self._quantity_column] + self.get_visible_fields()
@@ -128,23 +146,13 @@ class BOMManager:
         rows = []
 
         if self._grouping_index != NO_GROUPING:
-            group_param = self._available_fields[self._grouping_index].parameter
-
-            # dict keeps insertion order: groups come out sorted by their
-            # first reference, because the components are already sorted
-            grouped: dict[str, list[Component]] = {}
-            for component in components:
-                key = str(component.fields.get(group_param, ""))
-                grouped.setdefault(key, []).append(component)
-
-            for comps in grouped.values():
+            for comps in self._groups(components):
                 row = []
                 for item in items:
                     if item is self._quantity_column:
                         row.append(str(len(comps)))
                     else:
-                        values = {str(c.fields.get(item.parameter, "")) for c in comps}
-                        row.append(", ".join(sorted((v for v in values if v), key=natural_key)))
+                        row.append(", ".join(self._values(comps, item.parameter)))
                 rows.append(row)
         else:
             for comp in components:
@@ -157,6 +165,30 @@ class BOMManager:
                 rows.append(row)
 
         self._table_data = TableData(headers=headers, components=rows)
+
+    def get_notes(self) -> list[str]:
+        known = self._project.get_all_unique_fields()
+        absent = [f.parameter for f in self.get_visible_fields() if f.parameter not in known]
+        notes = [f"No component has the field {name}, so its column is empty." for name in absent]
+        if self._grouping_index == NO_GROUPING:
+            return notes
+        name = self._available_fields[self._grouping_index].parameter
+        components = self._bom_components()
+        count = sum(not self._values([component], name) for component in components)
+        if count:
+            notes.append(f"{count} components have no {name}, so each one has its own row." if count > 1
+                         else f"1 component has no {name}, so it has its own row.")
+        columns = [f.parameter for f in self.get_visible_fields() if f.parameter not in ("Reference", name)]
+        mixed = []
+        for group in self._groups(components):
+            different = [column for column in columns if len(self._values(group, column)) > 1]
+            if different:
+                mixed.append(f"{self._values(group, name)[0]} ({', '.join(different)})")
+        if mixed:
+            more = f" and {len(mixed) - MAX_MIXED} more" if len(mixed) > MAX_MIXED else ""
+            notes.append(f"Same {name} but different values in other columns: {', '.join(mixed[:MAX_MIXED])}{more}. "
+                         "Check that they are the same part.")
+        return notes
 
     def get_table_data(self) -> TableData:
         """Get the current preview table data"""
@@ -270,6 +302,11 @@ class BOMManager:
         self._quantity_column.rename = quantity_rename
 
         by_param = {item.parameter: item for item in self._available_fields}
+        for param in parameters:
+            # If it were dropped, the next export would delete it from the file too.
+            if param.field not in by_param:
+                by_param[param.field] = FieldItem(len(self._available_fields), param.field)
+                self._available_fields.append(by_param[param.field])
         for item in self._available_fields:
             item.show = False
             item.rename = ""

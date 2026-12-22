@@ -1,13 +1,14 @@
 """How each output is made with kicad-cli. Everything is written first to a temporary folder."""
 import datetime
+import json
 import os
 import re
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, Iterable
 
-from .kicad_cli import KiCadCli
+from .kicad_cli import CliError, KiCadCli
 from .outputs import extension
 from .pdf import PageSource, join_pages, write_views
 from .utils.errors import ExportError
@@ -21,6 +22,10 @@ PAPERS = {
     "A": (279.4, 215.9), "B": (431.8, 279.4), "C": (558.8, 431.8), "D": (863.6, 558.8), "E": (1117.6, 863.6),
     "USLetter": (279.4, 215.9), "USLegal": (355.6, 215.9), "USLedger": (431.8, 279.4),
 }
+# Without these the board cannot be made, or comes out without solder mask openings.
+NEEDED_LAYERS = ("F.Mask", "B.Mask", "Edge.Cuts")
+STEP_END = b"END-ISO-10303-21;"
+MODEL_FILE = re.compile(r": (.+\.(?:step|stp|stpz|step\.gz|stp\.gz|wrl|wrz|igs|iges))$", re.IGNORECASE)
 DRILL_MARKS = {"none": "0", "small": "1", "actual": "2"}
 VIEWS = {
     "top": ("Top view", ["--side", "top"]),
@@ -45,6 +50,8 @@ class Source:
     paper: tuple[float, float] = PAPERS["A4"]
     title: str = ""
     subtitle: str = ""
+    # Copper zones without fill in the saved board.
+    unfilled: int = 0
 
 
 @dataclass
@@ -106,7 +113,7 @@ class Jobs:
             "--drill-shape-opt", DRILL_MARKS[options["drillMarks"]],
             *_flag("--include-border-title", options["border"]), *_flag("--black-and-white", options["blackAndWhite"]),
             *_flag("--exclude-refdes", not options["references"]), *_flag("--exclude-value", not options["values"]),
-            *_sheet(options),
+            *_flag("--check-zones", self._source.unfilled > 0), *_sheet(options),
         ]
         batches = _batches(pages, self._source.layers)
 
@@ -163,7 +170,8 @@ class Jobs:
             *_flag("--disable-aperture-macros", not options["apertureMacros"]),
             *_flag("--subtract-soldermask", options["subtractMask"]),
             *_flag("--no-protel-ext", not options["protelNames"]),
-            *_flag("--use-drill-file-origin", options["origin"] == "drill"), "-o", folder, self._source.board,
+            *_flag("--use-drill-file-origin", options["origin"] == "drill"),
+            *_flag("--check-zones", options["refill"]), "-o", folder, self._source.board,
         )
         if options["drills"]:
             self._cli.run(
@@ -174,8 +182,11 @@ class Jobs:
                 "-o", folder + os.sep, self._source.board,
             )
         files = [(os.path.join(folder, file), file) for file in sorted(os.listdir(folder))]
-        missing = [layer for layer in self._source.copper if layer not in layers]
-        notes = [f"Without {', '.join(missing)}: those copper layers are not selected."] if missing else []
+        needed = [*self._source.copper, *self._existing(NEEDED_LAYERS)]
+        missing = [layer for layer in needed if layer not in layers]
+        notes = [f"Without {', '.join(missing)}: not selected in this output."] if missing else []
+        if not options["refill"]:
+            notes += self._unfilled_note()
         if not options["zip"]:
             return Made(files, notes)
         target = os.path.join(temp, f"{name}.zip")
@@ -184,12 +195,15 @@ class Jobs:
                 archive.write(path, file)
         return Made([(target, f"{name}.zip")], notes)
 
-    def _odb(self, options: dict, path: str) -> None:
-        self._cli.run("pcb", "export", "odb", "--compression", "zip", "--units", options["units"], "-o", path, self._source.board)
+    def _odb(self, options: dict, path: str) -> list[str]:
+        self._cli.run("pcb", "export", "odb", "--compression", "zip", "--units", options["units"],
+                      *_flag("--check-zones", options["refill"]), "-o", path, self._source.board)
+        return [] if options["refill"] else self._unfilled_note()
 
-    def _ipc2581(self, options: dict, path: str) -> None:
+    def _ipc2581(self, options: dict, path: str) -> list[str]:
         self._cli.run("pcb", "export", "ipc2581", "--version", options["version"], "--units", options["units"],
                       "-o", path, self._source.board)
+        return self._unfilled_note()
 
     def _dxf(self, options: dict, path: str) -> None:
         layers = self._existing(options["layers"])
@@ -200,13 +214,27 @@ class Jobs:
 
     # Models and reports
 
-    def _model_3d(self, options: dict, path: str) -> None:
+    def _model_3d(self, options: dict, path: str) -> list[str]:
         copper = ("--include-tracks", "--include-pads", "--include-zones") if options["copper"] else ()
         silkscreen = ("--include-silkscreen", "--include-soldermask") if options["silkscreen"] else ()
         command = "3dpdf" if options["format"] == "pdf" else options["format"]
-        self._cli.run("pcb", "export", command, "--force", "--subst-models", *copper, *silkscreen,
-                      *_flag("--no-components", not options["components"]), *_flag("--no-dnp", not options["dnp"]),
-                      "-o", path, self._source.board)
+        notes = self._unfilled_note() if options["copper"] else []
+        try:
+            text = self._cli.run("pcb", "export", command, "--force", "--subst-models", *copper, *silkscreen,
+                                 *_flag("--no-components", not options["components"]),
+                                 *_flag("--no-dnp", not options["dnp"]), "-o", path, self._source.board)
+        except CliError as e:
+            # KiCad gives an error code for a model it skipped, even when the STEP file is complete.
+            if options["format"] != "step" or not _is_complete_step(path):
+                raise
+            text = e.output
+            notes.append("Components with a VRML model were left out: STEP does not accept them." if "VRML" in text
+                         else f"KiCad left something out: {e}")
+        missing = sorted({os.path.basename(m[1]) for m in map(MODEL_FILE.search, map(str.strip, text.splitlines())) if m})
+        if missing:
+            more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
+            notes.append(f"3D models not found, so their components were left out: {', '.join(missing[:5])}{more}.")
+        return notes
 
     def _netlist(self, options: dict, path: str) -> None:
         if options["format"] == "ipc-d-356":
@@ -217,25 +245,36 @@ class Jobs:
 
     def _drc(self, options: dict, path: str) -> list[str]:
         parity = options["parity"] and bool(self._source.schematic)
-        return self._check(["pcb", "drc", *_flag("--schematic-parity", parity)], options, path, self._source.board)
+        text = self._check(["pcb", "drc", *_flag("--schematic-parity", parity), *_flag("--refill-zones", options["refill"])],
+                           options, path, self._source.board)
+        notes = _found(path, options["format"])
+        # KiCad only says it in its own language, but then the line with that count is missing.
+        counts = [line for line in text.splitlines() if re.search(r"\b\d+\b", line) and os.path.basename(path) not in line]
+        if parity and len(counts) < 3:
+            notes.append("The board was not compared with the schematic: KiCad needs every symbol annotated.")
+        return notes if options["refill"] else notes + self._unfilled_note()
 
     def _erc(self, options: dict, path: str) -> list[str]:
-        return self._check(["sch", "erc"], options, path, self._schematic())
+        self._check(["sch", "erc"], options, path, self._schematic())
+        return _found(path, options["format"])
 
-    def _check(self, command: list[str], options: dict, path: str, source: str) -> list[str]:
-        text = self._cli.run(*command, "--format", options["format"], "--severity-error",
+    def _check(self, command: list[str], options: dict, path: str, source: str) -> str:
+        return self._cli.run(*command, "--format", options["format"], "--severity-error",
                              *_flag("--severity-warning", options["warnings"]), "-o", path, source)
-        found = [(int(number), what.strip()) for number, what in re.findall(r"Found (\d+) ([a-z ]+)", text)]
-        return [f"{number} {what if number > 1 else what.removesuffix('s')}." for number, what in found if number]
 
     # Shared
+
+    def _unfilled_note(self) -> list[str]:
+        count = self._source.unfilled
+        return [f"{count} {'zones have' if count > 1 else 'zone has'} no fill, so that copper is missing. "
+                "Fill the zones in KiCad and export again."] if count else []
 
     def _schematic(self) -> str:
         if not self._source.schematic:
             raise ExportError("There is no schematic with the name of the board in the project folder.")
         return self._source.schematic
 
-    def _existing(self, layers: list[str]) -> list[str]:
+    def _existing(self, layers: Iterable[str]) -> list[str]:
         return [layer for layer in layers if layer in self._source.layers]
 
     @staticmethod
@@ -280,6 +319,30 @@ def _batches(pages: list[dict], available: list[str]) -> list[_Batch]:
         layers = [own[i] if i in own else spare.pop() for i in range(len(pages))]
         batches.append(_Batch(layers, list(common), mirror, numbers))
     return batches
+
+
+def _is_complete_step(path: str) -> bool:
+    if not os.path.isfile(path):
+        return False
+    with open(path, "rb") as file:
+        file.seek(max(0, os.path.getsize(path) - 200))
+        return STEP_END in file.read()
+
+
+def _found(path: str, file_format: str) -> list[str]:
+    """What a DRC or ERC report counts. It is read from the file: what the program prints is in the language of KiCad."""
+    with open(path, encoding="utf-8", errors="replace") as file:
+        text = file.read()
+    if file_format == "json":
+        data = json.loads(text)
+        sheets = [data, *data.get("sheets", [])]
+        counts = [sum(len(sheet.get(key, [])) for sheet in sheets)
+                  for key in ("violations", "unconnected_items", "schematic_parity")]
+    else:
+        counts = [sum(map(int, re.findall(pattern, text))) for pattern in (
+            r"\*\* (?:Found (?=\d+ DRC)|ERC messages: )(\d+)", r"\*\* Found (\d+) unconnected", r"\*\* Found (\d+) Footprint")]
+    names = ("violation", "unconnected item", "schematic parity issue")
+    return [f"{count} {name}{'s' if count > 1 else ''}." for count, name in zip(counts, names) if count]
 
 
 def _flag(name: str, on: bool) -> list[str]:

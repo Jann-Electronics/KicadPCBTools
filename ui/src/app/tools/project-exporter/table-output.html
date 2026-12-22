@@ -11,6 +11,9 @@
             }
           </select>
         </div>
+        @for (note of bom().notes; track $index) {
+          <p class="warn">{{ note }}</p>
+        }
       </app-bom-columns>
     } @else {
       <section class="group">

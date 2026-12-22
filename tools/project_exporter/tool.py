@@ -139,6 +139,7 @@ class ProjectExporterTool(Tool):
             state["fields"] = [{"name": f.parameter, "show": f.show, "rename": f.rename} for f in m.get_available_fields()]
             state["groupings"] = m.get_grouping_list()
             state["grouping"] = m.get_grouping()
+            state["notes"] = m.get_notes()
         else:
             state["options"] = {name: getattr(m, f"get_{name}")() for name in PNP_OPTIONS}
             state["origins"] = m.get_origins_list()
@@ -283,7 +284,7 @@ class ProjectExporterTool(Tool):
             board.save()
         self._apply(config)
         tables = {file: manager.generate_file for file, manager in self._managers.items()}
-        exporter = Exporter(self._project, self._source(board), tables, progress)
+        exporter = Exporter(self._project, self._source(board), tables, progress, self._table_notes(config, ids))
         results = exporter.run(config["base"], outputs, names, self._cli_path())
         warning = ""
         try:
@@ -291,6 +292,12 @@ class ProjectExporterTool(Tool):
         except UserError as e:
             warning = str(e)
         return {"results": results, "state": self._board_state(), "warning": warning}
+
+    def _table_notes(self, config: dict, ids: list[str]) -> dict[str, list[str]]:
+        origins = {output["options"]["origin"] for output in config["outputs"]
+                   if output["kind"] == "gerbers" and (output["enabled"] or output["id"] in ids)}
+        pnp = [note for origin in sorted(origins) for note in self._managers[PNP].get_notes(origin == "drill")]
+        return {BOM: self._managers[BOM].get_notes(), PNP: pnp}
 
     def _source(self, board) -> Source:
         bounds = bounds_mm(read_edges(board, read_footprints(board)))
@@ -303,6 +310,8 @@ class ProjectExporterTool(Tool):
             board=path, schematic=self._schematic(), layers=[layer["name"] for layer in self._layers], copper=self._copper(),
             size=(bounds[2] - bounds[0], bounds[3] - bounds[1]) if bounds else None, paper=paper,
             title=project.get_project_name(),
+            unfilled=sum(not zone.is_rule_area() and any(map(is_copper_layer, zone.layers))
+                         and not (zone.filled and zone.filled_polygons) for zone in board.get_zones()),
             subtitle=", ".join(part for part in (project.get_title(), revision, project.get_company()) if part),
         )
 

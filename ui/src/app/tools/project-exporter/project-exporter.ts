@@ -136,6 +136,10 @@ export class ProjectExporter {
     return output ? targetOf(output, this.config().base, this.state().variables) : '';
   });
   protected readonly result = computed(() => this.results()[this.selectedId()] as Result | undefined);
+  /** The ones of the BOM are already next to its grouping. */
+  protected readonly notes = computed(() =>
+    (this.result()?.notes ?? []).filter((note) => !this.tables.bom().notes.includes(note)),
+  );
   protected readonly missingSchematic = computed(() => {
     const output = this.selected();
     return !!output && readsSchematic(output) && !this.state().hasSchematic;

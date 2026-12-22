@@ -83,6 +83,7 @@ def _write_txt(file_path: str, data: TableData) -> None:
 
 def _write_xlsx(file_path: str, data: TableData) -> None:
     import openpyxl  # type: ignore
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE  # type: ignore
     from openpyxl.styles import Alignment, Font  # type: ignore
 
     wb = openpyxl.Workbook()
@@ -96,7 +97,8 @@ def _write_xlsx(file_path: str, data: TableData) -> None:
 
     for row_idx, row in enumerate(data.components, 2):
         for col_idx, value in enumerate(row, 1):
-            ws.cell(row=row_idx, column=col_idx, value=value)  # type: ignore
+            cell = ws.cell(row=row_idx, column=col_idx, value=ILLEGAL_CHARACTERS_RE.sub("", str(value)))  # type: ignore
+            cell.data_type = "s"  # A value that starts with = is text, not a formula.
 
     # Adjust column width (50 characters max)
     for column in ws.columns:  # type: ignore

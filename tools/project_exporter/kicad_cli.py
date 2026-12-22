@@ -16,6 +16,14 @@ class Cancelled(Exception):
     pass
 
 
+class CliError(ExportError):
+    """'output' is everything the program wrote."""
+
+    def __init__(self, message: str, output: str):
+        super().__init__(message)
+        self.output = output
+
+
 class KiCadCli:
     """Can be used from several threads: never more than MAX_PROCESSES run at once."""
 
@@ -25,7 +33,7 @@ class KiCadCli:
         self._slots = threading.Semaphore(min(MAX_PROCESSES, os.cpu_count() or 1))
 
     def run(self, *args: str) -> str:
-        """What the program wrote. Raises ExportError if it fails and Cancelled if it was cancelled."""
+        """What the program wrote. Raises CliError if it fails and Cancelled if it was cancelled."""
         # KiCad does not delete its temporary PDF files, so it is given a folder that is deleted afterward.
         with self._slots, tempfile.TemporaryDirectory(prefix="pcb-tools-", ignore_cleanup_errors=True) as temp:
             if self._is_cancelled():
@@ -41,7 +49,7 @@ class KiCadCli:
             output = self._wait(process)
         if process.returncode:
             lines = [line.strip() for line in output.splitlines() if line.strip()]
-            raise ExportError("\n".join(lines[-3:]) or f"kicad-cli failed with code {process.returncode}.")
+            raise CliError("\n".join(lines[-3:]) or f"kicad-cli failed with code {process.returncode}.", output)
         return output
 
     def _wait(self, process: subprocess.Popen) -> str:

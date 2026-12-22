@@ -85,7 +85,7 @@
             @if (result()?.error; as error) {
               <p class="error note" role="status">{{ error }}</p>
             }
-            @for (note of result()?.notes; track $index) {
+            @for (note of notes(); track $index) {
               <p class="warn note">{{ note }}</p>
             }
             @if (missingSchematic()) {

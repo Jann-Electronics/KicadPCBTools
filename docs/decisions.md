@@ -174,6 +174,11 @@ Each point below is a decision that should not be reverted without reading why i
 - Each `kicad-cli` call that makes a layers PDF takes 2 to 5 seconds, with one page or ten. So pages that differ only in their first layer are made together and then put in order with `pypdf`.
 - With the Fit scale, the board does not cover the frame or the title block. KiCad's automatic scale does cover them.
 - `kicad-cli render` does not warn when the preset does not exist.
+- The result of the DRC and the ERC is read from the report. What `kicad-cli` prints is in the language of KiCad, and the report is always in English.
+- `kicad-cli` ends a STEP export with an error code when it skips a VRML model, although the file is complete. The file is kept, with a warning, only if it has its closing line.
+- `--check-zones` always refills: 48 s instead of 10 s in vme-wren. That is why it can be turned off.
+- Grouping the BOM never joins components without a value in the field, because they may be different parts.
+- Leftover Gerbers are reported and not deleted: the folder may have files from someone else.
 - Left out: variants, video, simulation and printing.
 
 ## Pending

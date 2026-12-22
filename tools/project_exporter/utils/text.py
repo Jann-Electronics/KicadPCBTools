@@ -22,6 +22,10 @@ def format_number(value: float, decimals: int) -> str:
     return text
 
 
+def replace_invalid(text: str) -> str:
+    return _INVALID_FILENAME_RE.sub("_", text)
+
+
 def sanitize_filename(name: str) -> str:
     """Replace characters that are not valid in file names (Windows is the most restrictive)."""
-    return _INVALID_FILENAME_RE.sub("_", name).strip().rstrip(". ")
+    return replace_invalid(name).strip().rstrip(". ")

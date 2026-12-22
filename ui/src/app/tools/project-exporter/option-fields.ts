@@ -86,6 +86,7 @@ export const FIELDS: Partial<Record<Kind, Section[]>> = {
       fields: [
         { type: 'choice', name: 'origin', label: 'Origin', choices: choices(['drill', 'Drill/place origin'], ['absolute', 'Page corner']) },
         { type: 'check', name: 'zip', label: 'One ZIP with all the files' },
+        { type: 'check', name: 'refill', label: 'Refill the zones first, slower on large boards' },
         { type: 'check', name: 'protelNames', label: 'Protel file extensions, such as .gtl and .gbl' },
         { type: 'check', name: 'subtractMask', label: 'Remove silkscreen over the solder mask openings' },
         { type: 'check', name: 'x2', label: 'Extended X2 format' },
@@ -111,7 +112,15 @@ export const FIELDS: Partial<Record<Kind, Section[]>> = {
       ],
     },
   ],
-  odb: [{ title: 'Options', fields: [{ type: 'choice', name: 'units', label: 'Units', choices: UNITS }] }],
+  odb: [
+    {
+      title: 'Options',
+      fields: [
+        { type: 'choice', name: 'units', label: 'Units', choices: UNITS },
+        { type: 'check', name: 'refill', label: 'Refill the zones first, slower on large boards' },
+      ],
+    },
+  ],
   ipc2581: [
     {
       title: 'Options',
@@ -160,6 +169,7 @@ export const FIELDS: Partial<Record<Kind, Section[]>> = {
         { type: 'choice', name: 'format', label: 'Format', choices: REPORT },
         { type: 'check', name: 'warnings', label: 'Include warnings' },
         { type: 'check', name: 'parity', label: 'Compare the board with the schematic' },
+        { type: 'check', name: 'refill', label: 'Refill the zones first, slower on large boards' },
       ],
     },
   ],

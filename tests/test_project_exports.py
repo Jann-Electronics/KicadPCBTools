@@ -13,7 +13,7 @@ from tests.test_project_exporter import make_snapshot
 from tools.project_exporter.config import FILENAME, read_config, write_config
 from tools.project_exporter.exporter import Exporter
 from tools.project_exporter.jobs import Jobs, Source, _batches, fit_scale, read_paper
-from tools.project_exporter.kicad_cli import Cancelled, KiCadCli
+from tools.project_exporter.kicad_cli import Cancelled, CliError, KiCadCli
 from tools.project_exporter.managers.bom_manager import BOMManager
 from tools.project_exporter.managers.pnp_manager import PickAndPlaceManager
 from tools.project_exporter.managers.project_manager import ProjectManager
@@ -29,9 +29,11 @@ LAYERS = [*COPPER, "F.SilkS", "B.SilkS", "F.Fab", "B.Fab", "Edge.Cuts"]
 class FakeCli:
     """Records the calls and writes something to the requested output."""
 
-    def __init__(self, output: str = ""):
+    def __init__(self, output: str = "", content: str = "x", fails: bool = False):
         self.calls: list[tuple[str, ...]] = []
         self._output = output
+        self._content = content
+        self._fails = fails
 
     def run(self, *args: str) -> str:
         self.calls.append(args)
@@ -39,7 +41,9 @@ class FakeCli:
         if os.path.isdir(target):
             target = os.path.join(target, "demo.drl" if "drill" in args else "demo-F_Cu.gtl")
         with open(target, "w", encoding="utf-8") as file:
-            file.write("x")
+            file.write(self._content)
+        if self._fails:
+            raise CliError("Last lines.", self._output)
         return self._output
 
 
@@ -109,10 +113,10 @@ class JobTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="pcbt-test-")
         self.addCleanup(self.temp.cleanup)
 
-    def make(self, kind: str, cli: FakeCli, schematic: str = "demo.kicad_sch", **options):
+    def make(self, kind: str, cli: FakeCli, schematic: str = "demo.kicad_sch", unfilled: int = 0, **options):
         output = new_output(kind, COPPER)
         output["options"].update(options)
-        source = Source(board="demo.kicad_pcb", schematic=schematic, layers=LAYERS, copper=COPPER)
+        source = Source(board="demo.kicad_pcb", schematic=schematic, layers=LAYERS, copper=COPPER, unfilled=unfilled)
         return Jobs(cli, source).make(output, "demo", self.temp.name)
 
     def test_gerbers_and_drills_share_the_origin(self):
@@ -132,8 +136,40 @@ class JobTests(unittest.TestCase):
         self.assertEqual([name for _, name in made.files], ["demo-F_Cu.gtl", "demo.drl"])
 
     def test_checks_report_what_they_found(self):
-        made = self.make("drc", FakeCli("Found 0 violations\nFound 1 unconnected items\nFound 3 schematic parity issues\n"))
-        self.assertEqual(made.notes, ["1 unconnected item.", "3 schematic parity issues."])
+        printed = "Encontradas 0 infracciones\nSe encontraron 1 elementos\nSe encontraron 3 problemas\nInforme guardado a demo.rpt\n"
+        report = "** Found 0 DRC violations **\n** Found 1 unconnected pads **\n** Found 3 Footprint errors **\n"
+        self.assertEqual(self.make("drc", FakeCli(printed, report)).notes, ["1 unconnected item.", "3 schematic parity issues."])
+        data = json.dumps({"violations": [{}, {}], "unconnected_items": [], "schematic_parity": []})
+        self.assertEqual(self.make("drc", FakeCli(printed, data), format="json").notes, ["2 violations."])
+        self.assertEqual(self.make("erc", FakeCli("", " ** ERC messages: 44  Errors 0  Warnings 44\n")).notes, ["44 violations."])
+        data = json.dumps({"sheets": [{"violations": [{}]}, {"violations": []}]})
+        self.assertEqual(self.make("erc", FakeCli("", data), format="json").notes, ["1 violation."])
+
+    def test_drc_says_when_the_schematic_was_not_compared(self):
+        made = self.make("drc", FakeCli("Found 0 violations\nFound 0 unconnected items\nSaved DRC Report to C:/tmp 1/demo.rpt\n"))
+        self.assertIn("not compared", made.notes[0])
+
+    def test_step_with_an_error_code_is_kept_only_if_complete(self):
+        text = "Cannot use VRML models.\nArchivo no encontrado: ${LIB}/R 1.step\nSTEP file 'demo.step' created."
+        made = self.make("model-3d", FakeCli(text, "ISO\nEND-ISO-10303-21;\n", fails=True))
+        self.assertIn("VRML", made.notes[0])
+        self.assertIn("R 1.step", made.notes[1])
+        self.assertNotIn("demo.step", made.notes[1])
+        with self.assertRaises(ExportError):
+            self.make("model-3d", FakeCli(text, "ISO\n", fails=True))
+
+    def test_zones_without_fill(self):
+        cli = FakeCli()
+        self.assertEqual(self.make("gerbers", cli, unfilled=2, layers=LAYERS).notes, [])
+        self.assertIn("--check-zones", cli.calls[0])
+        with tempfile.TemporaryDirectory() as self.temp.name:
+            cli = FakeCli()
+            self.assertIn("2 zones", self.make("gerbers", cli, unfilled=2, layers=LAYERS, refill=False).notes[0])
+            self.assertNotIn("--check-zones", cli.calls[0])
+
+    def test_the_model_only_needs_the_fill_with_copper(self):
+        self.assertEqual(self.make("model-3d", FakeCli(), unfilled=2).notes, [])
+        self.assertIn("1 zone has", self.make("model-3d", FakeCli(), unfilled=1, copper=True).notes[0])
 
     def test_without_schematic(self):
         cli = FakeCli()
@@ -214,6 +250,28 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaises(ExportError) as caught:
             self.export(outputs, {})
         self.assertIn("same file", str(caught.exception))
+
+    def test_loose_gerbers_need_their_own_folder(self):
+        first = new_output("gerbers", COPPER)
+        first["options"]["zip"] = False
+        second = {**first, "id": "gerbers-2", "file": "other"}
+        with self.assertRaises(ExportError) as caught:
+            self.export([first, second], {})
+        self.assertIn("same files in", str(caught.exception))
+
+    def test_leftover_gerbers_are_named(self):
+        names = ["demo-F_Cu.gtl", "demo-In1_Cu.g1", "demo-job.gbrjob", "demo.drl", "demo.glb", "demo-notes.txt", "demo2-F_Cu.gtl"]
+        for name in names:
+            open(os.path.join(self.folder, name), "w").close()
+        exporter = Exporter(self.project, Source("", "", LAYERS, COPPER), {}, lambda step: True)
+        note, = exporter._leftovers(self.folder, [os.path.join(self.folder, "demo-F_Cu.gtl")])
+        self.assertTrue(note.endswith(": demo-In1_Cu.g1, demo-job.gbrjob, demo.drl."), note)
+
+    def test_a_revision_with_a_slash_is_one_folder(self):
+        self.project._snapshot.revision = "1.0/2"
+        exporter = Exporter(self.project, Source("", "", LAYERS, COPPER), {}, lambda step: True)
+        target = exporter.target("${REVISION}", new_output("drc", COPPER))
+        self.assertEqual(target, os.path.join(self.folder, "1.0_2", "reports", "demo-drc.rpt"))
 
     def test_cancelling_reports_every_output(self):
         results = self.export([new_output(BOM, COPPER), new_output("drc", COPPER)], {BOM: lambda: "x"}, lambda step: False)

@@ -7,18 +7,19 @@ import unittest
 from types import SimpleNamespace
 
 from kipy.proto.board.board_types_pb2 import (
-    BoardGraphicShape, BoardLayer, BoardText, BoardTextBox, FootprintInstance, Pad, Track,
+    BoardGraphicShape, BoardLayer, BoardText, BoardTextBox, Dimension, FootprintInstance, Pad, Track,
 )
 from kipy.proto.common.commands import editor_commands_pb2
 from kipy.proto.common.types import DocumentSpecifier, KiCadObjectType
+from kipy.proto.common.types.base_types_pb2 import AxisAlignment
 
 from host.errors import UserError
 from pcb.geometry import board_area
 from pcb.board_reader import edge_geometry
 from tools.board_rotate.contents import count_contents
-from tools.board_rotate.home import FILENAME, read_angle
+from tools.board_rotate.home import FILENAME, Saved, read_angle
 from tools.board_rotate.manager import BoardRotateManager
-from tools.board_rotate.rotation import Rotation, TiltedTextBoxError
+from tools.board_rotate.rotation import Rotation, is_tilted, quarter_of
 from tools.board_rotate.sides import straight_sides
 
 MM = 1_000_000
@@ -65,7 +66,7 @@ class FakeKiCad:
         self._pending = None
 
     def get_project(self):
-        return SimpleNamespace(path=self.folder)
+        return SimpleNamespace(path=self.folder, name="board")
 
     def get_as_string(self):
         return self.text
@@ -162,11 +163,36 @@ class RotationTest(unittest.TestCase):
         self.assertEqual((b.x_nm - a.x_nm, b.y_nm - a.y_nm), (2 * MM, 2 * MM))
         self.assertAlmostEqual((a.x_nm + b.x_nm) / 2 / MM, 5, places=5)
 
-    def test_a_tilted_text_box_is_refused(self):
+    def test_only_boxes_off_the_right_angles_are_tilted(self):
         box = BoardTextBox()
-        put(box.textbox.top_left, 70, 70)
-        with self.assertRaises(TiltedTextBoxError):
-            self.tilt.turn(box)
+        # KiCad gives no second corner: left and above the origin it still looks like a box.
+        put(box.textbox.top_left, -70, -70)
+        found = []
+        for angle in (0, 90, -180, 270, 10, -30):
+            box.textbox.attributes.angle.value_degrees = angle
+            found.append(is_tilted(box))
+        self.assertEqual(found, [False, False, False, False, True, True])
+
+    def test_a_box_turned_in_kicad_keeps_the_order_of_its_corners(self):
+        box = BoardTextBox()
+        put(box.textbox.top_left, 0, 0)
+        put(box.textbox.bottom_right, 5, -20)
+        box.textbox.attributes.angle.value_degrees = 90
+        self.quarter.turn(box)
+        self.assertEqual((box.textbox.bottom_right.x_nm, box.textbox.bottom_right.y_nm), (-20 * MM, -5 * MM))
+
+    def test_dimensions_change_axis_and_come_back_by_any_path(self):
+        def after(*angles):
+            size = Dimension()
+            size.orthogonal.alignment = AxisAlignment.AA_X_AXIS
+            size.orthogonal.height.value_nm = 5
+            for a, b in zip((0, *angles), angles):
+                Rotation(b - a, (0, 0), quarter_of(b) - quarter_of(a)).turn(size)
+            return size.orthogonal.alignment, size.orthogonal.height.value_nm
+
+        x, y = AxisAlignment.AA_X_AXIS, AxisAlignment.AA_Y_AXIS
+        self.assertEqual([after(90), after(180), after(-90), after(30)], [(y, 5), (x, -5), (y, -5), (x, 5)])
+        self.assertEqual({after(30, 90, 0), after(45, 45.0001, 0), after(120, -100, 180, 0)}, {(x, 5)})
 
     def test_a_text_turns_once(self):
         text = BoardText()
@@ -206,19 +232,19 @@ class SidesTest(unittest.TestCase):
 class AngleTest(unittest.TestCase):
     def test_the_angle_is_the_one_most_components_share(self):
         fps = [footprint(str(i), angle=angle) for i, angle in enumerate((30, 120, -60, 7))]
-        reading = read_angle(fps, {"0": 0, "1": 90, "2": -90, "3": 0, "deleted": 5})
+        reading = read_angle(fps, Saved(home={"0": 0, "1": 90, "2": -90, "3": 0, "deleted": 5}))
         self.assertEqual((reading.angle, reading.agree, reading.known, reading.clear), (30, 3, 4, True))
 
     def test_both_names_of_half_a_turn_are_one_angle(self):
         fps = [footprint("0", angle=180), footprint("1", angle=-179.9999), footprint("2", angle=10)]
-        self.assertEqual(read_angle(fps, {"0": 0, "1": 0, "2": 0}).agree, 2)
+        self.assertEqual(read_angle(fps, Saved(home={"0": 0, "1": 0, "2": 0})).agree, 2)
 
     def test_it_is_unclear_without_a_majority(self):
         fps = [footprint("0", angle=10), footprint("1", angle=20)]
-        self.assertFalse(read_angle(fps, {"0": 0, "1": 0}).clear)
+        self.assertFalse(read_angle(fps, Saved(home={"0": 0, "1": 0})).clear)
 
     def test_it_is_not_rounded_to_whole_hundredths(self):
-        self.assertEqual(read_angle([footprint("0", angle=29.9983)], {"0": 0}).angle, 29.9983)
+        self.assertEqual(read_angle([footprint("0", angle=29.9983)], Saved(home={"0": 0})).angle, 29.9983)
 
 
 class ContentsTest(unittest.TestCase):
@@ -226,8 +252,27 @@ class ContentsTest(unittest.TestCase):
         text = ('(kicad_pcb\n\t(generated\n\t)\n\t(table\n\t)\n\t(footprint "a"\n\t\t(group ""\n\t\t)\n\t)\n\t(group ""\n\t)\n'
                 '\t(zone\n\t\t(locked yes)\n\t\t(polygon\n\t\t)\n\t)\n\t(zone\n\t\t(net 1)\n\t\t(polygon\n\t\t)\n\t)\n'
                 '\t(segment\n\t\t(locked yes)\n\t)\n)')
-        found = {k: v for k, v in count_contents(SimpleNamespace(get_as_string=lambda: text)).items() if v}
-        self.assertEqual(found, {"tuningPatterns": 1, "tables": 1, "footprintExtras": 1, "zones": 1})
+        self.assertEqual(self.count(text), {"tuningPatterns": 1, "tables": 1, "footprintExtras": 1, "zones": 1})
+
+    def test_what_is_inside_components_counts(self):
+        text = ('(kicad_pcb\n\t(footprint "a"\n\t\t(point\n\t\t)\n\t\t(barcode\n\t\t)\n\t\t(fp_rect\n\t\t\t(fill hatch)\n\t\t)\n\t)\n'
+                '\t(gr_rect\n\t\t(fill cross_hatch)\n\t)\n\t(gr_rect\n\t\t(fill yes)\n\t)\n)')
+        self.assertEqual(self.count(text), {"points": 1, "barcodes": 1, "hatches": 2})
+        fp, box = footprint("a"), BoardTextBox()
+        box.textbox.attributes.angle.value_degrees = 30
+        fp.definition.items.add().Pack(box)
+        self.assertEqual(self.count("", [fp], [box]), {"tiltedTextBoxes": 2})
+
+    def test_the_drc_exclusions_come_from_the_project(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "board.kicad_pro"), "w", encoding="utf-8") as file:
+                json.dump({"board": {"design_settings": {"drc_exclusions": [["a", ""], ["b", ""]]}}}, file)
+            self.assertEqual(self.count("", folder=folder), {"exclusions": 2})
+
+    @staticmethod
+    def count(text, footprints=(), text_boxes=(), folder=""):
+        counts = count_contents(FakeKiCad(folder, [], text=text), footprints, text_boxes)
+        return {k: v for k, v in counts.items() if v}
 
 
 class ManagerTest(unittest.TestCase):
@@ -319,6 +364,41 @@ class ManagerTest(unittest.TestCase):
         self.board.items[KiCadObjectType.KOT_PCB_FOOTPRINT][0].orientation.value_degrees += 10
         self.manager.turn(0)
         self.assertEqual(self.orientations(), [10, 90, 0])
+
+    def turn_by_hand(self, degrees, uids):
+        for fp in self.board.items[KiCadObjectType.KOT_PCB_FOOTPRINT]:
+            if fp.id.value in uids:
+                fp.orientation.value_degrees += degrees
+
+    def test_turning_most_components_by_hand_does_not_turn_the_board(self):
+        self.board.items[KiCadObjectType.KOT_PCB_FOOTPRINT].append(footprint("c", 3, 3))
+        self.manager.turn(60)
+        self.manager.turn(0)
+        for uids in ("ab", "c"):
+            self.turn_by_hand(90, uids)
+            state = self.manager.read()
+            self.assertEqual((state["angle"], state["isClear"]), (0, True))
+
+    def test_the_angle_is_known_with_all_turned_by_hand_on_a_turned_board(self):
+        self.manager.turn(60, [50, 20])
+        self.turn_by_hand(90, "ab")
+        self.assertEqual(self.manager.angle(), 60)
+
+    def test_a_single_component_on_the_turning_point_is_enough(self):
+        self.board.items[KiCadObjectType.KOT_PCB_FOOTPRINT] = [footprint("a", 5, 0)]
+        self.manager.turn(60, [5, 0])
+        self.assertEqual(self.manager.angle(), 60)
+        self.manager.turn(0)
+        self.assertEqual(self.manager.angle(), 0)
+
+    def test_a_board_turned_in_kicad_is_noticed(self):
+        self.manager.turn(60)
+        self.manager.turn(0)
+        turn = Rotation(90, (50 * MM, 20 * MM))
+        for items in self.board.items.values():
+            for item in items:
+                turn.turn(item)
+        self.assertEqual(self.manager.angle(), 90)
 
     def test_boards_it_would_break_are_refused(self):
         self.board.text = "(kicad_pcb\n\t(generated\n\t)\n)"

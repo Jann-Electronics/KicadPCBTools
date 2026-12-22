@@ -83,7 +83,9 @@ export class BoardRotate {
     if (!folder) return 'Save the board in KiCad first: its home position is kept next to the project.';
     if (!hasComponents) return 'The board needs at least one component, to know later how much it is turned.';
     if (contents.tuningPatterns)
-      return 'This board has length tuning patterns. KiCad does not let a plugin turn them, so they would not match their tracks.';
+      return 'This board has length tuning patterns, and a plugin cannot turn them. In KiCad, select them and use Ungroup: the tracks stay, but they can no longer be tuned as a pattern.';
+    if (contents.tiltedTextBoxes)
+      return 'This board has tilted text boxes, and KiCad would break them. Set their angle to 0° or 90° first.';
     if (!isClear) return 'The components do not agree on how much the board is turned. Set the current position as home.';
     return '';
   });

@@ -41,7 +41,7 @@ from .home import (
     same_angle,
     write_saved,
 )
-from .rotation import Rotation, TiltedTextBoxError, normalize
+from .rotation import Rotation, normalize, quarter_of
 from .sides import straight_sides
 
 TURNED = {
@@ -72,7 +72,7 @@ class BoardRotateManager:
         folder = board.get_project().path
         footprints = _read(board, Kind.KOT_PCB_FOOTPRINT)
         saved = read_saved(folder)
-        reading = read_angle(footprints, saved.home)
+        reading = read_angle(footprints, saved)
         shapes, edges = _read_edges(board, footprints)
         pivot = find_pivot(footprints, saved, reading.angle)
         middle = _middle(edges, footprints, reading.angle, pivot)
@@ -87,7 +87,7 @@ class BoardRotateManager:
             "drill": _origin(board, BoardOriginType.BOT_DRILL),
             "components": [_component(fp) for fp in footprints],
             "views": saved.views,
-            "contents": count_contents(board),
+            "contents": count_contents(board, footprints, _read(board, Kind.KOT_PCB_TEXTBOX)),
             "sides": straight_sides(shapes, board_area(edges)),
             "outline": svg_path(edges),
             **_circle(edges or [Point(fp.position.x_nm, fp.position.y_nm) for fp in footprints]),
@@ -104,7 +104,7 @@ class BoardRotateManager:
         saved = read_saved(board.get_project().path)
         if not saved.home:
             return 0.0
-        reading = read_angle(_read(board, Kind.KOT_PCB_FOOTPRINT), saved.home)
+        reading = read_angle(_read(board, Kind.KOT_PCB_FOOTPRINT), saved)
         return reading.angle if reading.clear and not same_angle(reading.angle, 0) else 0.0
 
     def turn(self, target: float, around: list[float] | None = None) -> int:
@@ -121,13 +121,17 @@ class BoardRotateManager:
         if not footprints:
             raise UserError("The board needs at least one component, to know later how much it is turned.")
         saved = read_saved(folder)
-        reading = read_angle(footprints, saved.home)
+        reading = read_angle(footprints, saved)
         if not reading.clear:
             raise UserError(UNCLEAR)
         if same_angle(target, reading.angle):
             return 0
-        if count_contents(board)["tuningPatterns"]:
-            raise UserError("This board has length tuning patterns, and they would not turn with their tracks.")
+        contents = count_contents(board, footprints, items[Kind.KOT_PCB_TEXTBOX])
+        if contents["tuningPatterns"]:
+            raise UserError("This board has length tuning patterns, and they would not turn with their tracks. "
+                            "Ungroup them in KiCad first.")
+        if contents["tiltedTextBoxes"]:
+            raise UserError("This board has tilted text boxes, and KiCad's API would break them.")
         if saved.pivot != FIXED and not same_angle(reading.angle, 0):
             raise UserError("The old Board Rotate plugin turned this board around another point. "
                             "Turn it back to 0 degrees there first.")
@@ -144,13 +148,10 @@ class BoardRotateManager:
             around = around or middle
             remember_turn(saved, target, joined_pivot(reading.angle, pivot, target, around))
 
-        turn = rotation(target - reading.angle, around)
+        turn = rotation(target - reading.angle, around, quarter_of(target) - quarter_of(reading.angle))
         turned = [item for group in items.values() for item in group]
-        try:
-            for item in turned:
-                turn.turn(item)
-        except TiltedTextBoxError:
-            raise UserError("This board has tilted text boxes, and KiCad's API would break them.") from None
+        for item in turned:
+            turn.turn(item)
         # Before rotating: the file describes home, which does not change if something fails later.
         write_saved(folder, saved)
         with commit(board, "Rotate Board"):
@@ -164,7 +165,7 @@ class BoardRotateManager:
         footprints = _read(board, Kind.KOT_PCB_FOOTPRINT)
         saved = read_saved(folder)
         # With this centre it is still possible to go back if undo reaches the previous position.
-        saved.pivot_xy = find_pivot(footprints, saved, read_angle(footprints, saved.home).angle)
+        saved.pivot_xy = find_pivot(footprints, saved, read_angle(footprints, saved).angle)
         saved.pivot = FIXED
         saved.home |= home_of(footprints, 0)
         saved.home_xy = places_of(footprints, 0, (0, 0))

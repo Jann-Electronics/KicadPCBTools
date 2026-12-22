@@ -20,8 +20,11 @@ Turns the whole board so that any side is level, and turns it back later. KiCad 
 ## Good to know
 
 - The angle is not stored: it comes from the orientation of the components. A Ctrl+Z in KiCad cannot leave it wrong.
-- It does not turn a board with length tuning patterns, because the API cannot see them and they would be left behind.
-- Tables and barcodes do not move. Text boxes and images move without tilting. The screen lists what will not turn well before you apply.
+- It does not turn a board with length tuning patterns, because the API cannot see them and they would be left behind. Ungroup them in KiCad first: the tracks stay, but they can no longer be tuned as a pattern.
+- It does not turn a board with tilted text boxes, because the API would break them. At 90 or 180 degrees they are fine.
+- Tables, barcodes and reference points do not move, also inside components. Text boxes and images move without tilting. The screen lists what will not turn well before you apply.
+- Shapes with hatch fill lose it, and going back home does not restore it.
+- DRC exclusions do not turn: the violations can show again, and after going home some may have to be excluded again.
 - Zone locks, hatch smoothing, and groups and dimensions inside footprints are lost.
 - A rectangle turned to an angle that is not square becomes a polygon, as in KiCad.
 - Turn the board back to home before you export Gerbers or Pick and Place files. Project Exporter warns when it is turned.

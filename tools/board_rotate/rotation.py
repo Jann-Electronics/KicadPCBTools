@@ -12,6 +12,7 @@ from kipy.proto.board.board_types_pb2 import (
     Pad,
     Zone,
 )
+from kipy.proto.common.types.base_types_pb2 import AxisAlignment
 
 POSITIONS = {
     "position", "start", "mid", "end", "point", "center", "radius_point", "control1", "control2",
@@ -21,10 +22,6 @@ POSITIONS = {
 RELATIVE = {"DrillProperties", "PadStackLayer", "ThermalSpokeSettings", "HatchFillSettings"}
 # What a footprint carries inside. The 3D models follow the footprint.
 CHILDREN = (Pad, BoardGraphicShape, BoardText, BoardTextBox, Field, Zone, Dimension)
-
-
-class TiltedTextBoxError(ValueError):
-    """The API does not give the corners of a tilted text box: sending it again breaks it."""
 
 
 def normalize(degrees: float) -> float:
@@ -37,12 +34,26 @@ def normalize(degrees: float) -> float:
     return round(turned, 9) + 0.0
 
 
-class Rotation:
-    """Counterclockwise degrees on screen, as in KiCad, around a point in nm."""
+def quarter_of(angle: float) -> int:
+    """The quarter turn closest to a board angle, off exact halves so that a rounding at 45 degrees does not matter."""
+    return round(angle / 90 - 0.01)
 
-    def __init__(self, degrees: float, center: tuple[int, int]):
+
+def is_tilted(box: BoardTextBox) -> bool:
+    """The API does not give the corners of a tilted text box: sending it again breaks it."""
+    return normalize(box.textbox.attributes.angle.value_degrees) % 90 != 0
+
+
+class Rotation:
+    """Counterclockwise degrees on screen, as in KiCad, around a point in nm.
+
+    'quarters' is how many quarter turns the horizontal and vertical dimensions take.
+    """
+
+    def __init__(self, degrees: float, center: tuple[int, int], quarters: int = 0):
         self.degrees = degrees
         self.center = center
+        self.quarters = quarters % 4
         self.is_square = normalize(degrees) % 90 == 0
         radians = math.radians(degrees)
         self._cos, self._sin = math.cos(radians), math.sin(radians)
@@ -59,6 +70,8 @@ class Rotation:
         if kind == "TextBox":
             self._turn_text_box(message)
             return
+        if kind == "OrthogonalDimensionAttributes":
+            self._turn_axis(message)
         if kind == "GraphicShape" and message.WhichOneof("geometry") == "rectangle" and not self.is_square:
             _to_polygon(message)
         for field, value in message.ListFields():
@@ -70,6 +83,14 @@ class Rotation:
         for field in message.DESCRIPTOR.fields:
             if field.message_type is not None and field.message_type.name == "Angle":
                 self._turn_angle(getattr(message, field.name))
+
+    def _turn_axis(self, dimension: Message) -> None:
+        for _ in range(self.quarters):
+            if dimension.alignment == AxisAlignment.AA_Y_AXIS:
+                dimension.alignment = AxisAlignment.AA_X_AXIS
+                dimension.height.value_nm = -dimension.height.value_nm
+            else:
+                dimension.alignment = AxisAlignment.AA_Y_AXIS
 
     def _turn_angle(self, angle: Message) -> None:
         angle.value_degrees = normalize(angle.value_degrees + self.degrees)
@@ -94,8 +115,6 @@ class Rotation:
 
     def _turn_text_box(self, box: Message) -> None:
         a, b = box.top_left, box.bottom_right
-        if a.x_nm >= b.x_nm or a.y_nm >= b.y_nm:
-            raise TiltedTextBoxError
         if self.is_square:
             (ax, ay), (bx, by) = self.point(a.x_nm, a.y_nm), self.point(b.x_nm, b.y_nm)
             self._turn_angle(box.attributes.angle)
@@ -105,8 +124,7 @@ class Rotation:
             x, y = self.point(*center)
             ax, ay, bx, by = (round(v) for v in (a.x_nm + x - center[0], a.y_nm + y - center[1],
                                                  b.x_nm + x - center[0], b.y_nm + y - center[1]))
-        a.x_nm, b.x_nm = sorted((ax, bx))
-        a.y_nm, b.y_nm = sorted((ay, by))
+        a.x_nm, a.y_nm, b.x_nm, b.y_nm = ax, ay, bx, by
 
 
 def _to_polygon(shape: Message) -> None:

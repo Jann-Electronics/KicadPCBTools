@@ -60,17 +60,20 @@ Each point below is a decision that should not be reverted without reading why i
 ## Board Rotate
 
 - It turns the board itself, not the view: it is the only way for 45 degree routing to follow a slanted side. Everything goes in one commit and is undone with one Ctrl+Z.
-- The angle is not stored: it comes from the orientation of the components compared with the home position, by majority. That way a Ctrl+Z in KiCad cannot leave it wrong.
+- The angle is not stored: it comes from the orientation of the components compared with the home position. A saved turn that explains where the components are wins; if none does, it is by majority. Before, turning most components by hand passed for a turn of the board. That way a Ctrl+Z in KiCad cannot leave it wrong.
 - Home, turns and views are kept in `slimeki-rotate.json`, the file of the original plugin.
 - The turning point is chosen for each turn: board center, grid or drill origin, component, pad, corner, middle of a side or a free point. Several turns around different points equal a single turn around another point: that one is stored, and going home leaves the board exactly where it was.
 - If a Ctrl+Z goes back to an angle that was used with several points, the right turn comes from where the components are.
 - The center of a component is the center of its pads. The origin of a connector is often its pin 1.
 - Turning 60 degrees and back leaves differences of up to 2 nm, and the DRC result is the same.
-- With length tuning patterns it does not turn: the API does not see them and they would be left apart from their tracks. They are searched for in the board text.
-- Tables and barcodes do not move. Text boxes and images move without tilting. The screen warns about it.
+- With length tuning patterns it does not turn: the API does not see them and they would be left apart from their tracks. They are searched for in the board text. Ungrouped in KiCad, only their tracks remain and the board turns.
+- For a tilted text box the API gives only one corner: it is recognized by its angle and the board is refused.
+- The API does not know hatch fills: shapes come back without them.
+- Tables, barcodes and reference points do not move, also inside components. Text boxes and images move without tilting. The screen warns about it.
 - Zone locks, hatch smoothing, and the groups and dimensions inside footprints are lost.
 - A rectangle turned to an angle that is not square becomes a polygon, also when it comes back. KiCad does the same.
-- Origins, the grid and DRC exclusions do not turn.
+- Horizontal and vertical dimensions take the axis closest to the board angle, counted from home and not from each turn, so they come back right by any path.
+- Origins, the grid and DRC exclusions do not turn. An exclusion includes the position, so 1 nm of rounding is enough to lose it.
 - Project Exporter warns when the board is turned: the files would come out turned.
 
 ## Zone Corner Rounding

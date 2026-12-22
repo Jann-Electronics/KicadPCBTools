@@ -46,19 +46,26 @@ export function nearestLevel(side: Side): Facing {
 /** How many things on the board the KiCad API does not turn, or does not turn well. */
 export interface Contents {
   tuningPatterns: number;
+  tiltedTextBoxes: number;
   tables: number;
   barcodes: number;
+  /** Reference points. */
+  points: number;
   images: number;
   textBoxes: number;
+  /** Shapes filled with hatch lines. */
+  hatches: number;
   footprintExtras: number;
   /** Locked zones or zones with smoothed hatch. */
   zones: number;
+  /** DRC violations that were excluded. */
+  exclusions: number;
 }
 
 export function notesFor(contents: Contents): string[] {
-  const { tables, barcodes, images, textBoxes, footprintExtras, zones } = contents;
-  const fixed = tables + barcodes;
+  const { tables, barcodes, points, images, textBoxes, hatches, footprintExtras, zones, exclusions } = contents;
   return [
+    hatches ? `${count(hatches, 'shape')} will lose the hatch fill, and going back home does not restore it.` : '',
     zones ? `${count(zones, 'zone')} will lose the lock or the hatch smoothing.` : '',
     footprintExtras
       ? `${count(footprintExtras, 'group or dimension', 'groups or dimensions')} inside components will be lost.`
@@ -67,7 +74,12 @@ export function notesFor(contents: Contents): string[] {
       ? `${count(textBoxes, 'text box', 'text boxes')} will move but stay straight, unless the turn is 90° or 180°.`
       : '',
     images ? `${count(images, 'reference image')} will move but not turn.` : '',
-    fixed ? `${count(fixed, 'table or barcode', 'tables or barcodes')} will stay in place.` : '',
+    tables ? `${count(tables, 'table')} will stay in place.` : '',
+    barcodes ? `${count(barcodes, 'barcode')} will stay in place, also inside components.` : '',
+    points ? `${count(points, 'reference point')} will stay in place, also inside components.` : '',
+    exclusions
+      ? `${count(exclusions, 'DRC exclusion')} will not turn, so excluded violations can show again. Going home may not hide them all.`
+      : '',
   ].filter(Boolean);
 }
 

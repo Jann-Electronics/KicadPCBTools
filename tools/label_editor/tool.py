@@ -1,5 +1,6 @@
 import os
 import re
+from collections.abc import Callable
 
 from host import clipboard
 from host.errors import UserError
@@ -121,31 +122,47 @@ class LabelEditorTool(Tool):
         self.manager.select(labels)
 
     @command
-    def save(self, folder: str, templates: list[dict]) -> None:
-        """'folder' is the one of the project the templates came from: KiCad may have switched to another."""
-        write_templates(folder, templates)
+    def keep_template(self, folder: str, template: dict) -> list[dict]:
+        """
+        'folder' is the one of the project 'open' gave, because KiCad may have switched to another, or '' for every project.
+        It replaces the one with its id. As in the other two, the file is read again: another window may have changed it.
+        """
+        def keep(templates: list[dict]) -> list[dict]:
+            _check_name(templates, template["id"], template["name"])
+            if any(t["id"] == template["id"] for t in templates):
+                return [template if t["id"] == template["id"] else t for t in templates]
+            return [*templates, template]
+
+        return self._change_templates(folder, keep)
 
     @command
-    def share(self, template: dict) -> list[dict]:
-        """Keeps a template for every project. The file is read again: another window may have changed it."""
-        others = [t for t in read_templates(self._shared_folder()) if t["name"] != template["name"]]
-        return self._write_shared([*others, template])
+    def rename_template(self, folder: str, template: str, name: str) -> list[dict]:
+        def rename(templates: list[dict]) -> list[dict]:
+            if all(t["id"] != template for t in templates):
+                raise UserError("That template no longer exists. Reload the board to see the ones there are.")
+            _check_name(templates, template, name)
+            return [{**t, "name": name} if t["id"] == template else t for t in templates]
+
+        return self._change_templates(folder, rename)
 
     @command
-    def unshare(self, template: str) -> list[dict]:
-        return self._write_shared([t for t in read_templates(self._shared_folder()) if t["id"] != template])
+    def delete_template(self, folder: str, template: str) -> list[dict]:
+        return self._change_templates(folder, lambda templates: [t for t in templates if t["id"] != template])
 
-    def _shared_folder(self) -> str:
-        folder = self.host.settings.folder
+    def _change_templates(self, folder: str, change: Callable[[list[dict]], list[dict]]) -> list[dict]:
         if not folder:
-            raise UserError("KiCad did not say where the plugin keeps its files, so nothing was saved.")
-        return folder
-
-    def _write_shared(self, templates: list[dict]) -> list[dict]:
-        folder = self._shared_folder()
-        os.makedirs(folder, exist_ok=True)
+            folder = self.host.settings.folder
+            if not folder:
+                raise UserError("KiCad did not say where the plugin keeps its files, so nothing was saved.")
+            os.makedirs(folder, exist_ok=True)
+        templates = change(read_templates(folder))
         write_templates(folder, templates)
         return templates
+
+
+def _check_name(templates: list[dict], uid: str, name: str) -> None:
+    if any(t["name"] == name and t["id"] != uid for t in templates):
+        raise UserError(f"There is already a template called {name}. Use another name, or reload the board to see it.")
 
 
 def _path_of(board) -> str:

@@ -146,7 +146,7 @@ Each point below is a decision that should not be reverted without reading why i
 - What cuts cannot be a label alone: it prints nothing. It joins the shape behind it, stays with it when ungrouped, and becomes solid if that shape is deleted.
 - KiCad allows overlapping silkscreen inside a footprint, and its DRC warns between two (`silk_overlap`). That is why the editor offers to group them. The pieces with cuts go behind, so they do not cut the others.
 - Saving says which board it is for, because it happens by itself and KiCad may have switched to another one.
-- Templates are kept in the project or, for all projects, in the plugin settings folder. Changing one does not change labels already placed, and a label does not follow its connector.
+- Templates are kept in the project or, for all projects, in the plugin settings folder. They keep what they are cut around; those of version 1.1.0 take the last one used. Each change reads the file again, so two windows do not lose what the other saved. Changing one does not change labels already placed, and a label does not follow its connector.
 - A label selected in KiCad is selected here only while this window is not in use, and only the list selects in KiCad: a click in the drawing would lose the connector selected there.
 - An ellipse keeps its angle in `turned`. A curved side keeps the tangent of a quarter of its arc, which does not change when the label is moved, turned or scaled. A corner that touches a curved side is always square.
 - Crossed lines are placed as two sets of polygons that overlap. Joined, a whole board has more than 30000 holes and each check takes over 5 seconds.

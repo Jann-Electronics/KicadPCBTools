@@ -10,6 +10,7 @@ import { Job } from '../../core/job';
 import { boardLoader } from '../../core/loader';
 import { pollWhileVisible } from '../../core/poll';
 import { ZoomView } from '../../core/zoom-view';
+import { Glyph } from '../../shared/glyph';
 import { JobStatus } from '../../shared/job-status';
 import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
@@ -18,23 +19,27 @@ import { ToolPage } from '../../shared/tool-page';
 import { stepsOf } from './artwork';
 import { Clash, clashWarnings, fineWarning } from './checks';
 import { labelFor, pinTextSize, rowOf, Side as RowSide, titleOf } from './connector';
-import { Around, art, boundsOfAll, Box, boxOf, Item, newId, resolve, round, Text, text } from './design';
+import { Around, art, boundsOfAll, Box, boxOf, Item, newId, round, Text, text } from './design';
 import { Part } from './drawing';
 import { Editor } from './editor';
 import { ItemProperties } from './item-properties';
-import { LabelArt } from './label-art';
 import { Importing, LabelCanvas } from './label-canvas';
 import { LabelToolbar } from './label-toolbar';
 import { keyOf, nameOf, toStored } from './pieces';
 import { SpotEdit } from './spot-edit';
 import { readSvg, SvgFile } from './svg-file';
 import { Draft, Sync } from './sync';
+import { Thumbnail } from './thumbnail';
 
 interface Template {
   id: string;
   name: string;
   items: readonly Item[];
+  /** Those of version 1.1.0 do not have it. */
+  cut?: Around;
 }
+
+type Listed = Template & { shared: boolean };
 
 interface Opened {
   /** Project folder, or '' if the board has not been saved. */
@@ -61,7 +66,7 @@ const IMPORTED_MM = 10;
 
 @Component({
   selector: 'app-label-editor',
-  imports: [ItemProperties, JobStatus, LabelArt, LabelCanvas, LabelToolbar, NumberField, Segmented, Split, ToolPage],
+  imports: [Glyph, ItemProperties, JobStatus, LabelCanvas, LabelToolbar, NumberField, Segmented, Split, Thumbnail, ToolPage],
   providers: [Editor, SpotEdit, Sync],
   templateUrl: './label-editor.html',
   styleUrl: './label-editor.css',
@@ -95,17 +100,11 @@ export class LabelEditor {
   protected readonly scope = linkedSignal<Scope>(() => (this.folder() ? 'project' : 'all'));
   protected readonly templateName = signal('');
   protected readonly deleting = signal('');
+  protected readonly renaming = signal('');
+  protected readonly pencil = 'M4 20l1-4L16 5l3 3L8 19ZM13.500 7.500l3 3';
+  protected readonly bin = 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13';
   protected readonly saveError = signal('');
   protected readonly metricOf = this.editor.letters.metricOf;
-  protected readonly thumbnails = computed(() =>
-    this.templates().map((template) => {
-      const items = resolve(template.items, this.metricOf);
-      const bounds = boundsOfAll(items, this.metricOf) ?? [0, 0, 1, 1];
-      const [x0, y0, x1, y1] = bounds;
-      const steps = stepsOf(items, this.metricOf);
-      return { template, steps, bounds, viewBox: `${x0} ${y0} ${x1 - x0} ${y1 - y0}` };
-    }),
-  );
   /** The one that would be replaced when saving. */
   protected readonly namesake = computed(() => {
     const templates = this.scope() === 'all' ? this.sharedTemplates() : this.ownTemplates();
@@ -202,7 +201,7 @@ export class LabelEditor {
     ];
   });
   protected readonly rows = computed(() => {
-    const pieces = this.editor.pieces().map(({ key, back, items }) => ({ key, back, name: nameOf(items) }));
+    const pieces = this.editor.pieces().map(({ key, back, items }) => ({ key, back, items, name: nameOf(items) }));
     return pieces.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   });
   /** The texts of what is selected. */
@@ -392,10 +391,10 @@ export class LabelEditor {
     const { origin, reference } = editor.design();
     const [part, row] = [this.selectedPart(), this.row()];
     const replaces = this.isReplaceable();
-    if (part && row) editor.suggest(template.items, row.centre, part.reference, replaces);
+    if (part && row) editor.suggest(template.items, row.centre, part.reference, replaces, template.cut);
     else {
       const [x, y] = replaces && reference ? [0, 0] : editor.wayTo(template.items, this.viewCentre());
-      editor.suggest(template.items, [origin[0] + x, origin[1] + y], '', replaces);
+      editor.suggest(template.items, [origin[0] + x, origin[1] + y], '', replaces, template.cut);
     }
     this.templateName.set(template.name);
     if (row) this.look(part);
@@ -408,24 +407,27 @@ export class LabelEditor {
     if (!name || !piece) return;
     // Several drawings are kept as the groups of one.
     const all = [piece, ...others].flatMap(({ items, key }) => items.map((item) => (others.length ? { ...item, inner: items.length > 1 ? key : undefined } : item)));
-    const { items } = toStored({ ...piece, items: all }, this.metricOf);
-    const known = this.namesake();
-    const template = { id: known?.id ?? newId(), name, items };
-    if (this.scope() === 'all') {
-      void this.saving(async () => this.sharedTemplates.set(await this.bridge.call<Template[]>(ID, 'share', { template })));
-      return;
-    }
-    const templates = this.ownTemplates();
-    void this.save(known ? templates.map((t) => (t === known ? template : t)) : [...templates, template]);
+    const { items, cut } = toStored({ ...piece, items: all }, this.metricOf);
+    void this.changeTemplates('keep_template', this.scope() === 'all', { id: this.namesake()?.id ?? newId(), name, items, cut });
   }
 
-  protected deleteTemplate({ id, shared }: Template & { shared: boolean }): void {
+  protected deleteTemplate({ id, shared }: Listed): void {
     this.deleting.set('');
-    if (shared) {
-      void this.saving(async () => this.sharedTemplates.set(await this.bridge.call<Template[]>(ID, 'unshare', { template: id })));
-    } else {
-      void this.save(this.ownTemplates().filter((t) => t.id !== id));
-    }
+    void this.changeTemplates('delete_template', shared, id);
+  }
+
+  protected beginRename({ id }: Listed): void {
+    this.deleting.set('');
+    this.renaming.set(id);
+    setTimeout(() => this.element.querySelector<HTMLInputElement>('.rename input')?.select());
+  }
+
+  protected rename(event: Event, { id, name: before, shared }: Listed, value: string): void {
+    event.preventDefault();
+    const name = value.trim();
+    if (!name) return;
+    this.renaming.set('');
+    if (name !== before) void this.changeTemplates('rename_template', shared, id, { name });
   }
 
   protected setSpace(clearance: number): void {
@@ -440,16 +442,11 @@ export class LabelEditor {
     (event.target as HTMLElement).blur();
   }
 
-  private save(templates: Template[]): Promise<void> {
-    return this.saving(async () => {
-      await this.bridge.call(ID, 'save', { folder: this.folder(), templates });
-      this.ownTemplates.set(templates);
-    });
-  }
-
-  private async saving(work: () => Promise<void>): Promise<void> {
+  /** The answer has those that another window saved too. */
+  private async changeTemplates(command: string, shared: boolean, template: Template | string, more = {}): Promise<void> {
     try {
-      await work();
+      const templates = await this.bridge.call<Template[]>(ID, command, { folder: shared ? '' : this.folder(), template, ...more });
+      (shared ? this.sharedTemplates : this.ownTemplates).set(templates);
       this.saveError.set('');
     } catch (error) {
       this.saveError.set(messageOf(error));

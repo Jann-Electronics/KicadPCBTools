@@ -31,7 +31,7 @@ describe('LabelEditor', () => {
       open: { folder: 'a', fonts: [], templates: [], shared: [], grid: { step: 0.5, own: [] }, cut: { pads: true, silk: true, loose: false, edge: false, clearance: 0.2 }, path: 'a/a.kicad_pcb', draft: DRAFT },
       drawing: { parts: [], loose: { front: [], back: [] }, exposed: { front: [{ d: 'M3 4h1v1Z', box: [3, 4, 4, 5] }, { d: 'M90 90h1v1Z', box: [90, 90, 91, 91] }], back: [] }, componentSilk: { front: [{ d: 'M5 4h1v1Z', box: [5, 4, 6, 5] }], back: [] }, looseSilk: { front: [{ d: 'M5.5 4h1v1Z', box: [5.5, 4, 6.5, 5] }], back: [] }, overlaps: [], outline: '', area: 'M0 0H10V10H0Z', bounds: [0, 0, 10, 10] },
       selection: [], measure: [], check: { ...FREE, pads: ['J1'], mark: 'M0 0Z' }, write: { ids: ['x'], refused: {} },
-      share: [{ id: 's', name: 'Two pins', items: DRAWING.items }],
+      keep_template: [{ id: 's', name: 'Two pins', items: DRAWING.items }],
     };
     const bridge = {
       call: async (_tool: string, command: string, args?: unknown) => {
@@ -166,7 +166,22 @@ describe('LabelEditor', () => {
     await vi.waitFor(() => expect(button('Save').disabled).toBe(false));
     button('Save').click();
     await vi.waitFor(() => expect(page.querySelector('.templates')!.textContent).toContain('All projects'));
-    expect(sent('share')[0].template).toMatchObject({ name: 'Two pins', items: [{ width: 5 }] });
-    expect(sent('save')).toEqual([]);
+    expect(sent('keep_template')).toMatchObject([{ folder: '', template: { name: 'Two pins', items: [{ width: 5 }], cut: DRAWING.cut } }]);
+  });
+
+  it('places a template with its own cuts, and changes its name', async () => {
+    const template = { id: 't', name: 'Logo', items: DRAWING.items, cut: { ...DRAWING.cut, pads: false, clearance: 0.7 } };
+    answers['open'] = { ...answers['open'], templates: [template], draft: null };
+    answers['rename_template'] = [{ ...template, name: 'Brand' }];
+    await vi.waitFor(() => expect(page.querySelector('.use')).toBeTruthy());
+    page.querySelector<HTMLButtonElement>('.use')!.click();
+    await vi.waitFor(() => expect(sent('check')[0]).toMatchObject({ drawings: [{ cut: template.cut }] }));
+    expect(page.querySelector('.labels svg')!.getAttribute('viewBox')).toContain('5.4');
+    page.querySelector<HTMLButtonElement>('[aria-label="Rename Logo"]')!.click();
+    await vi.waitFor(() => expect(page.querySelector('.rename')).toBeTruthy());
+    page.querySelector<HTMLInputElement>('.rename input')!.value = ' Brand ';
+    button('Rename').click();
+    await vi.waitFor(() => expect(page.querySelector('.use')!.textContent).toContain('Brand'));
+    expect(sent('rename_template')).toEqual([{ folder: 'a', template: 't', name: 'Brand' }]);
   });
 });

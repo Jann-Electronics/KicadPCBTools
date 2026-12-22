@@ -61,7 +61,7 @@ The editor checks the drawing while you draw. It only stops you if nothing would
 
 ## Templates
 
-Select one or more drawings and save them as a template to use them again, with other texts or without any. It is placed as one group. Choose if it is kept for this project, next to it in `pcb_tools.json`, or for all your projects. Changing a template does not change what is already placed.
+Select one or more drawings and save them as a template to use them again, with other texts or without any. It is placed as one group, and cut around the same things as when it was saved. Choose if it is kept for this project, next to it in `pcb_tools.json`, or for all your projects. Changing a template does not change what is already placed.
 
 ## Good to know
 

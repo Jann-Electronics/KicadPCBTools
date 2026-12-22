@@ -127,7 +127,14 @@ def write_templates(folder: str, templates: list[dict]) -> None:
 
 def _check_templates(data) -> list[dict]:
     templates = [
-        check_fields(t, {"id": str, "name": str, "items": list}, "a template")
+        check_fields(t, {"id": str, "name": str, "items": list, "cut": dict}, "a template", {"cut"})
         for t in check_list(data, "templates", VERSION)
     ]
-    return [{**template, "items": check_items(template["items"])} for template in templates]
+    for template in templates:
+        template["items"] = check_items(template["items"])
+        # Up to version 1.1.0 it was not kept.
+        if template["cut"] is None:
+            del template["cut"]
+        else:
+            template["cut"] = check_cut(template["cut"])
+    return templates

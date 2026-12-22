@@ -359,13 +359,26 @@ class Kept(unittest.TestCase):
             self.tool("b.kicad_pcb").write(self.tool().open()["path"], [], [])
 
     def test_templates_for_every_project(self):
-        template = {"id": "t", "name": "Two pins", "items": [RECT]}
-        self.tool().share(template)
-        changed = {**template, "id": "u", "items": [TEXT]}
-        self.assertEqual(self.tool().share(changed), [changed])
+        template = {"id": "t", "name": "Two pins", "items": [RECT], "cut": CUT}
+        self.tool().keep_template("", template)
+        changed = {**template, "items": [TEXT]}
+        self.assertEqual(self.tool().keep_template("", changed), [changed])
         opened = self.tool().open()
         self.assertEqual((opened["shared"], opened["templates"]), ([changed], []))
-        self.assertEqual(self.tool().unshare("u"), [])
+        self.assertEqual(self.tool().delete_template("", "t"), [])
+
+    def test_two_windows_do_not_lose_the_templates_of_each_other(self):
+        first, second = self.tool(), self.tool()
+        one, two = ({"id": n, "name": n, "items": [RECT]} for n in ("one", "two"))
+        first.keep_template(self.project, one)
+        self.assertEqual(second.keep_template(self.project, two), [one, two])
+        for change in (lambda: first.keep_template(self.project, {**one, "id": "other"}),
+                       lambda: first.rename_template(self.project, "one", "two"),
+                       lambda: first.rename_template(self.project, "gone", "three")):
+            with self.assertRaises(UserError):
+                change()
+        self.assertEqual(first.rename_template(self.project, "one", "three"), [{**one, "name": "three"}, two])
+        self.assertEqual(second.delete_template(self.project, "two"), [{**one, "name": "three"}])
 
 
 class Checks(unittest.TestCase):

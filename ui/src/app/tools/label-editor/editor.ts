@@ -111,13 +111,13 @@ export class Editor {
   }
 
   /** Adds a drawing that comes ready made, with its 0 at that place of the board. `replaces` removes the previous one. */
-  suggest(stored: readonly Item[], at: Point, reference: string, replaces: boolean): void {
+  suggest(stored: readonly Item[], at: Point, reference: string, replaces: boolean, cut = this.newCut()): void {
     let scene = this.design();
     if (replaces) scene = without(scene, this.suggested.key);
     if (reference) scene = measuredFrom(scene, [round(at[0]), round(at[1])], reference);
     const items = withFreshIds(stored, new Set([...scene.items, ...scene.other].map((item) => item.id)));
     const key = keyFor(items);
-    this.change(put(scene, key, { items, origin: at, back: scene.back, cut: this.newCut() }));
+    this.change(put(scene, key, { items, origin: at, back: scene.back, cut }));
     this.tool.set('select');
     this.selectPieces([key]);
     this.suggested = { key, content: contentOf(this.selectedPieces()[0]) };

@@ -54,6 +54,7 @@
               @let isOn = row.back === editor.design().back && editor.selectedKeys().has(row.key);
               <li [class.on]="isOn" [attr.data-row]="row.key">
                 <button type="button" [attr.aria-pressed]="isOn" (click)="choose(row.key)" (dblclick)="look()">
+                  <svg appThumbnail [items]="row.items" [metricOf]="metricOf"></svg>
                   <span>{{ row.name }}</span>
                   <span class="hint" [class.warn]="overlapped().has(row.key)">{{ overlapped().has(row.key) ? 'Overlaps, ' : '' }}{{ row.back ? 'Back' : 'Front' }}</span>
                 </button>
@@ -123,33 +124,47 @@
 
       <section class="group">
         <h2>Templates</h2>
-        @if (thumbnails().length) {
+        @if (templates().length) {
           <ul class="templates">
-            @for (entry of thumbnails(); track entry.template.id) {
+            @for (template of templates(); track template.id) {
               <li>
-                @if (deleting() === entry.template.id) {
-                  <p>Delete {{ entry.template.name }}?</p>
+                @if (deleting() === template.id) {
+                  <p>Delete {{ template.name }}?</p>
                   <button class="btn small" type="button" (click)="deleting.set('')">Keep it</button>
-                  <button class="btn small danger" type="button" (click)="deleteTemplate(entry.template)">Delete</button>
+                  <button class="btn small danger" type="button" (click)="deleteTemplate(template)">Delete</button>
+                } @else if (renaming() === template.id) {
+                  <form class="rename" (submit)="rename($event, template, name.value)" (keydown.escape)="renaming.set('')">
+                    <input #name class="input" autocomplete="off" [attr.aria-label]="'New name of ' + template.name" [value]="template.name" />
+                    <button class="btn small" type="submit">Rename</button>
+                    <button class="btn small" type="button" (click)="renaming.set('')">Cancel</button>
+                  </form>
                 } @else {
-                  <button class="use" type="button" [disabled]="busy()" (click)="useTemplate(entry.template)">
-                    <svg [attr.viewBox]="entry.viewBox" aria-hidden="true">
-                      <g appLabelArt [steps]="entry.steps" [metricOf]="metricOf" [bounds]="entry.bounds" />
-                    </svg>
+                  <button class="use" type="button" [disabled]="busy()" (click)="useTemplate(template)">
+                    <svg appThumbnail [items]="template.items" [metricOf]="metricOf"></svg>
                     <span>
-                      {{ entry.template.name }}
-                      @if (entry.template.shared) {
+                      {{ template.name }}
+                      @if (template.shared) {
                         <span class="hint">All projects</span>
                       }
                     </span>
                   </button>
                   <button
-                    class="btn small"
+                    class="icon"
                     type="button"
-                    [attr.aria-label]="'Delete ' + entry.template.name"
-                    (click)="deleting.set(entry.template.id)"
+                    title="Rename"
+                    [attr.aria-label]="'Rename ' + template.name"
+                    (click)="beginRename(template)"
                   >
-                    Delete
+                    <app-glyph [path]="pencil" />
+                  </button>
+                  <button
+                    class="icon"
+                    type="button"
+                    title="Delete"
+                    [attr.aria-label]="'Delete ' + template.name"
+                    (click)="deleting.set(template.id)"
+                  >
+                    <app-glyph [path]="bin" />
                   </button>
                 }
               </li>

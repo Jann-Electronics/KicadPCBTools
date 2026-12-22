@@ -35,6 +35,7 @@ class DesignRules:
     hole_clearance: int
     hole_to_hole: int
     source: str = ""  # File the values came from, or "" for KiCad's defaults.
+    min_track_width: int = 0
 
 
 @dataclass

@@ -14,6 +14,7 @@ from .types import DesignRules
 # KiCad's defaults (BOARD_DESIGN_SETTINGS), used for keys the file does not have.
 _DEFAULTS_MM = {
     "min_clearance": 0.0,
+    "min_track_width": 0.2,
     "min_via_diameter": 0.5,
     "min_through_hole_diameter": 0.3,
     "min_via_annular_width": 0.1,
@@ -37,6 +38,7 @@ def rules_from_mapping(values: dict, source: str = "") -> DesignRules:
         hole_clearance=nm("min_hole_clearance"),
         hole_to_hole=nm("min_hole_to_hole"),
         source=source,
+        min_track_width=nm("min_track_width"),
     )
 
 

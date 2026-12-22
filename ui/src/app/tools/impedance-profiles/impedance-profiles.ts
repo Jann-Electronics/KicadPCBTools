@@ -32,6 +32,29 @@ interface Tracks {
   gap: number | null;
   count: number;
   length: number;
+  /** Locked, or in a length tuning pattern, or paired with one that is. */
+  locked: number;
+  tuned: number;
+}
+
+interface Checks {
+  /** From Board Setup > Constraints, in mm. */
+  minTrackWidth: number;
+  /** Without one, the values are KiCad's defaults. */
+  hasStackup: boolean;
+  /** Copper layers with a zone. */
+  planes: string[];
+}
+
+/** Tracks of a layer that run where their reference plane has no copper. */
+interface Uncovered {
+  layer: string;
+  plane: string;
+  /** Without fill it cannot be known. */
+  filled: boolean;
+  length: number;
+  /** Ids. */
+  tracks: string[];
 }
 
 interface Applied {
@@ -187,10 +210,31 @@ export class ImpedanceProfiles {
       .map((c) => `${c.ground} mm on ${c.layer.name}`);
   });
 
+  private readonly checks = signal<Checks | null>(null, { equal: sameJson });
+  protected readonly noStackup = computed(() => this.checks()?.hasStackup === false);
+  protected readonly minWidth = computed(() => this.checks()?.minTrackWidth ?? 0);
+  private readonly inUse = computed(() => {
+    const current = this.current();
+    return this.cases().filter((c) => c.profile === current?.profile && (c.line.used || c === current));
+  });
+  /** Widths below the minimum of the board. */
+  protected readonly tooThin = computed(() =>
+    this.inUse().filter((c) => c.line.width < this.minWidth() - 1e-6).map((c) => `${c.line.width} mm on ${c.layer.name}`),
+  );
+  /** Reference layers without a copper zone. */
+  protected readonly emptyPlanes = computed(() => {
+    const planes = this.checks()?.planes;
+    if (!planes) return [];
+    const used = new Set(this.inUse().flatMap(({ line }) => [line.above, line.below]));
+    return this.copper().filter((l) => used.has(l.id) && !planes.includes(l.id)).map((l) => l.name);
+  });
+
   private readonly tracks = signal<Tracks[]>([], { equal: sameJson });
   protected readonly tracksState = signal<'reading' | 'ready' | 'failed'>('reading');
   protected readonly tracksError = signal('');
   /** Widths the user prefers to keep, like the thin segments that reach a pad. */
+  /** Whether the tracks of length tuning patterns change too. */
+  protected readonly withTuned = signal(false);
   private readonly kept = signal<ReadonlySet<string>>(new Set());
   private reads = 0;
   private readFrom = '';
@@ -209,11 +253,15 @@ export class ImpedanceProfiles {
       const apart = profile.type === 'pair' && group.gap === null;
       const now = apart ? null : this.caseOf(profile, layer, { width: group.width, gap: group.gap ?? 0 });
       const changes = !!after && !(same(after.width, group.width) && nearly(after.gap ?? 0, group.gap ?? 0));
-      return [{ ...group, key, name: layer.name, now, after, changes, resize: changes && !this.kept().has(key) }];
+      const free = group.count - group.locked - (this.withTuned() ? 0 : group.tuned);
+      return [{ ...group, key, name: layer.name, now, after, changes, free, resize: changes && free > 0 && !this.kept().has(key) }];
     });
   });
+  private readonly changing = computed(() => this.routed().filter((t) => t.changes && !this.kept().has(t.key)));
   protected readonly toResize = computed(() => this.routed().filter((t) => t.resize));
-  protected readonly resizeCount = computed(() => this.toResize().reduce((sum, t) => sum + t.count, 0));
+  protected readonly resizeCount = computed(() => this.toResize().reduce((sum, t) => sum + t.free, 0));
+  protected readonly lockedCount = computed(() => this.changing().reduce((sum, t) => sum + t.locked, 0));
+  protected readonly tunedCount = computed(() => this.changing().reduce((sum, t) => sum + t.tuned, 0));
   /** Whether any pair has to move apart or closer. */
   protected readonly moves = computed(() =>
     this.toResize().some((t) => t.gap !== null && !nearly(t.width + t.gap, t.after!.width + t.after!.gap!)),
@@ -228,6 +276,26 @@ export class ImpedanceProfiles {
   });
   protected readonly canKeepCentres = computed(() => this.moves() && this.canFit());
   protected readonly unusedLayers = computed(() => [...new Set(this.routed().filter((t) => t.after === null).map((t) => t.name))]);
+
+  private readonly uncovered = signal<Uncovered[]>([], { equal: sameJson });
+  private uncoveredReads = 0;
+  private readonly planeQuery = computed(
+    () => {
+      const name = this.target()?.name;
+      const layers = new Set(this.tracks().map((t) => t.layer));
+      const references = this.inUse()
+        .filter((c) => layers.has(c.layer.id))
+        .map(({ layer, line }) => [layer.id, [line.above, line.below].filter(Boolean)]);
+      return name && references.length ? { name, field: this.widthField(), references: Object.fromEntries(references) } : null;
+    },
+    { equal: sameJson },
+  );
+  protected readonly offPlane = computed(() =>
+    this.uncovered().filter((u) => u.filled).map((u) => ({ ...u, layer: this.nameOf(u.layer), plane: this.nameOf(u.plane) })),
+  );
+  protected readonly unfilled = computed(() => [
+    ...new Set(this.uncovered().filter((u) => !u.filled).map((u) => this.nameOf(u.plane))),
+  ]);
 
   protected readonly targetError = computed(() => (this.profile()!.target > 0 ? '' : 'Use more than 0 Ω.'));
   protected readonly toleranceError = computed(() => (this.profile()!.tolerance > 0 ? '' : 'Use more than 0%.'));
@@ -252,6 +320,8 @@ export class ImpedanceProfiles {
     this.saveError.set('');
     this.deleting.set(false);
     this.job.dismiss();
+    this.checks.set(null);
+    void this.readChecks();
   });
 
   constructor() {
@@ -279,8 +349,20 @@ export class ImpedanceProfiles {
       this.widthField();
       untracked(() => void this.readTracks());
     });
+    effect(() => {
+      this.planeQuery();
+      this.tracks();
+      untracked(() => {
+        this.uncovered.set([]);
+        void this.readUncovered();
+      });
+    });
     // Reading all the tracks is slow for a poll: doing it when coming back from KiCad is enough.
-    const refresh = () => void this.readTracks();
+    const refresh = () => {
+      void this.readTracks();
+      void this.readChecks();
+      void this.readUncovered();
+    };
     window.addEventListener('focus', refresh);
     inject(DestroyRef).onDestroy(() => window.removeEventListener('focus', refresh));
     pollWhileVisible(async () => {
@@ -298,6 +380,7 @@ export class ImpedanceProfiles {
     this.job.dismiss();
     this.deleting.set(false);
     this.kept.set(new Set());
+    this.withTuned.set(false);
     this.selectedId.set(profile.id);
   }
 
@@ -310,6 +393,11 @@ export class ImpedanceProfiles {
   protected editLine(change: Partial<Line>, layer = this.layer()!.id): void {
     const profile = this.profile()!;
     this.edit({ lines: { ...profile.lines, [layer]: { ...lineOn(profile, layer, this.stackup()), ...change } } });
+  }
+
+  protected setWithTuned(change: boolean): void {
+    this.job.dismiss();
+    this.withTuned.set(change);
   }
 
   protected setResize(key: string, resize: boolean): void {
@@ -438,6 +526,13 @@ export class ImpedanceProfiles {
     });
   }
 
+  protected showUncovered({ tracks }: Uncovered): void {
+    void this.job.run('Selecting the tracks...', async (job) => {
+      await this.bridge.call(ID, 'select_tracks', { ids: tracks }, job);
+      return { title: `${countTracks(tracks.length)} selected in KiCad` };
+    });
+  }
+
   protected apply(): void {
     const create = !this.target();
     const name = this.target()?.name ?? this.newName().trim();
@@ -445,7 +540,7 @@ export class ImpedanceProfiles {
     const id = this.profile()!.id;
     const tracks = this.toResize().map(({ layer, width, gap, after }) => ({ layer, width, gap, toWidth: after!.width, toGap: after!.gap }));
     void this.job.run('Writing the net class...', async (job) => {
-      const args = { folder: this.folder(), name, create, values, field: this.widthField(), tracks };
+      const args = { folder: this.folder(), name, create, values, field: this.widthField(), tracks, tuned: this.withTuned() };
       const { classes, resized, stuck } = await this.bridge.call<Applied>(ID, 'apply', args, job);
       this.classes.set(classes);
       await this.readTracks();
@@ -454,7 +549,7 @@ export class ImpedanceProfiles {
         ? 'Then assign nets to the class in Board Setup > Net Classes.'
         : 'Save the board in KiCad to keep it.';
       const changed = `Net class ${name} ${create ? 'created' : 'updated'}`;
-      const left = stuck ? `${countTracks(stuck)} had no room to move and stayed as they were. Route them again by hand.\n` : '';
+      const left = stuck ? `${countTracks(stuck)} had no room to move, or would have left a via or a branch, and stayed as they were. Route them again by hand.\n` : '';
       if (stuck && !resized) return { title: changed, detail: left.trim(), tone: 'warn' };
       if (!resized) return { title: changed, detail: create ? `Save the board in KiCad to keep it. ${next}` : next };
       return {
@@ -525,6 +620,24 @@ export class ImpedanceProfiles {
   private clearanceFor(profile: Profile): number {
     const own = profile.coplanar && profile.setClearance ? profile.lines[this.layerOf(profile)?.id ?? '']?.ground : null;
     return own ?? this.classClearance(profile);
+  }
+
+  /** Only for the warnings: if they cannot be read, there are none. */
+  private async readChecks(): Promise<void> {
+    const checks = await this.bridge.call<Checks>(ID, 'checks').catch(() => null);
+    if (checks) this.checks.set(checks);
+  }
+
+  private async readUncovered(): Promise<void> {
+    const query = this.planeQuery();
+    const read = ++this.uncoveredReads;
+    if (!query) return;
+    const found = await this.bridge.call<Uncovered[]>(ID, 'uncovered', query).catch(() => null);
+    if (found && read === this.uncoveredReads) this.uncovered.set(found);
+  }
+
+  private nameOf(layer: string): string {
+    return this.copper().find((l) => l.id === layer)?.name ?? layer;
   }
 
   private async readTracks(): Promise<void> {

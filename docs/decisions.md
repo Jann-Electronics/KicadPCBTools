@@ -106,7 +106,10 @@ Each point below is a decision that should not be reverted without reading why i
 - `SetNetClasses` merges field by field, but sets the priority to 0 if it is not sent.
 - A new class only gets the values of the profile and takes the rest from Default.
 - Applying also changes the width of the routed tracks of the class, each with the width of its layer. Each width can be left out, for the thin stretches that reach a pad.
-- In a pair both tracks are also moved, the same amount each, to leave the gap of the profile: changing only the width leaves them off impedance. Pads, vias and crossings do not move. What does not fit stays as it was, width included.
+- In a pair both tracks are also moved, the same amount each, to leave the gap of the profile: changing only the width leaves them off impedance. Pads, vias and crossings do not move. What does not fit stays as it was, width included. So does a pair that would leave a via or a branch in the middle of a track.
+- Locked tracks and their partners stay. The tracks of length tuning patterns too, unless asked: KiCad keeps the old measures in the pattern. They are searched for in the board text.
+- Without a stackup in the board, the API gives the KiCad default as if it were real: the board text tells. The minimum track width comes from the project file.
+- The plane under the routed tracks is checked against the fill of the zones, along the center of each track. Holes under 3 mm are clearances of vias and pads, and do not count; a split between two zones does.
 - Two segments are a pair if they run parallel, close, and at least half of the length of each runs beside the other. The impedance shown comes from the real gap.
 - The distance to ground is the clearance of the class, unless another is typed. With a fixed value per layer, two equal layers gave different widths. The zone clearance is not read: if it is larger, it has to be typed.
 - A net can have several classes. Its tracks count for the first one by priority, which sets the width.

@@ -1,13 +1,14 @@
 """Stackup and net classes of the open board."""
 from google.protobuf.empty_pb2 import Empty
 from kipy.proto.board.board_pb2 import BoardStackupDielectricType, BoardStackupLayerType
-from kipy.proto.board.board_types_pb2 import BoardLayer
+from kipy.proto.board.board_types_pb2 import BoardLayer, ZoneType
 from kipy.proto.common.commands.project_commands_pb2 import SetNetClasses
 from kipy.proto.common.types import MapMergeMode
 from kipy.proto.common.types.project_settings_pb2 import NetClassType
 
 from host.errors import UserError
 from pcb.geometry import mm_to_nm
+from pcb.via_manager import read_board_rules
 
 # Name in the interface and class field in the API.
 NET_CLASS_FIELDS = {
@@ -43,6 +44,18 @@ def read_stackup(board) -> list[dict]:
                                "kind": "core" if core else "prepreg", "material": sheet.material_name,
                                "thickness": mm(sheet.thickness.value_nm), "er": sheet.epsilon_r})
     return layers
+
+
+def read_checks(board) -> dict:
+    """What makes a result wrong or a width not allowed. Slower than the stackup: it reads the zones and the board text."""
+    planes = {layer for zone in board.get_zones() for layer in zone.proto.layers
+              if zone.proto.type == ZoneType.ZT_COPPER and zone.proto.copper_settings.net.name}
+    return {
+        "minTrackWidth": mm(read_board_rules(board).min_track_width),
+        # Without one, the API gives KiCad's default as if it were the one of the board.
+        "hasStackup": "\n\t\t(stackup" in board.get_as_string(),
+        "planes": [BoardLayer.Name(layer) for layer in sorted(planes)],
+    }
 
 
 def read_net_classes(board) -> list[dict]:

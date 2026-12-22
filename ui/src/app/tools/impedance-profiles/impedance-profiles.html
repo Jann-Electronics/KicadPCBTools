@@ -94,7 +94,19 @@
                 </select>
               </div>
             }
+            @if (emptyPlanes().length) {
+              <p class="hint warn">
+                {{ emptyPlanes().join(' and ') }} {{ emptyPlanes().length > 1 ? 'have' : 'has' }} no copper zone. The impedance is only
+                right with a plane there.
+              </p>
+            }
             <app-number-field label="Width (W1)" [step]="0.01" [value]="c.line.width" (valueChange)="editLine({ width: $event })" />
+            @if (tooThin().length) {
+              <p class="hint warn">
+                Below the {{ minWidth() }} mm this board allows: {{ tooThin().join(' and ') }}. The DRC will report it. If your
+                manufacturer can make it, lower the minimum in Board Setup > Constraints and save the board.
+              </p>
+            }
             @if (p.type === 'pair') {
               <app-number-field label="Gap between tracks" [step]="0.01" [value]="c.line.gap" (valueChange)="editLine({ gap: $event })" />
               <button class="btn small fit-gap" type="button" [disabled]="!canFit()" (click)="fit('gap')">
@@ -240,7 +252,7 @@
                             <input
                               type="checkbox"
                               [checked]="tracks.resize"
-                              [disabled]="!tracks.changes || busy()"
+                              [disabled]="!tracks.changes || !tracks.free || busy()"
                               (change)="setResize(tracks.key, checkedOf($event))"
                             />
                             <span>{{ tracks.name }}</span>
@@ -280,6 +292,42 @@
                     }
                   </tbody>
                 </table>
+                @for (item of offPlane(); track $index) {
+                  <p class="hint warn">
+                    On {{ item.layer }}, {{ item.length }} mm run where {{ item.plane }} has no copper. The impedance is not the
+                    calculated one there.
+                  </p>
+                  <button class="btn small follow" type="button" [disabled]="busy()" (click)="showUncovered(item)">
+                    Select {{ item.tracks.length > 1 ? 'those ' + countTracks(item.tracks.length) : 'that track' }}
+                  </button>
+                }
+                @if (unfilled().length) {
+                  <p class="hint">
+                    {{ unfilled().join(' and ') }} {{ unfilled().length > 1 ? 'are' : 'is' }} not filled, so what is under the tracks
+                    cannot be checked. Press B in KiCad.
+                  </p>
+                }
+                @if (lockedCount()) {
+                  <p class="hint">
+                    {{ countTracks(lockedCount()) }} will stay: locked, or paired with a locked one. Unlock them in KiCad to change them.
+                  </p>
+                }
+                @if (tunedCount()) {
+                  <label class="check">
+                    <input
+                      type="checkbox"
+                      [checked]="withTuned()"
+                      [disabled]="busy()"
+                      (change)="setWithTuned(checkedOf($event))"
+                    />
+                    <span>Also change {{ countTracks(tunedCount()) }} of length tuning patterns, partners included</span>
+                  </label>
+                  @if (withTuned()) {
+                    <p class="hint warn">
+                      Lengths can change, and KiCad keeps the old measures in the pattern. Tune them again afterwards.
+                    </p>
+                  }
+                }
                 @if (moves()) {
                   <p class="hint warn">
                     Both tracks of each pair move the same to leave the new gap. Pads and vias stay in place. They can come too
@@ -405,6 +453,11 @@
             </tbody>
           </table>
         </div>
+        @if (noStackup()) {
+          <p class="hint warn source">
+            This board has no stackup of its own: these are KiCad's default values. Set yours in Board Setup > Physical Stackup.
+          </p>
+        }
         <p class="hint source">
           In mm, from Board Setup > Physical Stackup. The result depends on it: check thickness and Dk with your manufacturer.
         </p>

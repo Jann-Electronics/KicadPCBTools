@@ -1,9 +1,11 @@
 """Routed tracks of a class: how they measure and how to change their width and gap."""
+import re
 from collections import defaultdict
 
 from kipy.board_types import ArcTrack, Track
 from kipy.geometry import Vector2
 from kipy.proto.board.board_types_pb2 import BoardLayer
+from kipy.proto.common.types import KIID
 
 from host.errors import UserError
 from pcb.commits import commit
@@ -16,18 +18,33 @@ from .pairs import Coupling, Path, couple, spread
 
 # Farther apart than this, in track widths, two tracks barely couple.
 MAX_GAP_WIDTHS = 3
+# The API does not show the length tuning patterns, so they come from the board text.
+_PATTERN = re.compile(r"^\t\(generated\b.*?^\t\)", re.MULTILINE | re.DOTALL)
+_MEMBERS = re.compile(r"\(members([^)]*)\)")
 REFUSED = "KiCad did not accept the new tracks, so no track was changed."
 
 
 class LayerTracks:
     """The tracks of the class on a layer, with their partner if they run as a pair."""
 
-    def __init__(self, tracks: list, pair: bool, class_gap: int):
+    def __init__(self, tracks: list, pair: bool, class_gap: int, tuned: set[str]):
         self.tracks = tracks
-        self.paths = [Path(t.net.name, _xy(t.start), _xy(t.end), t.width, _xy(t.mid) if isinstance(t, ArcTrack) else None)
+        self.paths = [Path(t.net.name, xy(t.start), xy(t.end), t.width, xy(t.mid) if isinstance(t, ArcTrack) else None)
                       for t in tracks]
         self.couplings: dict[int, Coupling] = (
             couple(self.paths, lambda width: max(MAX_GAP_WIDTHS * width, 2 * class_gap)) if pair else {})
+        self.locked = self._with_partners(i for i, t in enumerate(tracks) if t.locked)
+        self.tuned = self._with_partners(i for i, t in enumerate(tracks) if t.id.value in tuned) - self.locked
+
+    def _with_partners(self, indexes) -> set[int]:
+        """Changing only one side of a pair would leave it with another gap."""
+        found, pending = set(), list(indexes)
+        while pending:
+            index = pending.pop()
+            if index not in found:
+                found.add(index)
+                pending += self.couplings[index].partners if index in self.couplings else []
+        return found
 
     def gap(self, index: int) -> float | None:
         """Gap to the partner in mm, to the micron. None if the track runs alone."""
@@ -39,16 +56,20 @@ class LayerTracks:
 
 
 def read_widths(board, name: str, field: str) -> list[dict]:
-    """How many tracks of the class there are of each width and gap on each layer, in mm."""
+    """How many tracks of the class there are of each width and gap on each layer, in mm.
+
+    'locked' and 'tuned' are how many of them are locked or in a length tuning pattern, or paired with one that is.
+    """
     found = []
     for layer, here in sorted(_layers_of(board, name, field).items()):
         groups = defaultdict(list)
         for index, path in enumerate(here.paths):
-            groups[mm(path.width), here.gap(index)].append(path.length)
+            groups[mm(path.width), here.gap(index)].append(index)
         # Those that run alone, at the end.
-        for (width, gap), lengths in sorted(groups.items(), key=lambda g: (g[0][1] is None, g[0][0], g[0][1] or 0)):
+        for (width, gap), own in sorted(groups.items(), key=lambda g: (g[0][1] is None, g[0][0], g[0][1] or 0)):
             found.append({"layer": BoardLayer.Name(layer), "width": width, "gap": gap,
-                          "count": len(lengths), "length": round(sum(lengths) / 1e6, 2)})
+                          "count": len(own), "length": round(sum(here.paths[i].length for i in own) / 1e6, 2),
+                          "locked": len(here.locked.intersection(own)), "tuned": len(here.tuned.intersection(own))})
     return found
 
 
@@ -58,35 +79,41 @@ def select(board, name: str, field: str, group: dict | None) -> int:
     for layer, here in _layers_of(board, name, field).items():
         for index, path in enumerate(here.paths):
             if group is None or (BoardLayer.Name(layer), mm(path.width), here.gap(index)) == (group["layer"], group["width"], group["gap"]):
-                ids.append(here.tracks[index].id)
-    board.clear_selection()
-    if ids:
-        add_to_selection(board, ids)
+                ids.append(here.tracks[index].id.value)
+    select_ids(board, ids)
     return len(ids)
 
 
-def resize(board, name: str, field: str, changes: list[dict]) -> tuple[int, int]:
+def select_ids(board, ids: list[str]) -> None:
+    board.clear_selection()
+    if ids:
+        add_to_selection(board, [KIID(value=uid) for uid in ids])
+
+
+def resize(board, name: str, field: str, changes: list[dict], tuned: bool = False) -> tuple[int, int]:
     """Each change is {"layer", "width", "gap", "toWidth", "toGap"}, with the gaps as None if not in a pair.
+
+    Locked tracks do not change, nor those of length tuning patterns without 'tuned'.
 
     Returns how many tracks changed and how many stayed the same because there was no way to move them.
     """
     if not all(c["toWidth"] > 0 and (c["gap"] is None or c["toGap"] > 0) for c in changes):
         raise UserError("Widths and gaps must be greater than zero.")
     wanted = {(BoardLayer.Value(c["layer"]), c["width"], c["gap"]): c for c in changes}
-    layers = {
-        layer: (here, {i: wanted[key] for i, path in enumerate(here.paths) if (key := (layer, mm(path.width), here.gap(i))) in wanted})
-        for layer, here in _layers_of(board, name, field).items()
-    }
     fixed = _fixed_points(board) if any(c["gap"] is not None for c in changes) else set()
     updated, joints, resized, stuck = [], [], 0, 0
-    for here, chosen in layers.values():
+    for layer, here in _layers_of(board, name, field).items():
+        still = here.locked if tuned else here.locked | here.tuned
+        chosen = {i: wanted[key] for i, path in enumerate(here.paths)
+                  if i not in still and (key := (layer, mm(path.width), here.gap(i))) in wanted}
+        ends = {(here.paths[i].net, end) for i in still for end in (here.paths[i].start, here.paths[i].end)}
         widths = {i: mm_to_nm(change["toWidth"]) for i, change in chosen.items()}
         centres = {}
         for i, change in chosen.items():
             if i in here.couplings:
                 other = here.couplings[i].partners[0]
                 centres[i] = (widths[i] + widths.get(other, here.paths[other].width)) / 2 + mm_to_nm(change["toGap"])
-        moves = spread(here.paths, here.couplings, centres, fixed)
+        moves = spread(here.paths, here.couplings, centres, fixed | ends, widths)
         stuck += len(moves.stuck)
         for i in moves.stuck:
             del widths[i]
@@ -118,14 +145,15 @@ def _joint(beside: Track, start, end) -> Track:
 
 
 def _fixed_points(board) -> set:
-    return {(item.net.name, _xy(item.position)) for item in (*board.get_pads(), *board.get_vias())}
+    return {(item.net.name, xy(item.position)) for item in (*board.get_pads(), *board.get_vias())}
 
 
-def _xy(point) -> tuple[int, int]:
+def xy(point) -> tuple[int, int]:
     return point.x, point.y
 
 
-def _layers_of(board, name: str, field: str) -> dict[int, LayerTracks]:
+def tracks_of_class(board, name: str, field: str) -> dict[int, list]:
+    """By layer."""
     tracks = [t for t in board.get_tracks() if t.net.name]
     nets = {t.net.name: t.net for t in tracks}
     if not nets:
@@ -136,9 +164,19 @@ def _layers_of(board, name: str, field: str) -> dict[int, LayerTracks]:
     for track in tracks:
         if owners.get(track.net.name) == name:
             layers[track.layer].append(track)
+    return layers
+
+
+def _layers_of(board, name: str, field: str) -> dict[int, LayerTracks]:
+    layers = tracks_of_class(board, name, field)
+    if not layers:
+        return {}
+    classes = read_net_classes(board)
+    tuned = {uid for pattern in _PATTERN.findall(board.get_as_string())
+             for members in _MEMBERS.findall(pattern) for uid in re.findall(r'"([^"]+)"', members)}
     gaps = [c["pairGap"] for c in classes if c["name"] in (name, "Default") and c["pairGap"] is not None]
     class_gap = mm_to_nm(gaps[0]) if gaps else 0
-    return {layer: LayerTracks(here, field == "pairWidth", class_gap) for layer, here in layers.items()}
+    return {layer: LayerTracks(here, field == "pairWidth", class_gap, tuned) for layer, here in layers.items()}
 
 
 def _owner(found, classes: list[dict], name: str, field: str) -> str | None:

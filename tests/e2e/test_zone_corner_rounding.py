@@ -11,6 +11,7 @@ import unittest
 
 from kipy.proto.common.types import KiCadObjectType
 
+from host.session import Host
 from pcb.geometry import MM_TO_NM
 from tools.zone_corner_rounding.zone_editor import read_outer_outline
 from tools.zone_corner_rounding.manager import (
@@ -20,6 +21,8 @@ from tools.zone_corner_rounding.manager import (
     ZoneNotFoundError,
     ZoneRoundingManager,
 )
+
+from tools.zone_corner_rounding.tool import ZoneCornerRoundingTool
 
 from .isolated_kicad import KiCadTestCase
 
@@ -59,7 +62,8 @@ class AgainstRealKiCad(KiCadTestCase):
         path = os.path.join(self.folder.name, "copy.kicad_pcb")
         self.board.save_as(path, overwrite=True, include_project=False)
         with open(path, encoding="utf-8") as f:
-            return f.read()
+            # KiCad starts writing this empty section after a refill.
+            return f.read().replace("\t\t(zone_defaults)\n", "")
 
     def undo(self):
         self.kicad.run_action("common.Interactive.undo")
@@ -119,6 +123,17 @@ class AgainstRealKiCad(KiCadTestCase):
         zone = self.zone("ZSIMPLE")
         self.assertFalse(zone.proto.filled)
         self.assertFalse(any(layer.shapes.polygons for layer in zone.proto.filled_polygons))
+
+    def test_the_zones_are_refilled_and_two_undos_restore_them(self):
+        self.select("ZSIMPLE")
+        tool = ZoneCornerRoundingTool(Host(connect=lambda timeout_ms: self.kicad))
+        corners = [{"enabled": True, "radius": 2}] * len(tool.load()["corners"])
+        edits = {"corners": corners, "maxError": 5, "overlapFit": 100}
+        result = tool.apply(edits, lambda *_a, **_k: True, 2, True)["result"]
+        self.undo_steps += 2
+        self.assertTrue(result["refilled"], result["refill_error"])
+        self.assertTrue(self.zone("ZSIMPLE").proto.filled)
+        self.assertEqual(tool.selection()["version"], tool.load()["version"])
 
     def test_selection_survives_apply(self):
         manager = self.manager_for("ZSIMPLE")

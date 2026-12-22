@@ -77,7 +77,8 @@ Each point below is a decision that should not be reverted without reading why i
 
 - When a zone is sent again, the API loses its lock and hatch smoothing. A locked zone is refused and hatch smoothing is asked about first.
 - The proto is edited, not `Zone.outline`, which deletes the holes.
-- The fill is removed in the same commit, so one Ctrl+Z restores everything.
+- The fill is removed in the same commit, so one Ctrl+Z restores everything. The refill is another step.
+- An arc that would cut through another side or a hole is reduced. Before, the outline crossed itself and the corner was marked OK.
 - If the zone changed in KiCad since it was loaded, it is reloaded instead of overwritten.
 - The selected zone loads on its own, unless there are radii not yet applied: then the screen warns and the user decides.
 - Real arcs are not written: the point editor treats them like points.

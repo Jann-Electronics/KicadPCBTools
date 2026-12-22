@@ -25,10 +25,23 @@
               <button class="btn small" type="button" [disabled]="busy()" (click)="load()">Load it</button>
             </div>
           }
+          @if (selectedZones() > 1) {
+            <p class="hint" role="status">{{ selectedZones() }} zones are selected in KiCad. They are rounded one at a time: this is {{ zone() }}.</p>
+          }
+          @if (holes().length; as count) {
+            <p class="hint">{{ count === 1 ? 'The hole of this zone keeps its corners.' : 'The ' + count + ' holes of this zone keep their corners.' }}</p>
+          }
           <div class="with-button">
-            <app-number-field label="Radius for all" [step]="0.5" [(value)]="globalRadius" />
+            <app-number-field label="Radius" [step]="0.5" [(value)]="globalRadius" />
             <button class="btn small" type="button" [disabled]="!(globalRadius() > 0)" (click)="applyToAll()">Set all</button>
+            <button class="btn small" type="button" [disabled]="!selected().size || !(globalRadius() > 0)" (click)="applyToSelected()">
+              Set selected{{ selected().size ? ' (' + selected().size + ')' : '' }}
+            </button>
           </div>
+          <label class="check">
+            <input type="checkbox" [checked]="refill()" (change)="refill.set($any($event.target).checked)" />
+            Refill zones after applying
+          </label>
           <details>
             <summary>Arc precision</summary>
             <div class="group">
@@ -62,12 +75,13 @@
             </thead>
             <tbody>
               @for (corner of corners(); track $index) {
-                <tr class="clickable" [class.selected]="selected() === $index" (click)="selected.set($index)">
+                <tr class="clickable" [class.selected]="selected().has($index)" (click)="pick($index, $event)">
                   <td>
                     <input
                       type="checkbox"
                       [attr.aria-label]="'Round corner ' + ($index + 1)"
                       [checked]="corner.enabled"
+                      (click)="$event.stopPropagation()"
                       (change)="setEnabled($index, $any($event.target).checked)"
                     />
                   </td>
@@ -80,7 +94,9 @@
                       inputmode="decimal"
                       [attr.aria-label]="'Radius of corner ' + ($index + 1) + ' in mm'"
                       [value]="corner.radius"
-                      (focus)="selected.set($index)"
+                      (click)="$event.stopPropagation()"
+                      (focus)="focusRadius($index)"
+                      (keydown.enter)="$any($event.target).blur()"
                       (change)="setRadius($index, $event)"
                     />
                   </td>
@@ -99,21 +115,21 @@
           aria-label="Zone outline before and after rounding"
           [attr.viewBox]="zoom.viewBox()"
           (wheel)="zoom.wheel($event)"
-          (pointerdown)="zoom.startPan($event)"
-          (pointermove)="zoom.pan($event)"
-          (pointerup)="zoom.endPan()"
-          (pointercancel)="zoom.endPan()"
+          (pointerdown)="press($event)"
+          (pointermove)="move($event)"
+          (pointerup)="release($event)"
+          (pointercancel)="zoom.endPan(); box.set(null)"
         >
-          <path [attr.d]="outlinePath()" fill="var(--kc-front)" fill-opacity="0.55" stroke="var(--kc-front)" class="line" />
+          <path [attr.d]="outlinePath()" [attr.fill]="color()" fill-rule="evenodd" fill-opacity="0.55" [attr.stroke]="color()" class="line" />
           <path [attr.d]="sharpPath()" fill="none" stroke="#a9bbd0" class="line dashed" />
           @for (corner of corners(); track $index) {
             <g
               class="corner"
-              (pointerdown)="$event.stopPropagation(); selected.set($index)"
+              (pointerdown)="$event.stopPropagation(); pick($index, $event)"
               (dblclick)="toggleFromCanvas($index)"
             >
               <circle [attr.cx]="corner.x" [attr.cy]="corner.y" [attr.r]="dot() * 2.6" fill="transparent" />
-              @if (selected() === $index) {
+              @if (selected().has($index)) {
                 <circle
                   [attr.cx]="corner.x"
                   [attr.cy]="corner.y"
@@ -131,9 +147,12 @@
               />
             </g>
           }
+          @if (box(); as b) {
+            <path class="line dashed box" [attr.d]="'M' + b[0] + 'H' + b[1][0] + 'V' + b[1][1] + 'H' + b[0][0] + 'Z'" />
+          }
         </svg>
         <app-zoom-controls [view]="zoom" />
-        <p class="canvas-note">{{ previewError() || 'Double-click a corner to round it or leave it sharp.' }}</p>
+        <p class="canvas-note">{{ previewError() || 'Ctrl+click or Shift+drag to select several corners. Double-click one to round it or leave it sharp.' }}</p>
       </div>
     </div>
   }

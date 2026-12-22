@@ -11,6 +11,8 @@ from kipy.proto.board.board_types_pb2 import TeardropType, ZoneType
 from kipy.proto.common.commands.editor_commands_pb2 import ItemStatusCode
 from kipy.proto.common.types import DocumentSpecifier
 
+from shapely.geometry import Polygon
+
 from pcb.geometry import MM_TO_NM
 from tools.zone_corner_rounding.zone_editor import read_outer_outline
 from tools.zone_corner_rounding.manager import (
@@ -273,6 +275,23 @@ class EditableRounding(unittest.TestCase):
         self.assertEqual(result.corners_skipped, 0)
         self.assertEqual(result.corners_reduced, 1)
         self.assertEqual(manager.corners[0].radius_mm, 18.0)
+
+    def test_an_arc_does_not_cut_through_a_slot_or_a_hole(self):
+        slotted = [(0, 0), (20, 0), (20, 20), (0, 20), (0, 19.5), (1.5, 1.2), (0, 19)]
+        for points, hole in ((slotted, None), (SQUARE, [(2, 2), (4, 2), (4, 4), (2, 4)])):
+            with self.subTest(hole=hole):
+                board, _ = make_board(points, hole)
+                manager = ZoneRoundingManager(lambda: board)
+                manager.load_selected_zone()
+                manager.corners[0].enabled, manager.corners[0].radius_mm = True, 15
+                rounded, result = manager.compute_modified_outline()
+                shape = Polygon(rounded)
+                self.assertTrue(shape.is_valid)
+                self.assertTrue(hole is None or shape.contains(Polygon(nm(hole))))
+                self.assertEqual((result.corners_rounded, result.corners_reduced), (1, 1))
+                self.assertIn("in the way", result.per_corner_status[0])
+                manager.apply()
+                self.assertFalse(manager.apply().changed)
 
     def test_radius_that_fits_ignores_the_percentage(self):
         _, manager = loaded(SQUARE)

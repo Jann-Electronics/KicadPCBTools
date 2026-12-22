@@ -62,7 +62,7 @@ class Settings:
     """Window preferences, in the folder KiCad gives each plugin."""
 
     DEFAULTS = {"theme": "kicad", "width": 1180, "height": 800, "panel": 350, "labelGrid": 0.5, "labelGrids": [],
-                "vias": {}, "viaAdvanced": []}
+                "vias": {}, "viaAdvanced": [], "zoneRounding": {}}
 
     def __init__(self, host: Host):
         self._values = dict(self.DEFAULTS)

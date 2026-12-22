@@ -1,5 +1,8 @@
 import math
-from typing import Tuple
+from typing import Callable, Tuple
+
+from shapely import STRtree
+from shapely.geometry import LineString, Polygon
 
 from pcb.geometry import MM_TO_NM
 
@@ -80,6 +83,36 @@ def fit_tangent_scales(points: list, tangents: dict) -> dict:
             return scales
         for corner in tightest[1]:
             scales[corner] = tightest[0]
+
+
+class Surroundings:
+    """The sides of an outline and its holes, to know if an arc would cut through them."""
+
+    # An arc that ends where another side starts only touches it.
+    _TOUCH_NM = 10
+
+    def __init__(self, outline: list, holes: list):
+        self._count = len(outline)
+        self._points = outline
+        self._tree = STRtree([LineString([ring[i - 1], ring[i]]) for ring in (outline, *holes) for i in range(len(ring))])
+
+    def blocks(self, corner: int, arc: list) -> bool:
+        """Whether something is between the corner and its arc."""
+        cut = Polygon([self._points[corner], *arc]).buffer(-self._TOUCH_NM)
+        if cut.is_empty:
+            return False
+        # Side i goes from point i - 1 to point i.
+        own = {corner, (corner + 1) % self._count}
+        return any(int(side) not in own for side in self._tree.query(cut, predicate="intersects"))
+
+
+def largest_that_fits(limit: float, fits: Callable[[float], bool]) -> float:
+    """The largest value up to limit that fits, knowing that limit does not and that smaller ones fit better."""
+    low, high = 0.0, limit
+    for _ in range(24):
+        middle = (low + high) / 2
+        low, high = (middle, high) if fits(middle) else (low, middle)
+    return low
 
 
 def signed_area(points: list) -> float:

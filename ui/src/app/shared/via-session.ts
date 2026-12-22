@@ -106,6 +106,7 @@ interface OwnOptions<T> {
   netChanged?: () => void;
 }
 
+export const DEFAULT_CLEARANCE = 0.127;
 const NO_PLAN: Plan = {
   vias: [], skipped: 0, reason: '', problem: '', route: [], arrows: '', zones: [], focus: null,
 };
@@ -122,7 +123,7 @@ export class ViaSession<T extends object> {
 
   readonly copper = signal(0.45);
   readonly drill = signal(0.2);
-  readonly clearance = signal(0.127);
+  readonly clearance = signal(DEFAULT_CLEARANCE);
   readonly refill = signal(true);
   readonly net = signal('');
   readonly nets = signal<string[]>([]);

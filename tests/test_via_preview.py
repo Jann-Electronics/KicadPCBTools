@@ -218,6 +218,10 @@ class Remembering(unittest.TestCase):
                 tool._used = used
                 tool.close()
                 self.assertEqual(self.open(tool_type, folder).defaults()["options"], used)
+                if tool_type is ViaStitchingTool:
+                    self.assertFalse(tool.advanced())
+                    tool.set_advanced(True)
+                    self.assertTrue(self.open(tool_type, folder).advanced())
 
                 rules.return_value = rules_from_mapping({"min_via_diameter": 0.8})
                 self.assertEqual(self.open(tool_type, folder).defaults()["options"], {**used, "copper": 0.8})

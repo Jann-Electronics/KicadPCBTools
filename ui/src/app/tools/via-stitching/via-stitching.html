@@ -1,49 +1,68 @@
 <app-tool-page [toolId]="session.toolId" [loader]="session.loader">
   <app-split>
-    <div options>
+    <div options (input)="session.job.dismiss()" (change)="session.job.dismiss()">
       <app-via-groups [session]="session" />
-      <app-via-options placement="Fill" [session]="session" (input)="session.job.dismiss()" (change)="session.job.dismiss()">
-        <ng-container zones>
-          @if (session.plan().targets; as zones) {
-            @if (zones.length) {
-              <app-zone-list
-                heading="Zones to stitch"
-                [inverted]="true"
-                [session]="session"
-                [zones]="zones"
-                [(listed)]="skipZones"
-                [(forced)]="singleZones"
-              />
-            }
-          }
-          @if (session.plan().inTheWay; as zones) {
-            @if (zones.length) {
-              <app-zone-list
-                heading="Other nets in the way"
-                hint="They block the vias. Mark the ones the vias can cross."
-                [session]="session"
-                [zones]="zones"
-                [(listed)]="crossZones"
-              />
-            }
-          }
-        </ng-container>
+      <app-via-options placement="Fill" [compact]="true" [session]="session">
         <app-number-field label="Grid" [step]="0.1" [(value)]="grid" [error]="gridError()" />
-        <app-segmented label="Pattern" [options]="patterns" [(value)]="pattern" />
       </app-via-options>
-      @if (session.plan().skips?.length) {
-        <details class="skips">
-          <summary>Why {{ session.plan().skipped }} spots are skipped</summary>
-          <ul>
-            @for (skip of session.plan().skips; track skip.text) {
-              <li><strong class="num">{{ skip.count }}</strong> <span>{{ skip.text }}</span></li>
-            }
-          </ul>
-        </details>
+
+      <button class="toggle" type="button" [attr.aria-expanded]="advanced()" (click)="setAdvanced(!advanced())">
+        Advanced
+        @if (changes(); as count) {
+          <span>{{ count }} {{ count === 1 ? 'change' : 'changes' }}</span>
+        }
+      </button>
+      @if (!advanced()) {
+        @if (notice()) {
+          <p class="notice">{{ notice() }} <button type="button" (click)="setAdvanced(true)">See why</button></p>
+        }
+      } @else {
+        @if (session.plan().targets; as zones) {
+          @if (zones.length) {
+            <app-zone-list
+              heading="Zones to stitch"
+              [inverted]="true"
+              [session]="session"
+              [zones]="zones"
+              [(listed)]="skipZones"
+              [(forced)]="singleZones"
+            />
+          }
+        }
+        @if (session.plan().inTheWay; as zones) {
+          @if (zones.length) {
+            <app-zone-list
+              heading="Other nets in the way"
+              hint="They block the vias. Mark the ones the vias can cross."
+              [session]="session"
+              [zones]="zones"
+              [(listed)]="crossZones"
+            />
+          }
+        }
+        <section class="group extra">
+          <h2>More options</h2>
+          <app-segmented label="Pattern" [options]="patterns" [(value)]="pattern" />
+          <app-number-field label="Clearance" [step]="0.01" [(value)]="session.clearance" [error]="session.clearanceError()" />
+          <label class="check">
+            <input type="checkbox" [checked]="session.refill()" (change)="session.refill.set($any($event.target).checked)" />
+            Refill zones after placing
+          </label>
+        </section>
+        @if (session.plan().skips?.length) {
+          <details class="skips">
+            <summary>Why {{ session.plan().skipped }} spots are skipped</summary>
+            <ul>
+              @for (skip of session.plan().skips; track skip.text) {
+                <li><strong class="num">{{ skip.count }}</strong> <span>{{ skip.text }}</span></li>
+              }
+            </ul>
+          </details>
+        }
       }
     </div>
 
-    <app-via-preview preview [session]="session" (zoneClick)="toggleZone($event)" />
+    <app-via-preview preview [session]="session" [pickable]="advanced()" (zoneClick)="toggleZone($event)" />
   </app-split>
 
   <app-via-actions actions [session]="session" [hint]="session.net() ? '' : 'Choose the net to fill.'" (place)="place()" />

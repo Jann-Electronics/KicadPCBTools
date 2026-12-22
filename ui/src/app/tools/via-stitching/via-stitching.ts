@@ -8,7 +8,7 @@ import { ViaActions } from '../../shared/via-actions';
 import { ViaGroups } from '../../shared/via-groups';
 import { ViaOptions } from '../../shared/via-options';
 import { ViaPreview } from '../../shared/via-preview';
-import { describeVias, ViaResult, ViaSession } from '../../shared/via-session';
+import { DEFAULT_CLEARANCE, describeVias, ViaResult, ViaSession } from '../../shared/via-session';
 import { toggled, ZoneList } from '../../shared/zone-list';
 
 type Pattern = 'rectangular' | 'concentric';
@@ -32,6 +32,13 @@ interface Result extends ViaResult {
   imports: [NumberField, Segmented, Split, ToolPage, ViaActions, ViaGroups, ViaOptions, ViaPreview, ZoneList],
   templateUrl: './via-stitching.html',
   styles: `
+    .toggle { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 22px; padding: 10px 0; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; font-weight: 640; text-align: left; cursor: pointer; }
+    .toggle::before { content: ''; width: 7px; height: 7px; border: solid; border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform 0.15s; }
+    .toggle[aria-expanded='true']::before { transform: rotate(45deg); }
+    .toggle span { margin-left: auto; color: var(--accent); font-size: 13px; font-weight: 400; }
+    .notice { margin-top: 4px; font-size: 13px; color: var(--warn); }
+    .notice button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+    .extra { margin-top: 22px; }
     .skips { margin-top: 22px; }
     .skips summary { cursor: pointer; font-weight: 640; }
     .skips ul { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
@@ -70,6 +77,38 @@ export class ViaStitching {
   protected readonly gridError = computed(() =>
     this.grid() < this.session.copper() ? 'The grid cannot be smaller than the via copper.' : '',
   );
+
+  private readonly opened = signal(false);
+  /** A wrong value is never hidden. */
+  protected readonly advanced = computed(() => this.opened() || !!this.session.clearanceError());
+  /** Advanced options that are not the usual ones. */
+  protected readonly changes = computed(
+    () =>
+      [
+        this.skipZones().length, this.crossZones().length, this.singleZones().length, this.pattern() !== 'rectangular',
+        !this.session.refill(), this.session.clearance() !== DEFAULT_CLEARANCE,
+      ].filter(Boolean).length,
+  );
+  /** What the simple view has to say about the zones. */
+  protected readonly notice = computed(() => {
+    const { targets = [], inTheWay = [] } = this.session.plan();
+    const empty = targets.filter((zone) => zone.problem && !zone.done).length;
+    if (empty) return empty === 1 ? '1 zone gets no vias.' : `${empty} zones get no vias.`;
+    const blocked = inTheWay.some((zone) => zone.vias && !this.crossZones().includes(zone.id));
+    return blocked ? 'Zones of other nets block some vias.' : '';
+  });
+
+  constructor() {
+    this.session.bridge.call<boolean>(this.session.toolId, 'advanced').then(
+      (open) => this.opened.set(open),
+      () => undefined,
+    );
+  }
+
+  protected setAdvanced(open: boolean): void {
+    this.opened.set(open);
+    void this.session.bridge.call(this.session.toolId, 'set_advanced', { is_open: open }).catch(() => undefined);
+  }
 
   protected toggleZone(id: string): void {
     this.session.job.dismiss();

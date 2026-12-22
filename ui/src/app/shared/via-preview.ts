@@ -59,7 +59,7 @@ import { ZoomControls } from './zoom-controls';
         <path class="line new" [attr.d]="discs()" [attr.stroke-width]="s.copper()" />
         <path class="line new-hole" [attr.d]="discs()" [attr.stroke-width]="s.drill()" />
         <path class="arrow" [attr.d]="plan.arrows" />
-        @if (plan.targets) {
+        @if (plan.targets && pickable()) {
           @for (zone of zones(); track zone.id) {
             <path
               class="press"
@@ -131,7 +131,8 @@ import { ZoomControls } from './zoom-controls';
 export class ViaPreview {
   readonly session = input.required<ViaSession<any>>();
 
-  /** A zone that can be marked was clicked. */
+  /** The zones of the net can be marked with a click. */
+  readonly pickable = input(false);
   readonly zoneClick = output<string>();
 
   /** The largest first, so a zone inside another can be clicked. */

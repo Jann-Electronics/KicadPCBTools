@@ -6,10 +6,11 @@ Fills copper zones with stitching vias of one net, usually GND.
 
 ## How to use it
 
-1. Choose the net. Its zones are listed, all of them marked. Clear the ones you do not want to fill, in the list or with a click on the preview.
+1. Choose the net. All its zones are filled.
 2. Set the via size, the grid and the pattern. The preview shows the new vias and the ones already on the board, and the bottom line says how many will be placed and how many spots were skipped.
-3. If zones of other nets are in the way, mark the ones the vias can go through.
-4. Press Place vias.
+3. Press Place vias.
+
+Open Advanced to choose the zones, let vias cross zones of other nets, and change the pattern, the clearance or the refill. While it is closed, a line says if a zone gets no vias, and the button counts the advanced options that are not the usual ones: they still apply.
 
 ## Options
 
@@ -18,9 +19,9 @@ Fills copper zones with stitching vias of one net, usually GND.
 - **Grid and pattern:** Rectangular places vias in rows and columns. Concentric places them in circles around the center of the zone. A spot closer than half the grid to a via of the same net is skipped, so a zone that is already filled only gets more vias with a smaller grid.
 - **Refill zones after placing:** refills the zones so the vias connect.
 
-## Zones
+## Zones, in Advanced
 
-- **Zones to stitch:** the zones of the net, each with its filled copper area, all its layers together, and the vias it will get. A cleared zone is not filled, but it still connects the vias of the marked ones: a via goes through the whole board, so where both overlap there are vias. To keep an area free, draw a rule area that does not allow vias.
+- **Zones to stitch:** the zones of the net, each with its filled copper area, all its layers together, and the vias it will get. They are all marked at first. Clear one in the list, or with a click on the preview. A cleared zone is not filled, but it still connects the vias of the marked ones: a via goes through the whole board, so where both overlap there are vias. To keep an area free, draw a rule area that does not allow vias.
 - **Place vias anyway:** appears in a zone with copper on only one layer. Its vias connect nothing, and the DRC of KiCad reports them as dangling until another layer has copper of the net.
 - **Other nets in the way:** each zone shows how many vias it blocks. They all block until marked. Mark one when the vias have to cross it, such as a full power plane, or a zone on the front that covers a GND plane inside. KiCad leaves a gap around each via when the zones are refilled.
 

@@ -83,8 +83,8 @@ class ViaStitchingTool(ViaTool):
 
     def _reason(self, result) -> str:
         if result.blocked:
-            return "Zones of other nets are in the way. Mark the ones the vias can go through."
-        return "No via can be placed. The list of zones says why for each one."
+            return "Zones of other nets are in the way. In Advanced, mark the ones the vias can cross."
+        return "No via can be placed. In Advanced, the list of zones says why for each one."
 
     def _describe_zones(self, snapshot, result) -> dict:
         o = self.manager.options
@@ -119,6 +119,15 @@ class ViaStitchingTool(ViaTool):
             row["done"] = reason is Skip.EXISTING_VIA
             row["oneLayer"] |= reason is Skip.ONE_LAYER
         return row
+
+    @command
+    def advanced(self) -> bool:
+        """Whether the advanced options were left open."""
+        return self.host.settings["stitchingAdvanced"]
+
+    @command
+    def set_advanced(self, is_open: bool) -> None:
+        self.host.settings.update(stitchingAdvanced=is_open)
 
     def _project_folder(self) -> str:
         return self.host.get_board().get_project().path

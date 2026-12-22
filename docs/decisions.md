@@ -131,19 +131,23 @@ Each point below is a decision that should not be reverted without reading why i
 - One polygon per drawing: with several, KiCad keeps only the first in the file.
 - The design is stored in a hidden field of the footprint, "PCB Tools label". That way it can be opened again, and it survives turning, flipping and saving.
 - On the back, a footprint that reads right has orientation 180.
-- If the label is moved, turned or flipped in KiCad, the editor follows it before updating it. If it was deleted, a new one is placed.
+- If a label is moved, turned, flipped or deleted in KiCad, the editor follows it as one more step of its own, so undoing here also undoes what was done there. A change that was not saved is kept and moves with its label.
 - KiCad draws the letters (`GetTextAsShapes`). The polygons come without the fill flag, and a missing font is replaced without warning: that is why the editor warns.
 - The preview (`artwork.ts`) and what is written (`artwork.py`) follow the same steps. Compared pixel by pixel, they do not differ.
 - Corners, sides and angles are changed in the drawing, with handles, typed sizes and the right-click menu. The card with every value only opens from the menu or with Enter. The panel only has what applies to the whole item. A rectangle becomes a polygon when it no longer has 4 right angles.
-- The mouse works as in KiCad: dragging on empty space selects, and the view moves with the right or middle button. The right button without dragging opens the menu. Groups do not nest: grouping two groups joins them.
+- The mouse works as in KiCad: dragging on empty space selects, and the view moves with the right or middle button. The right button without dragging opens the menu. A group remembers one level of the groups it was made of, to give them back when it is ungrouped.
 - Space and R turn 90 degrees, also while dragging; the rectangle uses B. `turned` keeps how much a shape turned, because its points cannot tell. When turned by an angle that is not a multiple of 90, a rectangle becomes a polygon and stops following the length of its text.
 - Moving the label to the other side mirrors the design, so every item stays beside its pad. Texts are never mirrored, there or with Mirror: they only change place and angle.
 - Dragging a corner or side of a text changes its height, in steps of 0.1 mm and not by the grid: the letters do not stretch, and a grid step is too coarse.
 - The grid step and the steps the user adds are kept in the plugin settings, not in the project.
 - While dragging, the center snaps to pads closer than 5 mm, to the center of their component and to the other labels, even off the grid.
-- One label is edited at a time. When you switch to another, the one you leave is saved to the board on its own. An untouched template is replaced by the next one. Deleting every item deletes the label from the board. A label copied whole from the board is pasted as another label; a part of it, into the one being edited.
+- A piece is a group, or an item without one, and each piece is one label. Up to version 1.1.0 the editor opened one label at a time and had buttons to place it; people drew several things without noticing that they were one label. `pieces.ts` has the rules and `sync.ts` writes them.
+- The editor and the board are compared, and only what differs is written, so undo and redo need nothing of their own. What is selected waits, because each save is one Ctrl+Z in KiCad. A group and the parts it replaces go in the same commit, and nothing is deleted if what replaces it cannot be printed.
+- What cuts cannot be a label alone: it prints nothing. It joins the shape behind it, stays with it when ungrouped, and becomes solid if that shape is deleted.
+- KiCad allows overlapping silkscreen inside a footprint, and its DRC warns between two (`silk_overlap`). That is why the editor offers to group them. The pieces with cuts go behind, so they do not cut the others.
+- Saving says which board it is for, because it happens by itself and KiCad may have switched to another one.
 - Templates are kept in the project or, for all projects, in the plugin settings folder. Changing one does not change labels already placed, and a label does not follow its connector.
-- Selecting a label does not open it: it is marked in the list, in the drawing and in KiCad, and Edit or a double click opens it. Dragging it in the drawing does open it, because it moves it.
+- A label selected in KiCad is selected here only while this window is not in use, and only the list selects in KiCad: a click in the drawing would lose the connector selected there.
 - An ellipse keeps its angle in `turned`. A curved side keeps the tangent of a quarter of its arc, which does not change when the label is moved, turned or scaled. A corner that touches a curved side is always square.
 - Crossed lines are placed as two sets of polygons that overlap. Joined, a whole board has more than 30000 holes and each check takes over 5 seconds.
 - The lines of a hatch are measured from the 0 point of the design and do not turn with the shape, so they continue from one shape to the next.
@@ -157,7 +161,7 @@ Each point below is a decision that should not be reverted without reading why i
 - Everything in an SVG that is not white is ink: a threshold would lose light colors without saying so. A gradient is ink too, because many logos have one. An imported drawing is not mirrored when it goes to the other side, like the texts, but it is with Mirror.
 - What is outside the edges of the board is cut too, with the same space: exactly at the edge, the DRC of KiCad warns about each line. The design is stored whole, so it can still be moved.
 - 0.15 mm lines and 0.8 mm texts are common limits, not a rule. They are shown as a warning.
-- A label that was not placed is kept in the plugin settings, by board file, for the last 10 boards. It is offered and not opened by itself, because the board may have changed. A board that was never saved has no file to tell it apart, so nothing is kept.
+- What did not reach the board is kept in the plugin settings, by board file, for the last 10 boards. It is offered and not opened by itself, because the board may have changed. A board that was never saved has no file to tell it apart, so nothing is kept.
 
 ## Detach Silkscreen
 

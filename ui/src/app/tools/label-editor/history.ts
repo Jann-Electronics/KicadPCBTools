@@ -33,6 +33,12 @@ export class History<T> {
     this.present.set(next);
   }
 
+  /** Changes what is seen without adding a step. */
+  amend(state: T): void {
+    this.present.set(state);
+    this.lastKey = '';
+  }
+
   reset(state: T): void {
     this.past.set([]);
     this.future.set([]);

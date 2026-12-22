@@ -5,7 +5,7 @@ from host import clipboard
 from host.errors import UserError
 from host.tool import Tool, command, poll
 
-from .design import NO_CUT, check_cut, check_draft, read_templates, write_templates
+from .design import check_cut, check_draft, read_templates, write_templates
 from .fonts import installed_fonts
 from .manager import LabelManager
 from .tracing import trace
@@ -32,8 +32,7 @@ class LabelEditorTool(Tool):
     def open(self) -> dict:
         board = self.host.get_board()
         folder = board.get_project().path
-        # Boards that were never saved cannot be told apart.
-        path = os.path.join(folder, board.name) if folder and board.name else ""
+        path = _path_of(board)
         grid = {"step": self.host.settings["labelGrid"], "own": self.host.settings["labelGrids"]}
         return {
             "folder": folder,
@@ -107,23 +106,19 @@ class LabelEditorTool(Tool):
         return trace(shapes)
 
     @command
-    def check(self, steps: list[dict], origin: list[float], back: bool, own: str, cut: dict = NO_CUT) -> dict:
-        return self.manager.check(steps, origin, back, own, cut)
+    def check(self, drawings: list[dict], own: list[str]) -> dict:
+        return self.manager.check(drawings, own)
 
     @command
-    def place(
-        self, steps: list[dict], items: list[dict], origin: list[float], back: bool, replace: str, select: bool = True,
-        cut: dict = NO_CUT,
-    ) -> dict:
-        return self.manager.place(steps, items, origin, back, replace, select, cut)
+    def write(self, path: str, drawings: list[dict], remove: list[str]) -> dict:
+        """'path' is the one 'open' gave: the drawings are saved on their own, and KiCad may have switched to another board."""
+        if path != _path_of(self.host.get_board()):
+            raise UserError("KiCad has another board open now, so the last changes were not saved.")
+        return self.manager.save(drawings, remove)
 
     @command
-    def remove(self, label: str) -> None:
-        self.manager.remove(label)
-
-    @command
-    def select(self, label: str) -> None:
-        self.manager.select(label)
+    def select(self, labels: list[str]) -> None:
+        self.manager.select(labels)
 
     @command
     def save(self, folder: str, templates: list[dict]) -> None:
@@ -151,6 +146,12 @@ class LabelEditorTool(Tool):
         os.makedirs(folder, exist_ok=True)
         write_templates(folder, templates)
         return templates
+
+
+def _path_of(board) -> str:
+    """'' if it was never saved: those cannot be told apart."""
+    folder = board.get_project().path
+    return os.path.join(folder, board.name) if folder and board.name else ""
 
 
 def _read_svg(path: str) -> dict:

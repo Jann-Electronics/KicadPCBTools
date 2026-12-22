@@ -3,9 +3,9 @@
     <div options (input)="job.dismiss()">
       @if (offer()) {
         <section class="group">
-          <h2>Drawing not placed</h2>
+          <h2>Changes not saved</h2>
           <p class="hint">
-            {{ offerTexts() ? 'You left ' + offerTexts() : 'You left a drawing' }} without placing it on this board.
+            {{ offerTexts() ? offerTexts() + ' did not reach this board' : 'Some changes did not reach this board' }} the last time.
           </p>
           <div class="buttons">
             <button class="btn small" type="button" [disabled]="busy()" (click)="restore()">Restore it</button>
@@ -17,11 +17,7 @@
       <section class="group">
         <h2>From KiCad</h2>
         @if (selectedPart(); as part) {
-          @if (part.label && part.id === current()?.id) {
-            <p class="hint">The drawing you are editing is selected in KiCad.</p>
-          } @else if (part.label) {
-            <p class="hint">A drawing is selected. Edit it or delete it in the list below.</p>
-          } @else if (row(); as row) {
+          @if (row(); as row) {
             <p class="found">
               {{ part.reference }}, {{ row.pins.length }} {{ row.pins.length === 1 ? 'pin' : 'pins' }}
               <span class="hint">{{ part.value }}</span>
@@ -32,8 +28,8 @@
             </div>
             <div class="buttons">
               <button class="btn small" type="button" [disabled]="busy()" (click)="start(part)">Start from its pins</button>
-              @if (editor.items().length && editor.design().reference !== part.reference) {
-                <button class="btn small" type="button" (click)="measureFrom(part)">Measure from {{ part.reference }}</button>
+              @if (editor.design().reference !== part.reference) {
+                <button class="btn small" type="button" title="Moves the yellow cross and the grid to its pins" (click)="measureFrom(part)">Measure from {{ part.reference }}</button>
               }
             </div>
           } @else {
@@ -50,42 +46,28 @@
         }
       </section>
 
-      @if (labels().length) {
+      @if (rows().length) {
         <section class="group">
           <h2>Drawings on this board</h2>
           <ul class="labels">
-            @for (label of labels(); track label.part.id) {
-              @let isOn = label.part.id === selectedPart()?.id;
-              <li [class.on]="isOn" [attr.data-row]="label.part.id">
-                <button
-                  type="button"
-                  [attr.aria-pressed]="isOn"
-                  [disabled]="busy()"
-                  (click)="choose(label.part)"
-                  (dblclick)="edit(label.part)"
-                >
-                  <span>{{ label.texts || 'Without text' }}</span>
-                  <span class="hint">{{ label.part.id === current()?.id ? 'Editing' : label.part.back ? 'Back' : '' }}</span>
+            @for (row of rows(); track row.key) {
+              @let isOn = row.back === editor.design().back && editor.selectedKeys().has(row.key);
+              <li [class.on]="isOn" [attr.data-row]="row.key">
+                <button type="button" [attr.aria-pressed]="isOn" (click)="choose(row.key)" (dblclick)="look()">
+                  <span>{{ row.name }}</span>
+                  <span class="hint" [class.warn]="overlapped().has(row.key)">{{ overlapped().has(row.key) ? 'Overlaps, ' : '' }}{{ row.back ? 'Back' : 'Front' }}</span>
                 </button>
-                @if (isOn) {
-                  <div class="buttons">
-                    @if (label.part.id !== current()?.id) {
-                      <button class="btn small" type="button" [disabled]="busy()" (click)="edit(label.part)">Edit</button>
-                    }
-                    <button class="btn small danger" type="button" [disabled]="busy()" (click)="remove(label.part.id)">Delete</button>
-                  </div>
-                }
               </li>
             }
           </ul>
         </section>
       }
 
-      @if (editor.texts().length) {
+      @if (texts().length) {
         <section class="group">
           <h2>Texts</h2>
           <ul class="texts">
-            @for (text of editor.texts(); track text.id) {
+            @for (text of texts(); track text.id) {
               <li>
                 <input
                   class="input"
@@ -111,10 +93,9 @@
 
       <app-item-properties class="group" />
 
-      @if (editor.items().length) {
+      @if (cut(); as cut) {
         <section class="group">
           <h2>Cut the drawing around</h2>
-          @let cut = editor.design().cut;
           <label class="check">
             <input type="checkbox" [checked]="cut.pads" (change)="editor.setCut({ pads: $any($event.target).checked })" />
             <span>Pads and exposed copper</span>
@@ -175,9 +156,9 @@
             }
           </ul>
         } @else {
-          <p class="hint">Save a design here to use it again with other texts.</p>
+          <p class="hint">Select one or more drawings to save them here and use them again.</p>
         }
-        @if (editor.items().length) {
+        @if (editor.selected().length) {
           @if (folder()) {
             <div class="row wide">
               <span>Keep it for</span>
@@ -206,40 +187,35 @@
 
     <div preview class="preview" (pointerdown)="job.dismiss()" (keydown)="job.dismiss()">
       <app-label-toolbar (importSvg)="importSvg({ at: null })" />
-      <app-label-canvas [board]="board()" [zoom]="zoom" [hidden]="current()?.id ?? ''" [clash]="clashMark()" [chosenLabels]="selectedIds()" (chooseLabel)="choose($event)" (openLabel)="edit($event, false)" (removeLabel)="remove($event.id)" (pasteLabel)="paste($event)" (importSvg)="importSvg($event)" />
+      <app-label-canvas [zoom]="zoom" [clash]="clashMark()" (importSvg)="importSvg($event)" />
     </div>
   </app-split>
 
   <ng-container actions>
     <app-job-status [job]="job">
-      @if (!editor.items().length) {
-        <p>Draw something, import an SVG file, or start from a connector or a template.</p>
-      } @else if (warnings().length) {
+      @if (sync.failure(); as failure) {
+        <p class="warn">{{ failure }}</p>
+        <p class="hint">Your changes are still here.</p>
+      } @else {
         @for (warning of warnings(); track warning) {
           <p class="warn">{{ warning }}</p>
         }
-        @if (clashMark()) {
-          <p class="hint">The overlap is marked in red. You can place it anyway.</p>
+        @if (overlapText()) {
+          <p class="warn">{{ overlapText() }}</p>
         }
-      } @else if (current() && editor.pending()) {
-        <p>This drawing has changes. They are saved when you update it or go to another one.</p>
-      } @else if (current()) {
-        <p>You are editing a drawing that is already on the board.</p>
-      } @else {
-        <p>The drawing goes on the {{ editor.design().back ? 'back' : 'front' }} silkscreen as one piece.</p>
+        @if (clashMark()) {
+          <p class="hint">The overlap is marked in red. You can leave it like this.</p>
+        }
+        <p>{{ state() }}</p>
       }
     </app-job-status>
-    <button class="btn" type="button" [disabled]="busy()" (click)="reload()">Reload board</button>
-    <button
-      class="btn"
-      type="button"
-      [disabled]="busy() || !editor.items().length"
-      (click)="startOver()"
-    >
-      New
-    </button>
-    <button class="btn primary" type="button" [disabled]="busy() || !editor.items().length" (click)="place()">
-      {{ current() ? 'Update drawing' : 'Place drawing' }}
-    </button>
+    @if (overlapText() && !sync.failure()) {
+      <button class="btn" type="button" (click)="editor.groupAll(toGroup())">Group them</button>
+    }
+    @if (sync.failure()) {
+      <button class="btn primary" type="button" [disabled]="busy()" (click)="reload()">Try again</button>
+    } @else {
+      <button class="btn" type="button" [disabled]="busy()" (click)="reload()">Reload board</button>
+    }
   </ng-container>
 </app-tool-page>

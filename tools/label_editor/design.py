@@ -90,21 +90,29 @@ def check_cut(cut) -> dict:
 
 
 def check_draft(data) -> dict | None:
-    """A label that was not placed, or None if it cannot be read."""
+    """The drawings that did not reach the board and the ids of those left to delete, or None if it cannot be read."""
+    if isinstance(data, dict) and "items" in data:
+        # Up to version 1.1.0 only one drawing was edited at a time.
+        data = {"drawings": [data], "removed": []}
     try:
-        draft = check_fields(
-            data, {"items": list, "origin": list, "back": bool, "reference": str, "label": dict, "cut": dict}, "a draft",
-            {"label", "cut"},
-        )
-        if not _is_point(draft["origin"]):
+        draft = check_fields(data, {"drawings": list, "removed": list}, "a draft")
+        if not all(isinstance(uid, str) for uid in draft["removed"]):
             return None
-        if draft["label"] is not None:
-            draft["label"] = check_fields(draft["label"], {"id": str, "pose": dict}, "a draft")
-            draft["label"]["pose"] = check_fields(draft["label"]["pose"], POSE, "a draft")
-        draft["cut"] = check_cut(draft["cut"] or NO_CUT)
-        return {**draft, "items": check_items(draft["items"])}
+        return {**draft, "drawings": [_check_drawing(d) for d in draft["drawings"]]}
     except ValueError:
         return None
+
+
+def _check_drawing(data) -> dict:
+    fields = {"items": list, "origin": list, "back": bool, "reference": str, "label": dict, "cut": dict}
+    drawing = check_fields(data, fields, "a draft", {"label", "cut", "reference"})
+    del drawing["reference"]
+    if not _is_point(drawing["origin"]):
+        raise ValueError("the place of a draft is not valid.")
+    if drawing["label"] is not None:
+        drawing["label"] = check_fields(drawing["label"], {"id": str, "pose": dict}, "a draft")
+        drawing["label"]["pose"] = check_fields(drawing["label"]["pose"], POSE, "a draft")
+    return {**drawing, "cut": check_cut(drawing["cut"] or NO_CUT), "items": check_items(drawing["items"])}
 
 
 def read_templates(folder: str) -> list[dict]:

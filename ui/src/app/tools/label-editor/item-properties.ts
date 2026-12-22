@@ -3,8 +3,9 @@ import { Component, inject } from '@angular/core';
 import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
 import { FINE_LINE_MM, FINE_TEXT_MM, isFine } from './checks';
-import { Art, Boxed, boxOf, Fill, Hatch, hatchOf, holderOf, Item, Look, pathOf, Poly, resizeArt, round, scale } from './design';
+import { Art, Boxed, boxOf, Fill, Hatch, hatchOf, holderOf, Look, pathOf, Poly, resizeArt, round, scale } from './design';
 import { Editor } from './editor';
+import { kindOf } from './pieces';
 
 @Component({
   selector: 'app-item-properties',
@@ -22,7 +23,7 @@ export class ItemProperties {
   protected readonly hatchOf = hatchOf;
   protected readonly fineLine = FINE_LINE_MM;
   protected readonly fineText = FINE_TEXT_MM;
-  protected readonly names: Record<Item['kind'], string> = { rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polygon', art: 'Imported drawing', line: 'Line', text: 'Text' };
+  protected readonly kindOf = kindOf;
   protected readonly fills: Option<Fill>[] = [
     { value: 'solid', label: 'Filled' },
     { value: 'hatch', label: 'Hatched' },
@@ -64,9 +65,9 @@ export class ItemProperties {
       this.editor.set(item.id, { width: item.width, height: item.height, fit: null }, '');
       return;
     }
-    const inside = this.editor.texts().find((t) => holderOf(t, this.editor.items())?.id === item.id);
-    const id = text || inside?.id || this.editor.texts()[0].id;
-    this.editor.set(item.id, { fit: { text: id, margin: item.fit?.margin ?? 0.5 } }, '');
+    const texts = this.editor.textsFor(item);
+    const inside = texts.find((t) => holderOf(t, this.editor.items())?.id === item.id);
+    this.editor.followText(item, text || inside?.id || texts[0].id);
   }
 
   protected fitted(item: Boxed): 'width' | 'height' | '' {

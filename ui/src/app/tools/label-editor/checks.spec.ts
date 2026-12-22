@@ -1,7 +1,7 @@
 import { Clash, clashWarnings, fineWarning } from './checks';
 import { line, rect, text } from './design';
 
-const FREE: Clash = { pads: [], bare: false, cut: false, empty: false, fine: false, silk: [], label: false, loose: false, outside: false, openEdge: false, mark: '' };
+const FREE: Clash = { pads: [], bare: false, cut: false, empty: false, fine: false, silk: [], label: [], loose: false, outside: false, openEdge: false, mark: '' };
 
 describe('Label checks', () => {
   it('says nothing in a free place', () => {
@@ -9,10 +9,10 @@ describe('Label checks', () => {
   });
 
   it('says what each part runs into', () => {
-    expect(clashWarnings({ ...FREE, pads: ['J1'], outside: true, silk: ['R1', 'R2'], label: true, loose: true })).toEqual([
+    expect(clashWarnings({ ...FREE, pads: ['J1'], outside: true, silk: ['R1', 'R2'], label: ['x'], loose: true })).toEqual([
       'It covers pads of J1: that part is not printed.',
       'Part of it is outside the board.',
-      'It is over the silkscreen of R1, R2, another drawing and loose silkscreen.',
+      'It is over the silkscreen of R1, R2 and loose silkscreen.',
     ]);
     expect(clashWarnings({ ...FREE, loose: true })).toEqual(['It is over loose silkscreen.']);
   });

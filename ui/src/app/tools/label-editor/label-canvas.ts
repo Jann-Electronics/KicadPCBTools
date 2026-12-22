@@ -4,21 +4,23 @@ import { distance, distanceToPath, Point, toPath } from '../../core/geometry';
 import { toDrawing, ZoomView } from '../../core/zoom-view';
 import { elementSize } from '../../shared/element-size';
 import { ZoomControls } from '../../shared/zoom-controls';
+import { stepsOf } from './artwork';
 import { BoardDrawing } from './board-drawing';
 import { ContextMenu, MenuEntry } from './context-menu';
 import {
-  alongSide, arcInside, Art, boundsOf, boundsOfAll, Box, Boxed, boxOf, bulgeOf, constrain, cornerDepth, cornerLimit, CornerShape, cornerWay, curveOf, Ellipse, ellipse, Fill, follow,
+  alongSide, arcInside, Around, Art, boundsOf, boundsOfAll, Box, Boxed, boxOf, bulgeOf, constrain, cornerDepth, cornerLimit, CornerShape, cornerWay, curveOf, Ellipse, ellipse, Fill,
   groupOf, insertPoint, isBoxed, isByCurve, isInside, isOutline, Item, LARGEST_BULGE, line, Look, middle, move, Outline, overlap, pathOf, pointsOf, Poly, poly, Rect, rect,
-  resizeArt, resizeText, rotateAll, round, Shape, sideAngle, sideLength, SMALLEST_MM, SMALLEST_TEXT_MM, spanning, Text, text, textBox, touches, turn, withCornerSize,
+  resizeArt, resolve, resizeText, rotateAll, round, Shape, sideAngle, sideLength, SMALLEST_MM, SMALLEST_TEXT_MM, spanning, Text, text, textBox, touches, turn, withCornerSize,
   withCurve, withSide,
 } from './design';
-import { Drawing, Part } from './drawing';
 import { Editor, Spot, ToolName } from './editor';
 import { Cut, Inside, LabelArt } from './label-art';
+import { toStored } from './pieces';
 import { align, Snap, snap } from './snap';
 import { SpotCard } from './spot-card';
 import { SpotEdit } from './spot-edit';
 import { SvgFile } from './svg-file';
+import { Sync } from './sync';
 
 type BoxTool = 'rect' | 'ellipse' | 'shape';
 /** The ones in a box go from corner to corner; the rest, point by point. */
@@ -41,6 +43,8 @@ interface Drag {
   to: (point: Point, event: PointerEvent) => void;
   /** Turns what is being dragged without releasing it. */
   turn?: (angle: number) => void;
+  /** If it is released after moving it. */
+  drop?: () => void;
   /** If it is released without moving it. */
   click?: () => void;
 }
@@ -103,31 +107,23 @@ const ARROWS: Record<string, Point> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], 
   host: { '(document:keydown)': 'press($event)', '(document:pointerdown)': 'leaveKeyboard()' },
 })
 export class LabelCanvas {
-  readonly board = input.required<Drawing>();
   readonly zoom = input.required<ZoomView>();
-  readonly hidden = input('');
-  /** Where the label runs into something, as path data. */
+  /** Where what is selected runs into something, as path data. */
   readonly clash = input('');
-  /** The labels selected in KiCad. */
-  readonly chosenLabels = input<readonly string[]>([]);
-  /** Click on a label that is already on the board, or outside of all of them. */
-  readonly chooseLabel = output<Part | null>();
-  readonly openLabel = output<Part>();
-  readonly removeLabel = output<Part>();
-  /** Where the center of the pasted label goes, on the board. */
-  readonly pasteLabel = output<Point | null>();
   readonly importSvg = output<Importing>();
 
   protected readonly editor = inject(Editor);
   protected readonly edit = inject(SpotEdit);
+  private readonly sync = inject(Sync);
+  protected readonly board = this.sync.board;
   private readonly element: HTMLElement = inject(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
   protected readonly size = elementSize();
   protected readonly metricOf = this.editor.letters.metricOf;
 
-  /** What is being drawn. It is discarded when switching tool or design. */
+  /** What is being drawn. It is discarded when switching tool or side. */
   protected readonly draft = linkedSignal<string, Draft | null>({
-    source: () => `${this.editor.tool()}|${this.editor.design().key}`,
+    source: () => `${this.editor.tool()}|${this.editor.design().back}`,
     computation: () => null,
   });
   protected readonly cursor = signal<Snap | null>(null);
@@ -159,11 +155,11 @@ export class LabelCanvas {
     computation: () => false,
   });
   private drag: Drag | null = null;
+  private readonly paths = new WeakMap<Item, readonly Point[]>();
   /** Did the keyboard get here with Tab? */
   protected isTabbed = false;
   /** The item where the last click landed: with the pointer captured, the double click does not say which one it is. */
   private pressed = '';
-  private pressedLabel = '';
 
   /** Millimeters per pixel. */
   protected readonly scale = computed(() => {
@@ -191,33 +187,46 @@ export class LabelCanvas {
     return { x: corner.x - x, y: corner.y - y, width, height, step: step ?? 0 };
   });
 
-  protected readonly bounds = computed(() => boundsOfAll(this.editor.items(), this.metricOf));
-  /** What the label is cut around. Only what is near: there can be thousands of pads. */
-  protected readonly cut = computed((): Cut | null => {
-    const { origin: [x, y], back, cut: { pads, silk, loose, clearance } } = this.editor.design();
-    const bounds = this.bounds();
-    if (!bounds) return null;
-    const box: Box = [bounds[0] + x - clearance, bounds[1] + y - clearance, bounds[2] + x + clearance, bounds[3] + y + clearance];
-    const side = back ? 'back' : 'front';
-    const { exposed, componentSilk, looseSilk } = this.board();
-    const around = [...(pads ? exposed[side] : []), ...(silk ? componentSilk[side] : []), ...(loose ? looseSilk[side] : [])];
-    const near = around.filter((opening) => overlap(box, opening.box));
-    return near.length ? { paths: near.map(({ d }) => d), transform: `translate(${-x} ${-y})`, clearance } : null;
+  private readonly onThisSide = computed(() => {
+    const { back } = this.editor.design();
+    return this.editor.pieces().filter((piece) => piece.back === back);
   });
-  /** Where it is printed, if it is cut at the edge of the board. */
-  protected readonly inside = computed((): Inside | null => {
-    const { origin: [x, y], back, cut } = this.editor.design();
-    const { area } = this.board();
-    return cut.edge && area ? { d: area, transform: `translate(${-x} ${-y})${back ? ' scale(-1 1)' : ''}`, clearance: cut.clearance } : null;
+  /** What is drawn here because KiCad does not have it like this yet, or because it is selected. */
+  protected readonly live = computed(() => {
+    const [keys, shown] = [this.editor.selectedKeys(), this.sync.shown()];
+    return this.onThisSide()
+      .filter(({ key }) => keys.has(key) || !shown.has(key))
+      .map((piece) => {
+        const { items, origin, back, cut } = toStored(piece, this.metricOf);
+        const bounds = boundsOfAll(items, this.metricOf)!;
+        return {
+          key: piece.key,
+          transform: `translate(${piece.zero[0]} ${piece.zero[1]})`,
+          steps: stepsOf(items, this.metricOf),
+          bounds,
+          cut: this.cutAround(bounds, origin, back, cut),
+          inside: this.insideOf(origin, back, cut),
+        };
+      });
+  });
+  /** The drawings of the board that are already drawn here, or that are no longer there. */
+  protected readonly hidden = computed((): ReadonlySet<string> => {
+    const live = new Set(this.live().map(({ key }) => key));
+    const seen = new Set([...this.sync.shown()].filter(([key]) => !live.has(key)).map(([, id]) => id));
+    return new Set(this.board().parts.filter(({ id, label }) => label && !seen.has(id)).map(({ id }) => id));
   });
   protected readonly shapes = computed(() =>
-    this.editor.items().map((item) => ({
-      id: item.id,
-      d: this.shapeOf(item),
-      isLine: item.kind === 'line',
-      isHollow: 'fill' in item && item.fill === 'outline',
-      selected: this.editor.isSelected(item.id),
-      crowded: this.editor.crowded().has(item.id),
+    this.onThisSide().map(({ key, items }) => ({
+      key,
+      isEntered: this.editor.isEntered(key),
+      shapes: resolve(items, this.metricOf).map((item) => ({
+        id: item.id,
+        d: this.shapeOf(item),
+        isLine: item.kind === 'line',
+        isHollow: 'fill' in item && item.fill === 'outline',
+        selected: this.editor.isSelected(item.id),
+        crowded: this.editor.crowded().has(item.id),
+      })),
     })),
   );
   protected readonly groupBoxes = computed(() =>
@@ -367,12 +376,12 @@ export class LabelCanvas {
         if (this.turning()) return 'It turns in steps of 15°. Hold Shift to turn freely.';
         const item = this.editor.single();
         if (!this.editor.selected().length) {
-          const first = this.editor.items().length ? 'Drag to select.' : this.labels().length ? 'Click a drawing to select it, double-click to edit it.' : '';
+          const first = this.editor.items().length ? 'Click a drawing to change it, or drag to select several.' : '';
           return `${first} Right-click for options, or drag with it to move the view.`.trim();
         }
         if (this.curver()) return 'Drag the dot in the middle to curve the side. Type a number to change it, or right-click for options.';
         if (this.editor.spot()) return 'Type a number to change it, or right-click for options.';
-        if (!item) return 'Space turns it. Right-click for options.';
+        if (!item) return this.editor.canGroup() ? 'Ctrl+G groups them into one drawing. Right-click for options.' : 'Double-click an item to change it on its own. Right-click for options.';
         if (item.kind === 'text') return 'Drag a corner to resize it. Double-click to write. Space turns it.';
         if (item.kind === 'art') return 'Drag a corner to resize it. Hold Shift to stretch it. Space turns it.';
         if (item.kind === 'ellipse') return 'Drag a corner to resize it. Hold Shift for a circle. Space turns it.';
@@ -401,15 +410,21 @@ export class LabelCanvas {
     };
   });
 
-  /** The other labels on this side, to open them with a click. */
-  protected readonly labels = computed(() => {
-    const { back } = this.editor.design();
-    return this.board().parts.flatMap((part) => {
-      if (!part.label || !part.silkBounds || part.label.back !== back || part.id === this.hidden()) return [];
-      const [x0, y0, x1, y1] = part.silkBounds;
-      return [{ id: part.id, x: back ? -x1 : x0, y: y0, width: x1 - x0, height: y1 - y0 }];
-    });
-  });
+  /** What a piece is cut around. Only what is near: there can be thousands of pads. */
+  private cutAround(bounds: Box, [x, y]: Point, back: boolean, { pads, silk, loose, clearance }: Around): Cut | null {
+    const box: Box = [bounds[0] + x - clearance, bounds[1] + y - clearance, bounds[2] + x + clearance, bounds[3] + y + clearance];
+    const side = back ? 'back' : 'front';
+    const { exposed, componentSilk, looseSilk } = this.board();
+    const around = [...(pads ? exposed[side] : []), ...(silk ? componentSilk[side] : []), ...(loose ? looseSilk[side] : [])];
+    const near = around.filter((opening) => overlap(box, opening.box));
+    return near.length ? { paths: near.map(({ d }) => d), transform: `translate(${-x} ${-y})`, clearance } : null;
+  }
+
+  /** Where it is printed, if it is cut at the edge of the board. */
+  private insideOf([x, y]: Point, back: boolean, { edge, clearance }: Around): Inside | null {
+    const { area } = this.board();
+    return edge && area ? { d: area, transform: `translate(${-x} ${-y})${back ? ' scale(-1 1)' : ''}`, clearance } : null;
+  }
 
   /** Stops drawing without adding anything. */
   protected cancel(): void {
@@ -436,26 +451,20 @@ export class LabelCanvas {
     const target = event.target as Element;
     const handle = target.getAttribute('data-handle');
     const id = target.getAttribute('data-item');
-    const label = target.getAttribute('data-label');
     this.pressed = id ?? '';
-    this.pressedLabel = label ?? '';
     if (handle === 'turn') this.grabTurner(at);
     else if (handle === 'curve') this.grabCurve(at);
     else if (handle?.startsWith('r')) this.grabRound(Number(handle.slice(1)), at);
     else if (handle) this.grabHandle(handle, at);
     else if (id) this.grabItem(id, at, event.shiftKey);
-    else this.startMarquee(at, event.shiftKey, label);
+    else this.startMarquee(at, event.shiftKey);
+    if (this.drag) this.editor.hold();
     svg.setPointerCapture(event.pointerId);
   }
 
   protected doubleClick(): void {
     const { editor } = this;
     if (editor.tool() !== 'select') return;
-    const label = this.board().parts.find((part) => part.id === this.pressedLabel);
-    if (label) {
-      this.openLabel.emit(label);
-      return;
-    }
     const entered = editor.enter(this.pressed);
     if (editor.texts().some((item) => item.id === this.pressed)) this.write(this.pressed);
     else if (!entered) editor.addPointHere();
@@ -518,7 +527,9 @@ export class LabelCanvas {
       this.panning.set(false);
       this.zoom().endPan();
     }
-    if (drag && !drag.moved && event.type === 'pointerup') drag.click?.();
+    if (drag?.moved) drag.drop?.();
+    else if (drag && event.type === 'pointerup') drag.click?.();
+    this.editor.release();
     // A box can be made by dragging or with two clicks.
     const draft = this.draft();
     if (draft && isBoxTool(draft.kind) && event.type === 'pointerup') {
@@ -549,8 +560,8 @@ export class LabelCanvas {
     if (event.ctrlKey || event.metaKey) {
       if (key === 'z') run(() => (this.draft() ? this.dropPoint() : event.shiftKey ? editor.redo() : editor.undo()));
       else if (key === 'y') run(() => editor.redo());
-      else if (key === 'c' && editor.selected().length && !getSelection()?.toString()) run(() => editor.copy(!!this.hidden()));
-      else if (key === 'x' && editor.selected().length) run(() => editor.cut(!!this.hidden()));
+      else if (key === 'c' && editor.selected().length && !getSelection()?.toString()) run(() => editor.copy());
+      else if (key === 'x' && editor.selected().length) run(() => editor.cut());
       else if (key === 'v' && !this.draft()) run(() => void this.pasteLast(this.cursor()?.point ?? null));
       else if (key === 'd' && editor.selected().length) run(() => editor.duplicate());
       else if (key === 'a') run(() => editor.selectAll());
@@ -744,50 +755,20 @@ export class LabelCanvas {
     this.drag = { from: [event.clientX, event.clientY], moved: false, to: () => undefined, click };
   }
 
-  /** Dragging a label opens it and moves it. Returns false if another one must be saved first. */
-  private grabLabel(id: string, from: Point): boolean {
-    const { editor } = this;
-    const part = this.board().parts.find((p) => p.id === id);
-    if (!part || editor.pending()) return false;
-    const { key } = editor.design();
-    this.openLabel.emit(part);
-    const [first] = editor.items();
-    if (editor.design().key === key || !first) return false;
-    // The origin is now the one of the label.
-    const [x, y] = editor.design().origin;
-    this.grabItem(first.id, [from[0] - x, from[1] - y], false);
-    this.drag!.moved = true;
-    return true;
-  }
-
-  private startMarquee(from: Point, add: boolean, label: string | null): void {
+  private startMarquee(from: Point, add: boolean): void {
     const { editor } = this;
     const kept = add ? editor.selected().map((item) => item.id) : [];
     this.drag = {
       from,
       moved: false,
-      to: (point, event) => {
-        if (label && !add && !this.marquee()) {
-          const [x, y] = editor.design().origin;
-          if (this.grabLabel(label, [from[0] + x, from[1] + y])) {
-            this.drag!.to(this.at(event), event);
-            return;
-          }
-        }
+      to: (point) => {
         const touching = point[0] < from[0];
         const box = boxOf([from, point]);
         this.marquee.set({ path: toPath([from, [point[0], from[1]], point, [from[0], point[1]]], true), touching });
         const found = editor.items().filter((item) => this.isWithin(item, box, touching));
         editor.select(...kept, ...found.flatMap((item) => groupOf(item.id, editor.items())));
       },
-      click: () => {
-        const part = label && this.board().parts.find((p) => p.id === label);
-        if (part) this.chooseLabel.emit(part);
-        else if (!add) {
-          editor.select();
-          this.chooseLabel.emit(null);
-        }
-      },
+      click: () => !add && editor.select(),
     };
   }
 
@@ -806,12 +787,12 @@ export class LabelCanvas {
     const wasSelected = whole.every((other) => editor.isSelected(other));
     if (!wasSelected) editor.select(...whole);
     let ids = editor.selected().map((i) => i.id);
-    let base = editor.items();
-    let box = boundsOfAll(editor.selected(), this.metricOf)!;
+    let base: readonly Item[] = editor.selected();
+    let box = boundsOfAll(base, this.metricOf)!;
     let centre = middle([box[0], box[1]], [box[2], box[3]]);
     // The item point closest to where it was grabbed snaps to the grid.
-    const item = base.find((i) => i.id === id)!;
-    let anchor = nearest(from, anchorsOf(item));
+    let anchor = nearest(from, anchorsOf(base.find((i) => i.id === id)!));
+    const centres = this.centresOfOthers();
     const merge = `drag:${performance.now()}`;
     let last = from;
     let started = false;
@@ -819,7 +800,7 @@ export class LabelCanvas {
       last = point;
       const [freeX, freeY] = [point[0] - from[0], point[1] - from[1]];
       const found = this.snap([anchor[0] + freeX, anchor[1] + freeY], ids);
-      const targets = this.targetsNear([box[0] + freeX, box[1] + freeY, box[2] + freeX, box[3] + freeY]);
+      const targets = [...centres, ...this.targetsNear([box[0] + freeX, box[1] + freeY, box[2] + freeX, box[3] + freeY])];
       const { x, y } = align([centre[0] + freeX, centre[1] + freeY], targets, SNAP_PX * this.scale());
       this.guides.set({
         ...found,
@@ -829,7 +810,7 @@ export class LabelCanvas {
       });
       const dx = x ? x[0] - centre[0] : found.point[0] - anchor[0];
       const dy = y ? y[1] - centre[1] : found.point[1] - anchor[1];
-      editor.change({ items: base.map((i) => (ids.includes(i.id) ? move(i, dx, dy) : i)) }, merge, Infinity);
+      editor.swap(base.map((i) => move(i, dx, dy)), merge, Infinity);
     };
     this.drag = {
       from,
@@ -839,7 +820,7 @@ export class LabelCanvas {
           // With Alt a copy is dragged.
           editor.duplicate(0, 0);
           ids = editor.selected().map((i) => i.id);
-          base = editor.items();
+          base = editor.selected();
         }
         started = true;
         to(point);
@@ -847,10 +828,11 @@ export class LabelCanvas {
       turn: (angle) => {
         base = rotateAll(base, ids, angle, this.metricOf);
         anchor = turn(anchor, angle, centre);
-        box = boundsOfAll(base.filter((i) => ids.includes(i.id)), this.metricOf)!;
+        box = boundsOfAll(base, this.metricOf)!;
         centre = middle([box[0], box[1]], [box[2], box[3]]);
         to(last);
       },
+      drop: () => editor.land(merge),
       click: () => wasSelected && !this.chooseSide(from) && editor.select(...whole),
     };
   }
@@ -858,8 +840,8 @@ export class LabelCanvas {
   private grabTurner(from: Point): void {
     const { editor } = this;
     const ids = editor.selected().map((item) => item.id);
-    const base = editor.items();
-    const [x0, y0, x1, y1] = boundsOfAll(editor.selected(), this.metricOf)!;
+    const base = editor.selected();
+    const [x0, y0, x1, y1] = boundsOfAll(base, this.metricOf)!;
     const centre = middle([x0, y0], [x1, y1]);
     const before = editor.tilt();
     const start = sideAngle(centre, from);
@@ -874,7 +856,7 @@ export class LabelCanvas {
         const tilt = Math.round((before + sideAngle(centre, point) - start) / step) * step;
         const angle = tilt - before;
         this.turning.set({ centre, handle: turn(handle, angle, centre) });
-        editor.change({ items: rotateAll(base, ids, angle, this.metricOf) }, merge, Infinity);
+        editor.swap(rotateAll(base, ids, angle, this.metricOf), merge, Infinity);
         editor.spot.set(null);
         this.turnedLast.set(true);
       },
@@ -970,21 +952,8 @@ export class LabelCanvas {
   private async pasteLast(at: Point | null): Promise<void> {
     const file = this.editor.copiedSvg();
     const isOutside = await file.then(Boolean, () => true);
-    if (!isOutside && this.editor.clip()) this.paste(at);
+    if (!isOutside && this.editor.clip()) this.editor.paste(at);
     else this.importSvg.emit({ at, file });
-  }
-
-  private paste(at: Point | null, asLabel = this.editor.clip()!.isLabel || !this.editor.items().length): void {
-    const [x, y] = this.editor.design().origin;
-    if (asLabel) this.pasteLabel.emit(at && [at[0] + x, at[1] + y]);
-    else this.editor.paste(at);
-  }
-
-  private copyLabel(part: Part): void {
-    const { items } = follow(part.label!.items, part.label!.anchor, part.label!);
-    this.editor.hold({ items, isLabel: true });
-    // The center is measured with its letters.
-    this.editor.letters.load(items.filter((item) => item.kind === 'text')).catch(() => undefined);
   }
 
   /** With the keyboard, or from a dimension, the menu opens next to the chosen item. */
@@ -1006,14 +975,6 @@ export class LabelCanvas {
       this.menu.set({ label, at: place, groups: groups.filter((group) => group.length) });
     if (this.draft()) {
       show('Drawing', [this.draftMenu()]);
-      return;
-    }
-    const label = this.board().parts.find((part) => part.id === target.getAttribute('data-label'));
-    if (label) {
-      show('Placed drawing', [
-        [{ label: 'Edit', hint: 'Double-click', run: () => this.openLabel.emit(label) }, { label: 'Copy', run: () => this.copyLabel(label) }],
-        [{ label: 'Delete', danger: true, run: () => this.removeLabel.emit(label) }],
-      ]);
       return;
     }
     const handle = target.getAttribute('data-handle');
@@ -1134,10 +1095,11 @@ export class LabelCanvas {
       ],
       [
         ...(editor.canGroup() ? [{ label: 'Group', hint: 'Ctrl+G', run: () => editor.group() }] : []),
-        ...(editor.groups().length ? [{ label: 'Ungroup', hint: 'Ctrl+Shift+G', run: () => editor.ungroup() }] : []),
-        { label: 'Copy', hint: 'Ctrl+C', run: () => editor.copy(!!this.hidden()) },
+        ...(editor.canUngroup() ? [{ label: 'Ungroup', hint: 'Ctrl+Shift+G', run: () => editor.ungroup() }] : []),
+        { label: 'Copy', hint: 'Ctrl+C', run: () => editor.copy() },
         { label: 'Duplicate', hint: 'Ctrl+D', run: () => editor.duplicate() },
-        ...(item && !isShort && editor.items().length > 1 ? order : []),
+        ...(editor.canReorder() && !isShort ? order : []),
+        { label: `Move to the ${editor.design().back ? 'front' : 'back'}`, hint: 'F', run: () => editor.flip() },
       ],
       [{ label: 'Delete', hint: 'Del', danger: true, run: () => editor.remove() }],
     ];
@@ -1149,13 +1111,8 @@ export class LabelCanvas {
       editor.tool.set(tool);
       if (at) this.draw(at);
     };
-    const clip = editor.clip();
-    const other: MenuEntry[] =
-      clip && editor.items().length
-        ? [{ label: clip.isLabel ? 'Paste into this drawing' : 'Paste as another drawing', run: () => this.paste(at, !clip.isLabel) }]
-        : [];
     return [
-      [{ label: 'Paste', hint: 'Ctrl+V', run: () => void this.pasteLast(at) }, ...other],
+      [{ label: 'Paste', hint: 'Ctrl+V', run: () => void this.pasteLast(at) }],
       [
         { label: 'Text here', hint: 'T', run: add('text') },
         { label: 'Rectangle from here', hint: 'B', run: add('rect') },
@@ -1165,12 +1122,7 @@ export class LabelCanvas {
         { label: 'SVG file here...', run: () => this.importSvg.emit({ at }) },
       ],
       [
-        {
-          label: `Move drawing to the ${editor.design().back ? 'front' : 'back'}`,
-          hint: 'F',
-          disabled: !editor.items().length,
-          run: () => editor.flip(),
-        },
+        { label: `See the ${editor.design().back ? 'front' : 'back'}`, hint: 'F', run: () => editor.view(!editor.design().back) },
         { label: 'Select all', hint: 'Ctrl+A', disabled: !editor.items().length, run: () => editor.selectAll() },
         { label: 'Fit the board', run: () => this.zoom().fit() },
       ],
@@ -1468,19 +1420,29 @@ export class LabelCanvas {
   }
 
   private pathOf(item: Item): readonly Point[] {
-    return item.kind === 'text' ? textBox(item, this.metricOf(item)) : pathOf(item);
+    if (item.kind === 'text') return textBox(item, this.metricOf(item));
+    const path = this.paths.get(item) ?? pathOf(item);
+    this.paths.set(item, path);
+    return path;
+  }
+
+  /** The centers of the drawings that are not selected. */
+  private centresOfOthers(): Point[] {
+    if (!this.editor.aligns()) return [];
+    return this.onThisSide().filter(({ key }) => !this.editor.selectedKeys().has(key)).map(({ items }) => {
+      const [x0, y0, x1, y1] = boundsOfAll(resolve(items, this.metricOf), this.metricOf)!;
+      return [round((x0 + x1) / 2), round((y0 + y1) / 2)];
+    });
   }
 
   /** What the center of the dragged item lines up with. */
   private targetsNear([x0, y0, x1, y1]: Box): Point[] {
     if (!this.editor.aligns()) return [];
-    const [ox, oy] = this.editor.design().origin;
-    const labels = this.labels().map(({ x, y, width, height }): Point => [round(x + width / 2 - ox), round(y + height / 2 - oy)]);
     const nearby = this.components().filter(
       ({ box: [a, b, c, d] }) => Math.max(a - x1, x0 - c, b - y1, y0 - d) <= NEARBY_MM,
     );
     const centres = nearby.map(({ box: [a, b, c, d] }): Point => [round((a + c) / 2), round((b + d) / 2)]);
-    return [...labels, ...centres, ...nearby.flatMap((part) => part.pads)];
+    return [...centres, ...nearby.flatMap((part) => part.pads)];
   }
 
   private at(event: MouseEvent): Point {

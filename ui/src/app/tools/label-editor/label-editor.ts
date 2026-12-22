@@ -1,9 +1,12 @@
 import { Component, computed, DestroyRef, effect, ElementRef, inject, linkedSignal, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationStart, Router } from '@angular/router';
+import { filter } from 'rxjs';
 
 import { Board } from '../../core/board';
 import { Bridge, messageOf } from '../../core/bridge';
 import { Point } from '../../core/geometry';
-import { Job, Outcome } from '../../core/job';
+import { Job } from '../../core/job';
 import { boardLoader } from '../../core/loader';
 import { pollWhileVisible } from '../../core/poll';
 import { ZoomView } from '../../core/zoom-view';
@@ -15,20 +18,22 @@ import { ToolPage } from '../../shared/tool-page';
 import { stepsOf } from './artwork';
 import { Clash, clashWarnings, fineWarning } from './checks';
 import { labelFor, pinTextSize, rowOf, Side as RowSide, titleOf } from './connector';
-import { Around, art, boundsOfAll, Box, boxOf, follow, Item, newId, Pose, resolve, round, Text, text } from './design';
-import { Drawing, Part } from './drawing';
+import { Around, art, boundsOfAll, Box, boxOf, Item, newId, resolve, round, Text, text } from './design';
+import { Part } from './drawing';
 import { Editor } from './editor';
 import { ItemProperties } from './item-properties';
 import { LabelArt } from './label-art';
 import { Importing, LabelCanvas } from './label-canvas';
 import { LabelToolbar } from './label-toolbar';
+import { keyOf, nameOf, toStored } from './pieces';
 import { SpotEdit } from './spot-edit';
 import { readSvg, SvgFile } from './svg-file';
+import { Draft, Sync } from './sync';
 
 interface Template {
   id: string;
   name: string;
-  items: Item[];
+  items: readonly Item[];
 }
 
 interface Opened {
@@ -47,25 +52,9 @@ interface Opened {
 
 type Scope = 'project' | 'all';
 
-/** The KiCad label that belongs to a design, and where it was the last time it was read. */
-interface Placed {
-  id: string;
-  pose: Pose;
-}
-
-/** A label that was not placed, kept in case the window closes. */
-interface Draft {
-  items: readonly Item[];
-  origin: Point;
-  back: boolean;
-  reference: string;
-  cut: Around;
-  /** The one that was being changed, if it was already on the board. */
-  label: Placed | null;
-}
-
 const ID = 'label-editor';
 const CHECK_MS = 300;
+const SAVE_MS = 400;
 const KEEP_MS = 500;
 /** Longest side of an imported drawing that does not say its real size, or that is larger than the board. */
 const IMPORTED_MM = 10;
@@ -73,7 +62,7 @@ const IMPORTED_MM = 10;
 @Component({
   selector: 'app-label-editor',
   imports: [ItemProperties, JobStatus, LabelArt, LabelCanvas, LabelToolbar, NumberField, Segmented, Split, ToolPage],
-  providers: [Editor, SpotEdit],
+  providers: [Editor, SpotEdit, Sync],
   templateUrl: './label-editor.html',
   styleUrl: './label-editor.css',
 })
@@ -82,14 +71,14 @@ export class LabelEditor {
   private readonly kicad = inject(Board);
   private readonly element: HTMLElement = inject(ElementRef).nativeElement;
   protected readonly editor = inject(Editor);
+  protected readonly sync = inject(Sync);
   protected readonly job = new Job(this.bridge);
   protected readonly busy = computed(() => this.job.state().kind === 'running');
   protected readonly zoom = new ZoomView();
 
-  protected readonly board = signal<Drawing>({ parts: [], loose: { front: [], back: [] }, exposed: { front: [], back: [] }, componentSilk: { front: [], back: [] }, looseSilk: { front: [], back: [] }, outline: '', area: '', bounds: null });
+  protected readonly board = this.sync.board;
+  /** What is selected in KiCad. */
   protected readonly selectedIds = signal<string[]>([], { equal: (a, b) => a.join() === b.join() });
-  private readonly placed = signal<ReadonlyMap<string, Placed>>(new Map());
-  protected readonly current = computed(() => this.placed().get(this.editor.design().key) ?? null);
   private boardKey = '';
 
   protected readonly folder = signal('');
@@ -124,12 +113,15 @@ export class LabelEditor {
   });
 
   private readonly clash = signal<{ key: string; found: Clash } | null>(null);
-  private readonly drawn = computed(() => {
-    const { origin, back, cut } = this.editor.design();
-    return { steps: this.editor.steps().map(({ item, ...step }) => step), origin, back, cut };
-  });
+  /** What is selected, as it would be printed. */
+  private readonly drawn = computed(() =>
+    this.editor.selectedPieces().map((piece) => {
+      const { items, origin, back, cut } = toStored(piece, this.metricOf);
+      return { steps: stepsOf(items, this.metricOf).map(({ item, ...step }) => step), origin, back, cut };
+    }),
+  );
   private readonly drawnKey = computed(() => JSON.stringify(this.drawn()));
-  /** Hidden while the label changes: it would stay behind. */
+  /** Hidden while the drawing changes: it would stay behind. */
   protected readonly clashMark = computed(() => {
     const clash = this.clash();
     return clash?.key === this.drawnKey() ? clash.found.mark : '';
@@ -137,32 +129,54 @@ export class LabelEditor {
   protected readonly warnings = computed(() => {
     const clash = this.clash();
     return [
+      ...this.sync.refusals().map(({ piece, reason }) => `${nameOf(piece.items)} is not on the board. ${reason}`),
       this.editor.crowded().size ? 'Some texts do not fit: they are marked in orange.' : '',
       ...(clash ? clashWarnings(clash.found) : []),
-      fineWarning(this.editor.items()),
+      fineWarning(this.editor.selected()),
     ].filter(Boolean);
+  });
+  /** What the DRC of KiCad warns about, unless it is grouped. */
+  private readonly overlaps = computed(() => {
+    const clash = this.clash();
+    const over = clash?.key === this.drawnKey() ? this.sync.keysOf(clash.found.label) : [];
+    // The check does not say which of the selected ones it is.
+    const [first, ...others] = over.length ? this.editor.selectedKeys() : [];
+    const mine = others.length ? [] : over.map((key) => [first, key] as const);
+    return this.sync.overlapping(mine);
+  });
+  protected readonly overlapped = computed(() => new Set(this.overlaps().flatMap((set) => [...set])));
+  /** With something selected, only those it is part of. */
+  protected readonly toGroup = computed(() => {
+    const selected = this.editor.selectedKeys();
+    return selected.size ? this.overlaps().filter((set) => [...set].some((key) => selected.has(key))) : this.overlaps();
+  });
+  protected readonly overlapText = computed(() => {
+    const count = this.toGroup().reduce((sum, set) => sum + set.size, 0);
+    return count ? `${count} drawings overlap, and the DRC of KiCad warns about it. As a group it does not.` : '';
+  });
+  protected readonly state = computed(() => {
+    if (this.sync.saving()) return 'Saving...';
+    if (this.sync.pending().length > this.sync.refusals().length || this.sync.removed().length) {
+      return 'Not on the board yet. It is saved when you click outside it or go back to KiCad.';
+    }
+    if (this.sync.refusals().length) return '';
+    if (this.editor.selected().length) return 'On the board.';
+    return this.editor.pieces().length ? 'Everything is on the board.' : 'Draw something, import an SVG file, or start from a connector or a template.';
   });
 
   /** With the last check: the letters may need another place. */
   protected readonly isCut = computed(() => !!this.clash()?.found.cut);
 
   private readonly path = signal('');
-  /** Label left without placing the last time this board was open. */
+  /** What did not reach the board the last time it was open. */
   protected readonly offer = signal<Draft | null>(null);
-  protected readonly offerTexts = computed(() => wordsIn(this.offer()?.items ?? []));
-  /** An offer that was not answered is still kept once there is nothing newer. */
-  private readonly draft = computed((): Draft | null => {
-    if (!this.editor.pending()) return this.offer();
-    const { items, origin, back, reference, cut } = this.editor.design();
-    return { items, origin, back, reference, cut, label: this.current() };
-  });
+  protected readonly offerTexts = computed(() => (this.offer()?.drawings ?? []).map(({ items }) => nameOf(items)).join(', '));
   private kept = '';
 
-  protected readonly selectedPart = computed(() => {
-    const ids = this.selectedIds();
-    return (ids.length === 1 && this.board().parts.find((p) => p.id === ids[0])) || null;
-  });
-  protected readonly selectedCount = computed(() => this.selectedIds().length);
+  /** The component selected in KiCad. The drawings made here do not count. */
+  private readonly selectedParts = computed(() => this.board().parts.filter((p) => !p.label && this.selectedIds().includes(p.id)));
+  protected readonly selectedPart = computed(() => (this.selectedParts().length === 1 ? this.selectedParts()[0] : null));
+  protected readonly selectedCount = computed(() => this.selectedParts().length);
   /** Toward the center of the board: the edge is on the other side of the connector. */
   protected readonly side = linkedSignal<Part | null, RowSide>({
     source: this.selectedPart,
@@ -178,7 +192,7 @@ export class LabelEditor {
   });
   protected readonly row = computed(() => {
     const part = this.selectedPart();
-    return part && !part.label ? rowOf(part, this.editor.design().back, this.side()) : null;
+    return part ? rowOf(part, this.editor.design().back, this.side()) : null;
   });
   protected readonly sides = computed((): Option<RowSide>[] => {
     const vertical = this.row()?.vertical;
@@ -187,16 +201,19 @@ export class LabelEditor {
       { value: 'after', label: vertical ? 'Right' : 'Below' },
     ];
   });
-  protected readonly labels = computed(() =>
-    this.board()
-      .parts.filter((part) => part.label)
-      .map((part) => ({ part, texts: wordsOf(part) }))
-      .sort((a, b) => a.texts.localeCompare(b.texts, undefined, { numeric: true })),
-  );
+  protected readonly rows = computed(() => {
+    const pieces = this.editor.pieces().map(({ key, back, items }) => ({ key, back, name: nameOf(items) }));
+    return pieces.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  });
+  /** The texts of what is selected. */
+  protected readonly texts = computed(() => {
+    const keys = this.editor.selectedKeys();
+    return this.editor.texts().filter((item) => keys.has(keyOf(item)));
+  });
+  protected readonly cut = computed(() => this.editor.selectedPieces()[0]?.cut ?? null);
 
   protected readonly loader = boardLoader(async () => {
     const { folder, fonts, templates, shared, grid, cut, path, draft } = await this.bridge.call<Opened>(ID, 'open');
-    await this.draw();
     this.folder.set(folder);
     this.editor.fonts.set(fonts);
     this.editor.step.set(grid.step);
@@ -206,16 +223,21 @@ export class LabelEditor {
     this.sharedTemplates.set(shared);
     this.saveError.set('');
     const key = this.kicad.key();
-    if (key === this.boardKey) return;
+    if (key === this.boardKey) {
+      await this.sync.read();
+      return;
+    }
     this.keepDraft();
     this.boardKey = key;
     this.kept = JSON.stringify(draft);
     this.path.set(path);
     this.offer.set(draft);
-    this.placed.set(new Map());
-    // The drawing is kept, but it is no longer the label that was on the other board.
+    this.sync.reset(path);
+    this.editor.restart([0, 0]);
+    await this.sync.read();
     const [x0, y0, x1, y1] = this.frame();
-    this.editor.restart([Math.round((x0 + x1) / 2), Math.round((y0 + y1) / 2)]);
+    this.editor.measureFrom([Math.round((x0 + x1) / 2), Math.round((y0 + y1) / 2)], '');
+    this.editor.forgetSteps();
     this.zoom.fit();
     this.job.dismiss();
   });
@@ -234,24 +256,25 @@ export class LabelEditor {
       });
     });
     effect(() => {
-      const key = this.editor.emptied();
-      if (!key || this.busy()) return;
-      untracked(() => {
-        this.editor.emptied.set('');
-        const id = this.placed().get(key)?.id;
-        if (id) this.remove(id);
-      });
+      const keys = this.editor.selectedKeys();
+      if (keys.size !== 1) return;
+      const [key] = keys;
+      setTimeout(() => this.element.querySelector(`[data-row="${key}"]`)?.scrollIntoView({ block: 'nearest' }));
     });
     effect(() => {
-      const id = this.selectedPart()?.label && this.selectedPart()!.id;
-      if (id) setTimeout(() => this.element.querySelector(`[data-row="${id}"]`)?.scrollIntoView({ block: 'nearest' }));
+      this.board();
+      untracked(() => this.zoom.show(this.frame()));
+    });
+    effect((onCleanup) => {
+      if (!this.sync.isDue() || !this.loader.ready()) return;
+      const timer = setTimeout(() => void this.sync.save(), SAVE_MS);
+      onCleanup(() => clearTimeout(timer));
     });
     effect((onCleanup) => {
       this.drawnKey();
       this.board();
-      this.current();
       if (this.busy() || !this.loader.ready()) return;
-      if (!this.editor.items().length) {
+      if (!this.editor.selected().length) {
         this.clash.set(null);
         return;
       }
@@ -259,7 +282,9 @@ export class LabelEditor {
       onCleanup(() => clearTimeout(timer));
     });
     effect((onCleanup) => {
-      this.draft();
+      this.sync.pending();
+      this.sync.removed();
+      this.offer();
       const timer = setTimeout(() => this.keepDraft(), KEEP_MS);
       onCleanup(() => clearTimeout(timer));
     });
@@ -273,18 +298,27 @@ export class LabelEditor {
     pollWhileVisible(async () => {
       if (this.busy() || !this.loader.ready()) return;
       const ids = await this.bridge.call<string[]>(ID, 'selection');
-      if (ids.some((id) => !this.board().parts.some((p) => p.id === id))) await this.draw();
+      const isNew = ids.join() !== this.selectedIds().join();
+      if (ids.some((id) => !this.board().parts.some((p) => p.id === id))) await this.sync.read();
       this.selectedIds.set(ids);
+      // While this window is in use, what is selected here is what counts.
+      const keys = isNew && !document.hasFocus() ? this.sync.keysOf(ids) : [];
+      if (keys.length) this.editor.selectPieces(keys);
     });
-    // The board changes in KiCad: when coming back to this window it must be read again.
-    const refresh = () => !this.busy() && this.loader.ready() && void this.draw().catch(() => undefined);
+    // The board changes in KiCad: when coming back to this window it must be read again, and saved before leaving it.
+    const refresh = () => this.loader.ready() && void this.sync.read().catch(() => undefined);
+    const leave = () => this.loader.ready() && void this.sync.save(true);
     window.addEventListener('focus', refresh);
+    window.addEventListener('blur', leave);
+    inject(Router).events.pipe(filter((event) => event instanceof NavigationStart), takeUntilDestroyed()).subscribe(leave);
+    inject(DestroyRef).onDestroy(() => window.removeEventListener('blur', leave));
     inject(DestroyRef).onDestroy(() => window.removeEventListener('focus', refresh));
   }
 
   protected reload(): void {
     void this.job.run('Reading the board...', async () => {
-      await this.draw();
+      await this.sync.read();
+      await this.sync.save(true);
       return null;
     });
   }
@@ -293,8 +327,8 @@ export class LabelEditor {
     const { editor } = this;
     const side = this.side();
     const row = this.row()!;
-    void this.job.run('Reading the pins...', async (job) => {
-      const left = editor.isUntouched() ? null : await this.keep(job);
+    const replaces = this.isReplaceable();
+    void this.job.run('Reading the pins...', async () => {
       const { font } = editor.textStyle();
       const names = row.pins.map((pin) => text({ text: pin.name, font, size: pinTextSize(row) }));
       const title = text({ text: titleOf(part, row), font });
@@ -310,69 +344,29 @@ export class LabelEditor {
         cap: this.metricOf(names[0]).cap,
         titleCap: this.metricOf(title).cap,
       });
-      editor.suggest(items, row.centre, part.reference, editor.design().back);
+      editor.suggest(items, row.centre, part.reference, replaces);
       this.look(part);
-      return left;
+      return null;
     });
   }
 
-  /** Selects a label here and in KiCad, without opening it. */
-  protected choose(part: Part | null): void {
-    // An empty click does not take away a connector selected in KiCad.
-    if (!part && !this.selectedPart()?.label) return;
-    const ids = part ? [part.id] : [];
-    this.selectedIds.set(ids);
-    this.bridge.call(ID, 'select', { label: part?.id ?? '' }).then(() => this.selectedIds.set(ids)).catch(() => undefined);
-  }
-
-  protected edit(part: Part, zoom = true): void {
-    this.leave(() => {
-      const label = (this.board().parts.find((p) => p.id === part.id) ?? part).label!;
-      const { items, origin } = follow(label.items, label.anchor, label);
-      this.editor.load(items, origin, '', label.back, label.cut);
-      this.editor.settle();
-      this.editor.selectAll();
-      this.remember(this.editor.design().key, { id: part.id, pose: label });
-      if (zoom) this.look();
-    });
+  /** From the list: it is shown in KiCad too, and brought into view. */
+  protected choose(key: string): void {
+    this.editor.selectPieces([key]);
+    const label = this.sync.labelOf(key);
+    if (label) this.bridge.call(ID, 'select', { labels: [label] }).then(() => this.selectedIds.set([label])).catch(() => undefined);
+    const { x, y, width, height } = this.zoom.view();
+    const [x0, y0, x1, y1] = this.boundsOnBoard();
+    if (x0 < x || y0 < y || x1 > x + width || y1 > y + height) this.look();
   }
 
   protected restore(): void {
-    const { items, origin, back, reference, cut, label } = this.offer()!;
-    this.leave(() => {
-      this.offer.set(null);
-      this.editor.load(items, origin, reference, back, cut);
-      if (label) this.remember(this.editor.design().key, label);
-      // The label may have been moved or deleted since then.
-      this.show(this.board());
-      this.look();
-    });
+    this.sync.restore(this.offer()!);
+    this.offer.set(null);
+    this.look();
   }
 
-  protected remove(id: string): void {
-    void this.job.run('Deleting the drawing...', async (job) => {
-      await this.bridge.call(ID, 'remove', { label: id }, job);
-      if (this.current()?.id === id) this.editor.clear();
-      const gone = [...this.placed()].filter(([, label]) => label.id === id).map(([key]) => key);
-      this.editor.forget(gone);
-      this.placed.update((placed) => new Map([...placed].filter(([key]) => !gone.includes(key))));
-      await this.draw();
-      return { title: 'Drawing deleted', detail: 'Press Ctrl+Z in KiCad to undo.' };
-    });
-  }
-
-  /** Pastes what was copied as another label. Without a place, it goes to the center of the view. */
-  protected paste(at: Point | null): void {
-    const { editor } = this;
-    const { items } = editor.clip()!;
-    const { back } = editor.design();
-    this.leave(() => {
-      editor.load(items, editor.wayTo(items, at ?? this.viewCentre()), '', back);
-      editor.selectAll();
-    });
-  }
-
-  /** Adds an SVG to what is being edited. Without a place, it goes to the center of the view. */
+  /** Adds an SVG as another drawing. Without a place, it goes to the center of the view. */
   protected importSvg({ at, file: pasted }: Importing): void {
     void this.job.run('Reading the drawing...', async (job) => {
       const file = await (pasted ?? this.bridge.call<SvgFile | null>(ID, 'open_svg', {}, job));
@@ -383,56 +377,38 @@ export class LabelEditor {
       const fits = mm > 0 && traced.width * mm <= x1 - x0 && traced.height * mm <= y1 - y0;
       const scale = fits ? mm : IMPORTED_MM / Math.max(traced.width, traced.height);
       const [width, height] = [round(traced.width * scale), round(traced.height * scale)];
-      const [[x, y], [ox, oy]] = [this.viewCentre(), this.editor.design().origin];
-      this.editor.addImported(art({ name: file.name, rings: traced.rings, width, height }), at ?? [x - ox, y - oy]);
+      this.editor.addImported(art({ name: file.name, rings: traced.rings, width, height }), at ?? this.viewCentre());
       if (traced.heavy) notes.push('It has a lot of detail, so the editor may be slow.');
       return notes.length ? { title: 'Drawing imported', detail: notes.join('\n'), tone: 'warn' } : null;
     });
-  }
-
-  protected startOver(): void {
-    this.leave(() => this.editor.clear());
   }
 
   protected measureFrom(part: Part): void {
     this.editor.measureFrom(this.row()!.centre, part.reference);
   }
 
-  protected place(): void {
-    void this.job.run(this.current() ? 'Updating the drawing...' : 'Placing the drawing...', async (job) => {
-      const updated = await this.write(job, true);
-      await this.check();
-      const warnings = this.warnings();
-      return {
-        title: updated ? 'Drawing updated' : 'Drawing placed',
-        detail: [...warnings, 'In KiCad it moves as one piece. Press Ctrl+Z there to undo.'].join('\n'),
-        tone: warnings.length ? 'warn' : 'ok',
-      };
-    });
-  }
-
   protected useTemplate(template: Template): void {
-    const { origin, reference, back } = this.editor.design();
-    const part = this.selectedPart();
-    const row = this.row();
-    const replaces = this.editor.isUntouched();
-    this.leave(() => {
-      if (part && row) this.editor.suggest(template.items, row.centre, part.reference, back);
-      else if (replaces) this.editor.suggest(template.items, origin, reference, back);
-      else {
-        const [x, y] = this.viewCentre();
-        this.editor.suggest(template.items, [Math.round(x), Math.round(y)], '', back);
-      }
-      this.templateName.set(template.name);
-      if (row) this.look(part);
-    }, replaces);
+    const { editor } = this;
+    const { origin, reference } = editor.design();
+    const [part, row] = [this.selectedPart(), this.row()];
+    const replaces = this.isReplaceable();
+    if (part && row) editor.suggest(template.items, row.centre, part.reference, replaces);
+    else {
+      const [x, y] = replaces && reference ? [0, 0] : editor.wayTo(template.items, this.viewCentre());
+      editor.suggest(template.items, [origin[0] + x, origin[1] + y], '', replaces);
+    }
+    this.templateName.set(template.name);
+    if (row) this.look(part);
   }
 
   protected saveTemplate(event: Event): void {
     event.preventDefault();
     const name = this.templateName().trim();
-    if (!name || !this.editor.items().length) return;
-    const items = this.editor.items();
+    const [piece, ...others] = this.editor.selectedPieces();
+    if (!name || !piece) return;
+    // Several drawings are kept as the groups of one.
+    const all = [piece, ...others].flatMap(({ items, key }) => items.map((item) => (others.length ? { ...item, inner: items.length > 1 ? key : undefined } : item)));
+    const { items } = toStored({ ...piece, items: all }, this.metricOf);
     const known = this.namesake();
     const template = { id: known?.id ?? newId(), name, items };
     if (this.scope() === 'all') {
@@ -482,7 +458,8 @@ export class LabelEditor {
 
   private async check(): Promise<void> {
     const key = this.drawnKey();
-    const args = { ...this.drawn(), own: this.current()?.id ?? '' };
+    const labels = [...this.editor.selectedKeys()].map((piece) => this.sync.labelOf(piece)).filter(Boolean);
+    const args = { drawings: this.drawn(), own: [...labels, ...this.sync.removed()] };
     // It is only a warning: if KiCad does not answer, the next change asks again.
     const found = await this.bridge.call<Clash>(ID, 'check', args).catch(() => null);
     if (key === this.drawnKey()) this.clash.set(found && { key, found });
@@ -490,91 +467,32 @@ export class LabelEditor {
 
   private keepDraft(): void {
     const path = this.path();
-    const draft = this.draft();
+    // An offer that was not answered is still kept while there is nothing newer.
+    const draft = this.sync.draft() ?? this.offer();
     const content = JSON.stringify(draft);
     if (!path || content === this.kept) return;
     this.kept = content;
     this.bridge.call(ID, 'keep_draft', { path, draft }).catch(() => (this.kept = ''));
   }
 
-  /** Switches to another design. The one left goes to the board first, unless `replaces` says it is not needed. */
-  private leave(next: () => void, replaces = false): void {
-    if (this.busy()) return;
-    if (replaces || !this.editor.pending()) {
-      this.job.dismiss();
-      next();
-      return;
-    }
-    void this.job.run('Saving the drawing...', async (job) => {
-      const left = await this.keep(job);
-      next();
-      return left;
-    });
+  /** The last ready made drawing, if it was not touched and is not on the board: another one takes its place. */
+  private isReplaceable(): boolean {
+    const key = this.editor.untouched();
+    return !!key && !this.sync.labelOf(key);
   }
 
-  private async keep(job: string): Promise<Outcome | null> {
-    if (!this.editor.pending()) return null;
-    const updated = await this.write(job, false);
-    return {
-      title: updated ? 'The drawing you left was updated' : 'The drawing you left was placed',
-      detail: 'Press Ctrl+Z in KiCad to undo.',
-    };
-  }
-
-  /** Returns whether the label was already on the board. */
-  private async write(job: string, select: boolean): Promise<boolean> {
-    const { editor } = this;
-    // If the label moved in KiCad, it is updated where it is now.
-    if (this.current()) await this.draw();
-    await editor.letters.load(editor.texts());
-    const { key } = editor.design();
-    const settle = editor.settleLater();
-    const args = { ...this.drawn(), items: editor.items(), replace: this.current()?.id ?? '', select };
-    const { id, updated } = await this.bridge.call<{ id: string; updated: boolean }>(ID, 'place', args, job);
-    settle();
-    const board = await this.bridge.call<Drawing>(ID, 'drawing');
-    const pose = board.parts.find((p) => p.id === id)?.label;
-    if (pose) this.remember(key, { id, pose });
-    this.show(board);
-    return updated;
-  }
-
-  private async draw(): Promise<void> {
-    this.show(await this.bridge.call<Drawing>(ID, 'drawing'));
-  }
-
-  private show(board: Drawing): void {
-    this.board.set(board);
-    this.zoom.show(this.frame());
-    const { key, items, origin, back } = this.editor.design();
-    const known = this.current();
-    if (!known) return;
-    const now = board.parts.find((p) => p.id === known.id)?.label;
-    if (!now) {
-      this.placed.update((placed) => new Map([...placed].filter(([k]) => k !== key)));
-      return;
-    }
-    const { pose } = known;
-    const stayed = now.x === pose.x && now.y === pose.y && now.angle === pose.angle && now.back === pose.back;
-    if (stayed) return;
-    const wasPending = this.editor.pending();
-    if (back === pose.back) {
-      const anchor: Point = [pose.x - origin[0], pose.y - origin[1]];
-      const moved = follow(items, anchor, { ...now, angle: (now.angle - pose.angle + 360) % 360 });
-      this.editor.change({ ...moved, back: now.back, reference: '' });
-      if (!wasPending) this.editor.settle();
-    }
-    this.remember(key, { id: known.id, pose: now });
-  }
-
-  private remember(key: string, { id, pose: { x, y, angle, back } }: Placed): void {
-    this.placed.update((placed) => new Map([...placed, [key, { id, pose: { x, y, angle, back } }]]));
-  }
-
-  /** On the board, seen from the side being edited. */
+  /** From the origin of the design. */
   private viewCentre(): Point {
     const { x, y, width, height } = this.zoom.view();
-    return [x + width / 2, y + height / 2];
+    const [ox, oy] = this.editor.design().origin;
+    return [x + width / 2 - ox, y + height / 2 - oy];
+  }
+
+  /** What is selected, on the board. */
+  private boundsOnBoard(): Box {
+    const { origin: [x, y] } = this.editor.design();
+    const [x0, y0, x1, y1] = boundsOfAll(this.editor.selected(), this.metricOf) ?? [0, 0, 0, 0];
+    return [x + x0, y + y0, x + x1, y + y1];
   }
 
   /** What the board covers, seen from the side being edited. */
@@ -588,25 +506,17 @@ export class LabelEditor {
     return this.editor.design().back ? [-x1, y0, -x0, y1] : [x0, y0, x1, y1];
   }
 
-  /** Zooms the view to the label and its connector. */
-  private look(part: Part | null = null): void {
-    const { origin, back } = this.editor.design();
-    const [a, b, c, d] = boundsOfAll(this.editor.items(), this.metricOf) ?? [0, 0, 0, 0];
-    const points: Point[] = [[origin[0] + a, origin[1] + b], [origin[0] + c, origin[1] + d]];
+  /** Zooms the view to what is selected and its connector. */
+  protected look(part: Part | null = null): void {
+    const { back } = this.editor.design();
+    const [a, b, c, d] = this.boundsOnBoard();
+    const points: Point[] = [[a, b], [c, d]];
     for (const pad of part?.pads ?? []) points.push([back ? -pad.x : pad.x, pad.y]);
     const [x0, y0, x1, y1] = boxOf(points);
     const margin = Math.max(x1 - x0, y1 - y0) * 0.3 + 1;
     // The other side is set up first, with its own effect, so it does not overwrite this view.
     setTimeout(() => this.zoom.go({ x: x0 - margin, y: y0 - margin, width: x1 - x0 + 2 * margin, height: y1 - y0 + 2 * margin }));
   }
-}
-
-function wordsOf(part: Part | null): string {
-  return wordsIn(part?.label?.items ?? []);
-}
-
-function wordsIn(items: readonly Item[]): string {
-  return items.map((item) => (item.kind === 'text' ? item.text.trim() : item.kind === 'art' ? item.name : '')).filter(Boolean).join(', ');
 }
 
 function textsOf(items: readonly Item[]): Text[] {

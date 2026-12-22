@@ -3,10 +3,9 @@ import shapely
 from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, Field, FootprintInstance
 from kipy.proto.common.types import KIID
 
-from host.errors import UserError
 from pcb.board_reader import copper_geometry
 from pcb.commits import commit
-from pcb.footprints import add_to_selection, read_footprints, read_selected_footprints, select_footprints, update_footprints
+from pcb.footprints import add_to_selection, read_footprints, read_selected_footprints, update_footprints
 from pcb.geometry import nm_to_mm
 from pcb.items import create_items
 from pcb.outline import bounds_mm, read_edges, svg_path
@@ -16,7 +15,7 @@ from pcb.silkscreen import BACK, FRONT, draw_items, graphics_in, read_loose, sid
 from . import exposed, label, lettering
 from .artwork import compose, has_fine_art
 from .collisions import Obstacles
-from .design import NO_CUT, check_cut, check_items
+from .design import check_cut, check_items
 
 
 # What KiCad shows in its undo list.
@@ -48,6 +47,7 @@ class LabelManager:
             "exposed": {side: exposed.draw(obstacles.openings[back]) for side, back in SIDES},
             "componentSilk": {side: exposed.draw(obstacles.component_silk(back)) for side, back in SIDES},
             "looseSilk": {side: exposed.draw(obstacles.loose_silk(back)) for side, back in SIDES},
+            "overlaps": obstacles.overlaps(),
             "outline": svg_path(edges),
             "area": "" if obstacles.area is None else lettering.svg_path(exposed.seen(obstacles.area, False)),
             "bounds": bounds_mm(edges),
@@ -63,62 +63,82 @@ class LabelManager:
             for t in lettering.letter(self._get_board(), texts)
         ]
 
-    def check(self, steps: list[dict], origin: list[float], back: bool, own: str, cut: dict = NO_CUT) -> dict:
-        """What the label would run into where it is now, as of the last read_drawing. 'own' is as in 'replace'."""
+    def check(self, drawings: list[dict], own: list[str]) -> dict:
+        """What the drawings would run into where they are now, as of the last read_drawing. See 'save' for both."""
         if self._obstacles is None:
             self.read_drawing()
-        art, was_cut = self._obstacles.cut(self._compose(self._get_board(), steps), origin, back, check_cut(cut))
-        found = self._obstacles.check(art, origin, back, own)
-        return {**found, "cut": was_cut, "empty": not art, "fine": has_fine_art(steps)}
+        found = []
+        for drawing, art in zip(drawings, self._compose(self._get_board(), drawings)):
+            origin, back = drawing["origin"], drawing["back"]
+            art, was_cut = self._obstacles.cut(art, origin, back, check_cut(drawing["cut"]))
+            found.append({
+                **self._obstacles.check(art, origin, back, own),
+                "cut": was_cut, "empty": not art, "fine": has_fine_art(drawing["steps"]),
+            })
+        return _join(found)
 
     @staticmethod
-    def _compose(board, steps: list[dict]) -> list:
-        texts = lettering.letter(board, [s for s in steps if s["kind"] == "text"])
-        return compose(steps, [t.shape for t in texts])
+    def _compose(board, drawings: list[dict]) -> list[list]:
+        """The ink of each drawing. KiCad is asked for all the letters at once."""
+        letters = iter(lettering.letter(board, [s for d in drawings for s in d["steps"] if s["kind"] == "text"]))
+        return [
+            compose(d["steps"], [next(letters).shape for s in d["steps"] if s["kind"] == "text"]) for d in drawings
+        ]
 
-    def place(
-        self, steps: list[dict], items: list[dict], origin: list[float], back: bool, replace: str, select: bool = True,
-        cut: dict = NO_CUT,
-    ) -> dict:
-        """'replace' is the id of the label being edited, or ''."""
+    def save(self, drawings: list[dict], remove: list[str]) -> dict:
+        """Writes the drawings and deletes those in 'remove', as one undo step.
+
+        A drawing has its steps and items, its origin, back and cut, and in 'replace' the id it has on the board, or ''.
+        'ids' has the id of each one, or None if it was not written. 'refused' says why, by position. If something has
+        to be deleted, it is all or nothing: what is deleted may be inside the one that was refused.
+        """
         board = self._get_board()
-        art = self._compose(board, steps)
-        cut = check_cut(cut)
-        if art and any(cut[key] for key in ("pads", "silk", "loose", "edge")):
+        cuts = [check_cut(d["cut"]) for d in drawings]
+        arts = self._compose(board, drawings)
+        if any(cut[key] for cut in cuts for key in ("pads", "silk", "loose", "edge")):
             footprints, *_, obstacles = self._read(board)
-            art, _ = obstacles.cut(art, origin, back, cut)
-            if not art:
-                raise UserError("Nothing is left of the drawing after cutting it. Move it, or turn off one of the cuts.")
         else:
-            footprints = read_footprints(board)
-        if not art:
-            raise UserError("There is nothing to print. What you cut out needs a filled shape behind it.")
-        footprint = label.build(art, check_items(items), origin, back, cut)
-        current = next((fp for fp in footprints if fp.id.value == replace), None) if replace else None
-        with commit(board, TITLE):
+            footprints, obstacles = read_footprints(board), None
+        known = {fp.id.value: fp for fp in footprints}
+        ids, refused = [None] * len(drawings), {}
+        created, updated = {}, {}
+        for i, (drawing, art, cut) in enumerate(zip(drawings, arts, cuts)):
+            if not art:
+                refused[i] = "There is nothing to print. What you cut out needs a filled shape behind it."
+                continue
+            if obstacles:
+                art, _ = obstacles.cut(art, drawing["origin"], drawing["back"], cut)
+            if not art:
+                refused[i] = "Nothing is left of the drawing after cutting it. Move it, or turn off one of the cuts."
+                continue
+            footprint = label.build(art, check_items(drawing["items"]), drawing["origin"], drawing["back"], cut)
+            current = known.get(drawing["replace"])
             if current is None:
-                footprint = self._create(board, footprint)
+                created[i] = footprint
             else:
                 footprint.id.CopyFrom(current.id)
                 footprint.locked = current.locked
-                update_footprints(board, [footprint])
-        if select:
-            board.clear_selection()
-            select_footprints(board, [footprint])
-        return {"id": footprint.id.value, "updated": current is not None}
+                updated[i] = footprint
+        gone = [uid for uid in remove if uid in known]
+        if (refused and gone) or not (created or updated or gone):
+            return {"ids": ids, "refused": refused}
+        with commit(board, TITLE):
+            if created:
+                for i, footprint in zip(created, self._create(board, list(created.values()))):
+                    ids[i] = footprint.id.value
+            if updated:
+                update_footprints(board, list(updated.values()))
+            if gone:
+                board.remove_items_by_id([KIID(value=uid) for uid in gone])
+        ids = [updated[i].id.value if i in updated else uid for i, uid in enumerate(ids)]
+        return {"ids": ids, "refused": refused}
 
-    def remove(self, label_id: str) -> None:
-        board = self._get_board()
-        if any(fp.id.value == label_id for fp in read_footprints(board)):
-            with commit(board, TITLE):
-                board.remove_items_by_id([KIID(value=label_id)])
-
-    def select(self, label_id: str) -> None:
-        """Leaves only that label selected in KiCad, or nothing with ''."""
+    def select(self, label_ids: list[str]) -> None:
+        """Leaves only those drawings selected in KiCad."""
         board = self._get_board()
         board.clear_selection()
-        if label_id:
-            add_to_selection(board, [KIID(value=label_id)])
+        if label_ids:
+            add_to_selection(board, [KIID(value=uid) for uid in label_ids])
 
     def selection(self) -> list[str]:
         return sorted(fp.id.value for fp in read_selected_footprints(self._get_board()))
@@ -140,12 +160,22 @@ class LabelManager:
         }
 
     @staticmethod
-    def _create(board, footprint: FootprintInstance) -> FootprintInstance:
+    def _create(board, footprints: list[FootprintInstance]) -> list[FootprintInstance]:
         refused = "KiCad did not accept the drawing, so nothing was changed."
-        created = FootprintInstance()
-        if not create_items(board, [footprint], refused)[0].Unpack(created):
+        created = [FootprintInstance() for _ in footprints]
+        if not all(item.Unpack(fp) for item, fp in zip(create_items(board, footprints, refused), created)):
             raise RuntimeError(refused)
         return created
+
+
+def _join(found: list[dict]) -> dict:
+    """The checks of several drawings as one."""
+    def join(values: list):
+        if isinstance(values[0], list):
+            return sorted({name for names in values for name in names})
+        return "".join(values) if isinstance(values[0], str) else any(values)
+
+    return {key: join([check[key] for check in found]) for key in found[0]} if found else {}
 
 
 def _visible(graphics: list) -> list:

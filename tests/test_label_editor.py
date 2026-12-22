@@ -19,7 +19,7 @@ from tools.label_editor import collisions, exposed, label
 from tools.label_editor.artwork import compose
 from host.project_file import FILENAME, OLD_FILES
 from tools.label_editor.design import NO_CUT, check_draft, check_items, read_templates, write_templates
-from tools.label_editor.manager import _silk_of
+from tools.label_editor.manager import _join, _silk_of
 from tools.label_editor.tool import LabelEditorTool
 
 SQUARE = [[0, 0], [10, 0], [10, 4], [0, 4]]
@@ -125,7 +125,7 @@ class Collisions(unittest.TestCase):
         self.silk = [[line(9, 13, 14), line(9, 13, 20, BoardLayer.BL_B_SilkS)], [line(30, 34, 11)]]
         self.loose = [line(20, 24, 25)]
 
-    def check(self, *corners, back=False, own=""):
+    def check(self, *corners, back=False, own=()):
         obstacles = collisions.Obstacles(self.footprints, self.silk, self.loose, self.edges, self.openings())
         x0, y0, x1, y1 = corners
         return obstacles.check([box(0, 0, x1 - x0, y1 - y0)], [x0, y0], back, own)
@@ -148,7 +148,7 @@ class Collisions(unittest.TestCase):
         art, was_cut = obstacles.cut([box(0, 0, 1, 2)], [10.5, 13], False, cut)
         self.assertTrue(was_cut)
         self.assertAlmostEqual(total(art), 2 - 0.8, places=3)
-        self.assertEqual(obstacles.check(art, [10.5, 13], False, "")["silk"], [])
+        self.assertEqual(obstacles.check(art, [10.5, 13], False, [])["silk"], [])
         for origin in ([21, 24], [31, 10]):  # Loose silkscreen, and another label.
             self.assertFalse(obstacles.cut([box(0, 0, 1, 2)], origin, False, cut)[1])
 
@@ -175,7 +175,7 @@ class Collisions(unittest.TestCase):
         art, was_cut = obstacles.cut([box(0, 0, 1, 2)], [21, 24], False, cut)
         self.assertTrue(was_cut)
         self.assertAlmostEqual(total(art), 2 - 0.8, places=3)
-        self.assertFalse(obstacles.check(art, [21, 24], False, "")["loose"])
+        self.assertFalse(obstacles.check(art, [21, 24], False, [])["loose"])
         for origin in ([10.5, 13], [31, 10]):  # A component, and another drawing.
             self.assertFalse(obstacles.cut([box(0, 0, 1, 2)], origin, False, cut)[1])
 
@@ -187,7 +187,7 @@ class Collisions(unittest.TestCase):
             art, was_cut = obstacles.cut([box(0, 0, 4, 4)], origin, back, cut)
             self.assertTrue(was_cut)
             self.assertAlmostEqual(total(art), 6)
-            self.assertFalse(obstacles.check(art, origin, back, "")["outside"])
+            self.assertFalse(obstacles.check(art, origin, back, [])["outside"])
         self.assertEqual(obstacles.cut([box(0, 0, 4, 4)], [60, 20], False, cut), ([], True))
         self.assertFalse(obstacles.cut([box(0, 0, 4, 4)], [40, 20], False, cut)[1])
         opened = collisions.Obstacles(self.footprints, self.silk, self.loose, [LineString([(0, 0), (5e6, 0)])], self.openings())
@@ -210,7 +210,7 @@ class Collisions(unittest.TestCase):
 
     def test_a_free_place_has_nothing_to_say(self):
         self.assertEqual(self.check(15, 2, 20, 5), {
-            "pads": [], "bare": False, "silk": [], "label": False, "loose": False, "outside": False, "openEdge": False, "mark": ""})
+            "pads": [], "bare": False, "silk": [], "label": [], "loose": False, "outside": False, "openEdge": False, "mark": ""})
 
     def test_it_names_what_is_below_and_marks_only_that(self):
         found = self.check(11, 9, 13, 14)
@@ -223,8 +223,25 @@ class Collisions(unittest.TestCase):
         self.assertEqual(self.check(12, 10, 14, 12)["pads"], [])
 
     def test_the_label_being_edited_does_not_run_into_itself(self):
-        self.assertTrue(self.check(30, 10, 34, 12)["label"])
-        self.assertFalse(self.check(30, 10, 34, 12, own="made")["label"])
+        self.assertEqual(self.check(30, 10, 34, 12)["label"], ["made"])
+        self.assertFalse(self.check(30, 10, 34, 12, own=["made"])["label"])
+
+    def test_a_drawing_with_nothing_to_print_can_be_checked(self):
+        obstacles = collisions.Obstacles([], [], [], [], self.openings())
+        self.assertEqual(obstacles.overlaps(), [])
+        self.assertEqual(obstacles.check([], [0, 0], False, [])["mark"], "")
+
+    def test_it_finds_the_drawings_that_overlap(self):
+        overlaps = lambda: collisions.Obstacles(self.footprints, self.silk, self.loose, self.edges, self.openings()).overlaps()
+        other = label.build([box(0, 0, 4, 2)], [RECT], [33, 10], False)
+        other.id.value = "other"
+        self.footprints.append(other)
+        self.silk.append([line(33, 37, 11)])
+        self.assertEqual(overlaps(), [["made", "other"]])
+        self.silk[2] = [line(35, 37, 11)]
+        self.assertEqual(overlaps(), [])
+        self.silk[2] = [line(33, 37, 11, BoardLayer.BL_B_SilkS)]
+        self.assertEqual(overlaps(), [])
 
     def test_the_back_is_seen_mirrored_and_has_its_own_silkscreen(self):
         found = self.check(-13, 9, -9, 21, back=True)
@@ -295,8 +312,9 @@ class Background(unittest.TestCase):
 class Kept(unittest.TestCase):
     """What is left in the folder of the plugin."""
 
-    DRAFT = {"items": [RECT], "origin": [1.5, 2], "back": False, "reference": "J1", "cut": CUT,
-             "label": {"id": "x", "pose": {"x": 1, "y": 2, "angle": 0, "back": False}}}
+    DRAWING = {"items": [RECT], "origin": [1.5, 2], "back": False, "cut": CUT,
+               "label": {"id": "x", "pose": {"x": 1, "y": 2, "angle": 0, "back": False}}}
+    DRAFT = {"drawings": [DRAWING, {**DRAWING, "label": None}], "removed": ["y"]}
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -330,7 +348,15 @@ class Kept(unittest.TestCase):
     def test_a_damaged_draft_is_ignored(self):
         self.assertIsNone(check_draft(None))
         for change in ({"origin": [1]}, {"items": [{}]}, {"label": {"id": "x"}}, {"back": 1}):
-            self.assertIsNone(check_draft({**self.DRAFT, **change}), change)
+            self.assertIsNone(check_draft({**self.DRAFT, "drawings": [{**self.DRAWING, **change}]}), change)
+        self.assertIsNone(check_draft({**self.DRAFT, "removed": [1]}))
+
+    def test_a_draft_of_version_1_1_0_is_still_offered(self):
+        self.assertEqual(check_draft({**self.DRAWING, "reference": "J1"}), {"drawings": [self.DRAWING], "removed": []})
+
+    def test_nothing_is_written_on_another_board(self):
+        with self.assertRaises(UserError):
+            self.tool("b.kicad_pcb").write(self.tool().open()["path"], [], [])
 
     def test_templates_for_every_project(self):
         template = {"id": "t", "name": "Two pins", "items": [RECT]}
@@ -340,6 +366,14 @@ class Kept(unittest.TestCase):
         opened = self.tool().open()
         self.assertEqual((opened["shared"], opened["templates"]), ([changed], []))
         self.assertEqual(self.tool().unshare("u"), [])
+
+
+class Checks(unittest.TestCase):
+    def test_several_drawings_are_checked_as_one(self):
+        first = {"pads": ["J2", "J1"], "bare": False, "mark": "M0 0Z"}
+        second = {"pads": ["J1"], "bare": True, "mark": "M1 1Z"}
+        self.assertEqual(_join([first, second]), {"pads": ["J1", "J2"], "bare": True, "mark": "M0 0ZM1 1Z"})
+        self.assertEqual(_join([]), {})
 
 
 class Design(unittest.TestCase):

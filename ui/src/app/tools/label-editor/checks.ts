@@ -7,7 +7,8 @@ export interface Clash {
   /** Vias without solder mask, or openings drawn in it. */
   bare: boolean;
   silk: string[];
-  label: boolean;
+  /** The ids of the other drawings. */
+  label: string[];
   loose: boolean;
   outside: boolean;
   /** The board's edge does not close, so it was not checked. */
@@ -35,7 +36,6 @@ export function isFine(item: Item): boolean {
 export function clashWarnings(clash: Clash): string[] {
   const silk = [
     clash.silk.length ? `the silkscreen of ${listNames(clash.silk)}` : '',
-    clash.label ? 'another drawing' : '',
     clash.loose ? 'loose silkscreen' : '',
   ].filter(Boolean);
   return [
@@ -43,7 +43,7 @@ export function clashWarnings(clash: Clash): string[] {
     clash.bare ? 'It covers places without solder mask: that part is not printed.' : '',
     clash.empty && clash.cut ? 'Nothing is left of it after cutting it.' : '',
     clash.outside ? 'Part of it is outside the board.' : '',
-    silk.length ? `It is over ${silk.join(', ').replace(/, (another|loose)([^,]*)$/, ' and $1$2')}.` : '',
+    silk.length ? `It is over ${silk.join(' and ')}.` : '',
     clash.fine ? `Parts of the imported drawing are thinner than ${FINE_LINE_MM} mm, and many manufacturers do not print them well. Make it larger.` : '',
     clash.openEdge ? 'The lines on Edge.Cuts do not close, so the edge of the board is not checked.' : '',
   ].filter(Boolean);

@@ -31,8 +31,10 @@ interface Hatched {
 
 interface Grouped {
   id: string;
-  /** Items with the same value are chosen and moved together. */
+  /** Items with the same value are chosen and moved together, and are one drawing in KiCad. */
   group?: string;
+  /** The group it had before joining this one. */
+  inner?: string;
   /** How much it turned since it was drawn, in counterclockwise degrees. A text uses its own angle. */
   turned?: number;
 }
@@ -664,8 +666,8 @@ export function spanning(a: Point, b: Point): Rect {
 }
 
 export function asPoly(item: Rect): Poly {
-  const { id, group, turned, corners, fill, stroke, hatch } = item;
-  return { kind: 'poly', id, group, turned, corners, fill, stroke, hatch, points: pointsOf(item) };
+  const { id, group, inner, turned, corners, fill, stroke, hatch } = item;
+  return { kind: 'poly', id, group, inner, turned, corners, fill, stroke, hatch, points: pointsOf(item) };
 }
 
 export function isClosed(item: Outline): boolean {

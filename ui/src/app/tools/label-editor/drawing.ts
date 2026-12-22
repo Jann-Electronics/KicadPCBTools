@@ -33,6 +33,8 @@ export interface Drawing {
   /** That of the components, with its letters. */
   componentSilk: Record<Side, Opening[]>;
   looseSilk: Record<Side, Opening[]>;
+  /** The ids of each two drawings that print one over the other. */
+  overlaps: [string, string][];
   outline: string;
   /** Inside the edges, or '' if they do not close. */
   area: string;

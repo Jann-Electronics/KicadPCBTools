@@ -6,8 +6,14 @@ import { Bridge } from '../../core/bridge';
 import { rect } from './design';
 import { LabelEditor } from './label-editor';
 
-const DRAFT = { items: [rect({ width: 5 })], origin: [3, 4], back: false, reference: '', cut: { pads: true, silk: false, loose: false, edge: false, clearance: 0.3 }, label: null };
-const FREE = { pads: [], bare: false, cut: false, empty: false, fine: false, silk: [], label: false, loose: false, outside: false, openEdge: false, mark: '' };
+const DRAWING = { items: [rect({ width: 5 })], origin: [3, 4], back: false, cut: { pads: true, silk: false, loose: false, edge: false, clearance: 0.3 }, label: null };
+const DRAFT = { drawings: [DRAWING], removed: [] };
+const FREE = { pads: [], bare: false, cut: false, empty: false, fine: false, silk: [], label: [], loose: false, outside: false, openEdge: false, mark: '' };
+
+const LABEL = {
+  id: 'x', reference: '', value: '', back: false, pads: [], silk: { front: [{ d: 'M0 0H1V1Z', width: 0, filled: true }], back: [] }, silkBounds: [0, 0, 5, 1],
+  label: { items: DRAWING.items, anchor: [0, 0], cut: DRAWING.cut, x: 3, y: 4, angle: 0, back: false },
+};
 
 describe('LabelEditor', () => {
   let calls: [string, any][];
@@ -23,9 +29,9 @@ describe('LabelEditor', () => {
     answers = {
       board: { file: 'a.kicad_pcb', project: 'a', kicad: '10' },
       open: { folder: 'a', fonts: [], templates: [], shared: [], grid: { step: 0.5, own: [] }, cut: { pads: true, silk: true, loose: false, edge: false, clearance: 0.2 }, path: 'a/a.kicad_pcb', draft: DRAFT },
-      drawing: { parts: [], loose: { front: [], back: [] }, exposed: { front: [{ d: 'M3 4h1v1Z', box: [3, 4, 4, 5] }, { d: 'M90 90h1v1Z', box: [90, 90, 91, 91] }], back: [] }, componentSilk: { front: [{ d: 'M5 4h1v1Z', box: [5, 4, 6, 5] }], back: [] }, looseSilk: { front: [{ d: 'M5.5 4h1v1Z', box: [5.5, 4, 6.5, 5] }], back: [] }, outline: '', area: 'M0 0H10V10H0Z', bounds: [0, 0, 10, 10] },
-      selection: [], measure: [], check: { ...FREE, pads: ['J1'], mark: 'M0 0Z' }, place: { id: 'x', updated: false },
-      share: [{ id: 's', name: 'Two pins', items: DRAFT.items }],
+      drawing: { parts: [], loose: { front: [], back: [] }, exposed: { front: [{ d: 'M3 4h1v1Z', box: [3, 4, 4, 5] }, { d: 'M90 90h1v1Z', box: [90, 90, 91, 91] }], back: [] }, componentSilk: { front: [{ d: 'M5 4h1v1Z', box: [5, 4, 6, 5] }], back: [] }, looseSilk: { front: [{ d: 'M5.5 4h1v1Z', box: [5.5, 4, 6.5, 5] }], back: [] }, overlaps: [], outline: '', area: 'M0 0H10V10H0Z', bounds: [0, 0, 10, 10] },
+      selection: [], measure: [], check: { ...FREE, pads: ['J1'], mark: 'M0 0Z' }, write: { ids: ['x'], refused: {} },
+      share: [{ id: 's', name: 'Two pins', items: DRAWING.items }],
     };
     const bridge = {
       call: async (_tool: string, command: string, args?: unknown) => {
@@ -40,28 +46,45 @@ describe('LabelEditor', () => {
     document.body.append(page);
   });
 
-  it('offers the label left without placing, warns about its place, and forgets it once placed', async () => {
+  it('offers what did not reach the board, warns about its place, and saves it when it is left', async () => {
     await vi.waitFor(() => expect(button('Restore it')).toBeTruthy());
     expect(sent('keep_draft')).toEqual([]);
     button('Restore it').click();
     await vi.waitFor(() => expect(status()).toContain('It covers pads of J1'));
     expect(page.querySelector('.clash')!.getAttribute('d')).toBe('M0 0Z');
     expect(button('Restore it')).toBeUndefined();
-    expect(sent('check')[0]).toMatchObject({ origin: [3, 4], back: false, own: '' });
+    expect(sent('check')[0]).toMatchObject({ drawings: [{ origin: [3, 4], back: false }], own: [] });
+    expect(status()).toContain('Not on the board yet');
+    expect(sent('write')).toEqual([]);
 
-    button('Place drawing').click();
-    await vi.waitFor(() => expect(status()).toContain('Drawing placed'));
-    expect(status()).toContain('It covers pads of J1');
+    answers['drawing'] = { ...answers['drawing'], parts: [LABEL] };
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await vi.waitFor(() => expect(status()).toContain('Everything is on the board'));
+    expect(sent('write')).toMatchObject([{ path: 'a/a.kicad_pcb', drawings: [{ replace: '', origin: [3, 4] }], remove: [] }]);
     await vi.waitFor(() => expect(sent('keep_draft').at(-1)).toEqual({ path: 'a/a.kicad_pcb', draft: null }));
   });
 
-  it('forgets the label when it is discarded', async () => {
+  it('saves what is selected when going back to KiCad, and says if it could not', async () => {
+    await vi.waitFor(() => expect(button('Restore it')).toBeTruthy());
+    button('Restore it').click();
+    await vi.waitFor(() => expect(page.querySelector('.shape')).toBeTruthy());
+    answers['write'] = Promise.reject(new Error('KiCad is busy'));
+    window.dispatchEvent(new Event('blur'));
+    await vi.waitFor(() => expect(status()).toContain('KiCad is busy'));
+    answers['write'] = { ids: ['x'], refused: {} };
+    answers['drawing'] = { ...answers['drawing'], parts: [LABEL] };
+    button('Try again').click();
+    await vi.waitFor(() => expect(button('Reload board')).toBeTruthy());
+    expect(status()).toContain('On the board.');
+  });
+
+  it('forgets it when it is discarded', async () => {
     await vi.waitFor(() => expect(button('Discard it')).toBeTruthy());
     button('Discard it').click();
     await vi.waitFor(() => expect(sent('keep_draft')).toEqual([{ path: 'a/a.kicad_pcb', draft: null }]));
   });
 
-  it('cuts the label around the pads and the silkscreen near it, as chosen', async () => {
+  it('cuts the drawing around the pads and the silkscreen near it, as chosen', async () => {
     await vi.waitFor(() => expect(button('Restore it')).toBeTruthy());
     button('Restore it').click();
     const cuts = () => [...page.querySelectorAll('mask g[stroke-linejoin=round] path')].map((path) => path.getAttribute('d'));
@@ -82,26 +105,37 @@ describe('LabelEditor', () => {
     await vi.waitFor(() => expect(page.querySelector('.outside')).toBeNull());
     const cut = { pads: false, silk: true, loose: false, edge: false, clearance: 0.3 };
     expect(sent('set_cut').at(-1)).toEqual({ cut });
-    await vi.waitFor(() => expect(sent('check').at(-1).cut).toEqual(cut));
+    await vi.waitFor(() => expect(sent('check').at(-1).drawings[0].cut).toEqual(cut));
   });
 
-  it('selects a label from the list, and edits it only when asked', async () => {
-    const label = { items: DRAFT.items, anchor: [0, 0], cut: { pads: false, silk: false, loose: false, edge: false, clearance: 0.2 }, x: 3, y: 4, angle: 0, back: false };
-    answers['drawing'] = { ...answers['drawing'], parts: [{ id: 'x', reference: '', value: '', back: false, pads: [], silk: { front: [], back: [] }, silkBounds: [0, 0, 5, 1], label }] };
+  it('selects a drawing from the list, here and in KiCad, and changes it right there', async () => {
+    answers['drawing'] = { ...answers['drawing'], parts: [LABEL] };
     await vi.waitFor(() => expect(page.querySelector('.labels button')).toBeTruthy());
     const row = page.querySelector<HTMLElement>('.labels button')!;
-    expect(button('Edit')).toBeUndefined();
+    expect(row.textContent).toContain('Rectangle');
+    expect(page.querySelector('path.art')).toBeTruthy();
+    expect(page.querySelector('.mark.selected')).toBeNull();
     row.click();
-    await vi.waitFor(() => expect(button('Edit')).toBeTruthy());
-    expect(sent('select')).toEqual([{ label: 'x' }]);
-    expect(page.querySelector('.placed.chosen')).toBeTruthy();
+    await vi.waitFor(() => expect(page.querySelector('.mark.selected')).toBeTruthy());
+    expect(row.getAttribute('aria-pressed')).toBe('true');
+    expect(sent('select')).toEqual([{ labels: ['x'] }]);
+    // While it is selected it is drawn as it is being changed.
+    expect(page.querySelector('path.art')).toBeNull();
+    answers['drawing'] = { ...answers['drawing'], parts: [] };
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    await vi.waitFor(() => expect(sent('write')).toMatchObject([{ drawings: [], remove: ['x'] }]));
     expect(page.querySelector('.shape')).toBeNull();
-    button('Edit').click();
-    await vi.waitFor(() => expect(row.textContent).toContain('Editing'));
-    expect(page.querySelector('.shape')).toBeTruthy();
-    button('Delete').click();
-    await vi.waitFor(() => expect(sent('remove')).toEqual([{ label: 'x' }]));
-    await vi.waitFor(() => expect(page.querySelector('.shape')).toBeNull());
+  });
+
+  it('says which drawings overlap, and groups them with a click', async () => {
+    const other = { ...LABEL, id: 'y', label: { ...LABEL.label, x: 5, items: [rect({ width: 5 })] } };
+    answers['drawing'] = { ...answers['drawing'], parts: [LABEL, other], overlaps: [['x', 'y']] };
+    await vi.waitFor(() => expect(status()).toContain('2 drawings overlap'));
+    expect(page.querySelector('.labels')!.textContent).toContain('Overlaps');
+    answers['drawing'] = { ...answers['drawing'], parts: [], overlaps: [] };
+    answers['write'] = { ids: ['z'], refused: {} };
+    button('Group them').click();
+    await vi.waitFor(() => expect(sent('write')).toMatchObject([{ drawings: [{ items: [{}, {}] }], remove: ['x', 'y'] }]));
   });
 
   it('pastes what was copied last, here or in another program', async () => {

@@ -79,7 +79,7 @@ const LARGEST_STEP = 25;
         type="button"
         aria-label="Rotate left"
         title="Rotate left (Space or R)"
-        [disabled]="!editor.items().length"
+        [disabled]="!editor.selected().length"
         (click)="editor.turn(90)"
       >
         <app-glyph path="M4 4v5h5M4.500 9A8 8 0 1 1 4 13" />
@@ -88,7 +88,7 @@ const LARGEST_STEP = 25;
         type="button"
         aria-label="Rotate right"
         title="Rotate right (Shift+Space or Shift+R)"
-        [disabled]="!editor.items().length"
+        [disabled]="!editor.selected().length"
         (click)="editor.turn(-90)"
       >
         <app-glyph path="M20 4v5h-5M19.500 9A8 8 0 1 0 20 13" />
@@ -156,7 +156,7 @@ const LARGEST_STEP = 25;
         }
       </div>
     </div>
-    <app-segmented label="Side of the board" title="Move the drawing to the other side (F)" [options]="sides" [value]="editor.design().back" (valueChange)="editor.flip($event)" />
+    <app-segmented label="Side of the board" title="Side you are looking at. F moves what is selected to the other side" [options]="sides" [value]="editor.design().back" (valueChange)="editor.view($event)" />
   `,
   styles: `
     :host { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }

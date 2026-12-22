@@ -15,6 +15,8 @@ from .lettering import letters_area, svg_path
 
 # Below this, two things only touch.
 SMALLEST_MM2 = 0.01
+# The DRC of KiCad warns about any overlap of two drawings.
+SMALLEST_LABEL_MM2 = 1e-5
 PADS, BARE, SILK, LABEL, LOOSE = "pads", "bare", "silk", "label", "loose"
 
 
@@ -63,17 +65,17 @@ class Obstacles:
             self._sides[back] = self._read_side(back)
         return self._sides[back]
 
-    def check(self, art: list, origin: list[float], back: bool, own: str) -> dict:
-        """'art' as compose gives it. 'own' is the id of the label being edited, or ''."""
+    def check(self, art: list, origin: list[float], back: bool, own: list[str]) -> dict:
+        """'art' as compose gives it. 'own' has the ids of the labels being edited."""
         tree, owners = self._side(back)
         ink = [translate(piece, *origin) for piece in art]
         found: dict[tuple, list] = {}
-        for piece, i in tree.query(ink, predicate="intersects").T:
+        for piece, i in tree.query(ink, predicate="intersects").T if ink else ():
             kind, uid, reference = owners[i]
-            if not own or uid != own:
+            if uid not in own:
                 found.setdefault((kind, uid, reference), []).append(ink[piece].intersection(tree.geometries[i]))
         hits = {key: shapely.union_all(parts) for key, parts in found.items()}
-        hits = {key: hit for key, hit in hits.items() if hit.area > SMALLEST_MM2}
+        hits = {key: hit for key, hit in hits.items() if hit.area > (SMALLEST_LABEL_MM2 if key[0] == LABEL else SMALLEST_MM2)}
         area = None if self.area is None else seen(self.area, back)
         outside = shapely.union_all(shapely.difference(ink, area)) if area is not None and ink else shapely.Polygon()
         is_outside = outside.area > SMALLEST_MM2
@@ -83,12 +85,26 @@ class Obstacles:
             "pads": sorted(reference for kind, _, reference in hits if kind == PADS),
             "bare": BARE in kinds,
             "silk": sorted(reference for kind, _, reference in hits if kind == SILK),
-            "label": LABEL in kinds,
+            "label": sorted(uid for kind, uid, _ in hits if kind == LABEL),
             "loose": LOOSE in kinds,
             "outside": is_outside,
             "openEdge": self.has_edges and self.area is None,
             "mark": svg_path(_areas(marks)),
         }
+
+    def overlaps(self) -> list[list[str]]:
+        """The ids of each two labels that print one over the other."""
+        found = set()
+        for back in (False, True):
+            tree, owners = self._side(back)
+            mine = [i for i, (kind, *_) in enumerate(owners) if kind == LABEL]
+            shapes = tree.geometries[mine]
+            for i, other in tree.query(shapes, predicate="intersects").T:
+                pair = owners[mine[i]][1], owners[other][1]
+                if owners[other][0] == LABEL and pair[0] < pair[1] and pair not in found:
+                    if shapes[i].intersection(tree.geometries[other]).area > SMALLEST_LABEL_MM2:
+                        found.add(pair)
+        return sorted(map(list, found))
 
     def _read_side(self, back: bool) -> tuple:
         shapes, owners = [], []

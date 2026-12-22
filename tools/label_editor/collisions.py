@@ -5,7 +5,7 @@ from shapely.affinity import translate
 from shapely.geometry.base import BaseGeometry
 
 from pcb.board_reader import copper_geometry
-from pcb.geometry import board_area
+from pcb.geometry import areas_only, board_area
 from pcb.silkscreen import BACK, FRONT
 
 from . import label
@@ -94,6 +94,8 @@ class Obstacles:
         shapes, owners = [], []
 
         def add(owner: tuple, shape: BaseGeometry | None) -> None:
+            # A border of width 0 comes as lines, and only what has area is printed.
+            shape = None if shape is None else areas_only(shape)
             if shape is not None and not shape.is_empty:
                 shapes.append(seen(shape, back))
                 owners.append(owner)

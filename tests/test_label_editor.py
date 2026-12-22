@@ -10,6 +10,7 @@ from unittest import mock
 
 import shapely
 from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, Field, FootprintInstance, Pad, Via
+from kipy.proto.common.types import GraphicFillType
 from shapely.geometry import LineString, box
 
 from host.errors import UserError
@@ -150,6 +151,23 @@ class Collisions(unittest.TestCase):
         self.assertEqual(obstacles.check(art, [10.5, 13], False, "")["silk"], [])
         for origin in ([21, 24], [31, 10]):  # Loose silkscreen, and another label.
             self.assertFalse(obstacles.cut([box(0, 0, 1, 2)], origin, False, cut)[1])
+
+    def test_a_fill_with_a_border_of_width_0_only_leaves_its_area(self):
+        # The border sticks out of the fill, like the ones KiCad sends do by a hair.
+        border, alone = line(20, 25, 5), line(20, 24, 7)
+        for drawing, _ in (border, alone):
+            drawing.shape.attributes.stroke.width.value_nm = 0
+        fill = BoardGraphicShape(layer=BoardLayer.BL_F_SilkS)
+        fill.shape.attributes.fill.fill_type = GraphicFillType.GFT_FILLED
+        outline = fill.shape.polygon.polygons.add().outline
+        outline.closed = True
+        for x, y in ((20, 4), (24, 4), (24, 6), (20, 6)):
+            point = outline.nodes.add().point
+            point.x_nm, point.y_nm = x * 1_000_000, y * 1_000_000
+        self.silk[0] += [(fill, [fill.shape, *border[1]]), alone]
+        obstacles = collisions.Obstacles(self.footprints, self.silk, self.loose, self.edges, self.openings())
+        drawn = exposed.draw(obstacles.component_silk(False))
+        self.assertEqual([d["box"] for d in drawn[1:]], [[20, 4, 24, 6]])
 
     def test_it_is_cut_around_what_was_drawn_on_the_board(self):
         obstacles = collisions.Obstacles(self.footprints, self.silk, self.loose, self.edges, self.openings())

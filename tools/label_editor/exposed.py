@@ -8,7 +8,7 @@ from shapely.geometry import Point
 from shapely.geometry.base import BaseGeometry
 
 from pcb.board_reader import copper_geometry, footprint_items, pad_shapes, polyset_area
-from pcb.geometry import MM_TO_NM
+from pcb.geometry import MM_TO_NM, areas_only
 from pcb.pads import pads_in
 
 from .artwork import printable
@@ -37,7 +37,8 @@ def read_openings(board, footprints: list, back: bool) -> list[Opening]:
     openings += [(None, copper_geometry(s.shape)) for s in shapes if s.layer == mask]
     zones = [z.proto for z in board.get_zones()] + inside["Zone"]
     openings += [(None, polyset_area(f.shapes)) for zone in zones for f in zone.filled_polygons if f.layer == mask]
-    return [Opening(name, seen(shape, back)) for name, shape in openings if shape is not None and not shape.is_empty]
+    solid = [(name, areas_only(shape)) for name, shape in openings if shape is not None]
+    return [Opening(name, seen(shape, back)) for name, shape in solid if not shape.is_empty]
 
 
 def cut_around(art: list, openings: list[Opening], origin: list[float], clearance: float) -> tuple[list, list[Opening]]:

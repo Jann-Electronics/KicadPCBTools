@@ -1,5 +1,5 @@
 <nav aria-label="Tools">
-  <a routerLink="/" class="home" aria-label="All tools" title="All tools"><app-glyph [path]="homeGlyph" /></a>
+  <a routerLink="/" class="home" aria-label="All tools" title="All tools"><app-glyph [path]="homeGlyph" /><span>All tools</span></a>
   @for (item of tools; track item.id) {
     <a
       [routerLink]="['/', item.id]"
@@ -9,6 +9,7 @@
       [title]="item.name"
     >
       <app-glyph [path]="item.glyph" />
+      <span>{{ item.name }}</span>
     </a>
   }
 </nav>

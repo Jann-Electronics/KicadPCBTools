@@ -4,14 +4,15 @@ import { Bridge, messageOf } from '../../core/bridge';
 import { Job } from '../../core/job';
 import { boardLoader } from '../../core/loader';
 import { pollWhileVisible } from '../../core/poll';
+import { Glyph } from '../../shared/glyph';
 import { JobStatus } from '../../shared/job-status';
 import { NumberField } from '../../shared/number-field';
 import { Segmented } from '../../shared/segmented';
-import { Split } from '../../shared/split';
 import { ToolPage } from '../../shared/tool-page';
 import { CrossSection } from './cross-section';
 import { FieldSolver, GAPS, keyOf, Result } from './field-solver';
 import { copperLayers, Cut, cutOf, isComplete, Layer, Line, lineOn, maskOver, Profile, references, topWidth } from './profile';
+import { applyLabel, boardStatus, countTracks, defaultName, nameOf } from './wording';
 
 type ValueName = 'trackWidth' | 'pairWidth' | 'pairGap' | 'clearance';
 
@@ -80,19 +81,13 @@ interface Reading {
   tone: 'ok' | 'bad' | '';
 }
 
-interface Starter {
-  label: string;
-  name: string;
-  type: Profile['type'];
-  target: number;
-}
-
 const ID = 'impedance-profiles';
+const TRASH = 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.5 11v5M13.5 11v5';
 const SAVE_DELAY_MS = 300;
 
 @Component({
   selector: 'app-impedance-profiles',
-  imports: [CrossSection, JobStatus, NumberField, Segmented, Split, ToolPage],
+  imports: [CrossSection, Glyph, JobStatus, NumberField, Segmented, ToolPage],
   templateUrl: './impedance-profiles.html',
   styleUrl: './impedance-profiles.css',
 })
@@ -109,27 +104,28 @@ export class ImpedanceProfiles {
   private readonly selectedId = signal('');
   private readonly saved = signal('[]');
   protected readonly saveError = signal('');
-  protected readonly deleting = signal(false);
+  /** Id of the profile that waits for an answer. */
+  protected readonly deleting = signal('');
 
   protected readonly types = [
     { value: 'single' as const, label: 'Single' },
     { value: 'pair' as const, label: 'Differential' },
   ];
-  protected readonly starters: Starter[] = [
-    { label: '50 Ω single', name: 'Single 50 Ω', type: 'single', target: 50 },
-    { label: '90 Ω pair', name: 'USB 90 Ω', type: 'pair', target: 90 },
-    { label: '100 Ω pair', name: 'Ethernet 100 Ω', type: 'pair', target: 100 },
-  ];
-
   protected readonly profile = computed(
     () => this.profiles().find((p) => p.id === this.selectedId()) ?? this.profiles().at(0) ?? null,
   );
   private readonly copper = computed(() => copperLayers(this.stackup()));
-  /** Selected layer; if the board no longer has it, the first one. */
-  protected readonly layer = computed(() => this.layerOf(this.profile()));
-  protected readonly references = computed(() => references(this.stackup(), this.layer()?.id ?? ''));
+  /** Layer being looked at. Which one feeds the net class is chosen apart, so looking changes nothing. */
+  private readonly viewed = linkedSignal({ source: () => this.profile()?.id, computation: () => '' });
+  protected readonly layer = computed(() => this.copper().find((l) => l.id === this.viewed()) ?? this.layerOf(this.profile()));
+  protected readonly showField = signal(true);
 
   protected readonly mask = computed(() => maskOver(this.stackup(), this.layer()?.id ?? ''));
+
+  protected readonly isInner = computed(() => {
+    const { above, below } = references(this.stackup(), this.layer()?.id ?? '');
+    return !!above.length && !!below.length;
+  });
 
   private readonly cases = computed(() =>
     this.profiles().flatMap((profile) => this.copper().map((layer) => this.caseOf(profile, layer))),
@@ -137,14 +133,16 @@ export class ImpedanceProfiles {
   protected readonly current = computed(
     () => this.cases().find((c) => c.profile === this.profile() && c.layer === this.layer()) ?? null,
   );
+  /** The layer whose values go to the net class. */
+  protected readonly source = computed(
+    () => this.cases().find((c) => c.profile === this.profile() && c.layer === this.layerOf(this.profile())) ?? null,
+  );
   protected readonly solution = computed(() => {
     const result = this.resultOf(this.current());
     return result && 'solution' in result ? result.solution : null;
   });
-  protected readonly lineError = computed(() => {
-    const result = this.resultOf(this.current());
-    return this.current()?.error ?? (result && 'error' in result ? result.error : '');
-  });
+  protected readonly lineError = computed(() => this.errorOf(this.current()));
+  protected readonly sourceError = computed(() => this.errorOf(this.source()));
 
   /** W2: what is left of the width after the etch. */
   protected readonly narrowWidth = computed(() => {
@@ -154,21 +152,33 @@ export class ImpedanceProfiles {
   });
 
   protected readonly rows = computed(() =>
-    this.stackup().map((layer) => {
-      const found = this.cases().find((c) => c.profile === this.profile() && c.layer === layer);
-      const shown = found && (found.line.used || found === this.current());
-      return { layer, line: found?.line, reading: shown ? this.reading(found) : null };
-    }),
+    this.cases()
+      .filter((c) => c.profile === this.profile())
+      .map((c) => {
+        const { above, below } = references(this.stackup(), c.layer.id);
+        const shown = c.line.used || c === this.current();
+        return {
+          ...c,
+          shown,
+          reading: shown ? this.reading(c) : null,
+          planes: [
+            { side: 'above' as const, layers: above, chosen: c.line.above },
+            { side: 'below' as const, layers: below, chosen: c.line.below },
+          ].filter((p) => p.layers.length),
+        };
+      }),
   );
   protected readonly list = computed(() =>
     this.profiles().map((profile) => {
       const readings = this.cases().filter((c) => c.profile === profile && c.line.used).map((c) => this.reading(c));
       const target = this.classes().find((c) => c.name === profile.netClass);
+      const stale = !!target && this.changesFor(profile, target).some((c) => !c.same);
+      const tracks = this.tracksByQuery().get(queryKey(profile));
+      const off = tracks?.filter((t) => this.differs(profile, t)).reduce((sum, t) => sum + t.count, 0) ?? null;
       return {
         profile,
         reading: readings.find((r) => r.tone === 'bad') ?? readings.at(0),
-        netClass: target?.name ?? '',
-        stale: !!target && this.changesFor(profile, target).some((c) => !c.same),
+        status: boardStatus(target?.name ?? '', stale, off),
       };
     }),
   );
@@ -188,38 +198,44 @@ export class ImpedanceProfiles {
     const profile = this.profile();
     return profile ? this.changesFor(profile, this.target()) : [];
   });
-  protected readonly upToDate = computed(() => !!this.target() && this.changes().every((c) => c.same));
+  protected readonly pendingValues = computed(() => this.changes().filter((c) => !this.target() || !c.same));
+  protected readonly upToDate = computed(() => !!this.target() && !this.pendingValues().length);
   /** Other profile layers with their own dimensions: the class stores a single value for all of them. */
   protected readonly differing = computed(() => {
-    const current = this.current();
-    if (!current) return [];
-    const pair = current.profile.type === 'pair';
-    return this.cases()
-      .filter((c) => c.profile === current.profile && c !== current && c.line.used)
-      .filter(({ line }) => !same(line.width, current.line.width) || (pair && !same(line.gap, current.line.gap)))
-      .map((c) => c.layer.name);
+    const source = this.source();
+    if (!source) return false;
+    const pair = source.profile.type === 'pair';
+    return this.inUse().some(
+      ({ line }) => !same(line.width, source.line.width) || (pair && !same(line.gap, source.line.gap)),
+    );
   });
 
   protected readonly clearance = computed(() => this.clearanceFor(this.profile()!));
   /** Layers that use a distance to ground other than the class one. */
   protected readonly otherGround = computed(() => {
-    const current = this.current();
-    if (!current?.profile.coplanar) return [];
-    return this.cases()
-      .filter((c) => c.profile === current.profile && (c.line.used || c === current) && !same(c.ground, this.clearance()))
+    if (!this.profile()?.coplanar) return [];
+    return this.inUse()
+      .filter((c) => !same(c.ground, this.clearance()))
       .map((c) => `${c.ground} mm on ${c.layer.name}`);
   });
 
   private readonly checks = signal<Checks | null>(null, { equal: sameJson });
   protected readonly noStackup = computed(() => this.checks()?.hasStackup === false);
   protected readonly minWidth = computed(() => this.checks()?.minTrackWidth ?? 0);
-  private readonly inUse = computed(() => {
-    const current = this.current();
-    return this.cases().filter((c) => c.profile === current?.profile && (c.line.used || c === current));
+  protected readonly inUse = computed(() => {
+    const source = this.source();
+    return this.cases().filter((c) => c.profile === source?.profile && (c.line.used || c === source));
   });
   /** Widths below the minimum of the board. */
   protected readonly tooThin = computed(() =>
     this.inUse().filter((c) => c.line.width < this.minWidth() - 1e-6).map((c) => `${c.line.width} mm on ${c.layer.name}`),
+  );
+  /** Layers in use that do not reach the target, like after changing it without fitting the width. */
+  protected readonly offTarget = computed(() =>
+    this.inUse()
+      .map((c) => ({ name: c.layer.name, reading: this.reading(c) }))
+      .filter(({ reading }) => reading.tone === 'bad' && reading.deviation)
+      .map(({ name, reading }) => `${name} gives ${reading.ohms}`),
   );
   /** Reference layers without a copper zone. */
   protected readonly emptyPlanes = computed(() => {
@@ -229,16 +245,34 @@ export class ImpedanceProfiles {
     return this.copper().filter((l) => used.has(l.id) && !planes.includes(l.id)).map((l) => l.name);
   });
 
-  private readonly tracks = signal<Tracks[]>([], { equal: sameJson });
-  protected readonly tracksState = signal<'reading' | 'ready' | 'failed'>('reading');
+  /** Of every class with a profile, so the list can tell how each one is. */
+  private readonly tracksByQuery = signal<ReadonlyMap<string, Tracks[]>>(new Map());
+  private readonly queries = computed(
+    () => {
+      const known = this.profiles().filter((p) => this.classes().some((c) => c.name === p.netClass));
+      return [...new Map(known.map((p) => [queryKey(p), { name: p.netClass, field: widthField(p) }]))].sort(([a], [b]) => a.localeCompare(b));
+    },
+    { equal: sameJson },
+  );
+  private readonly tracks = computed(
+    () => {
+      const profile = this.profile();
+      return (profile && this.target() && this.tracksByQuery().get(queryKey(profile))) || [];
+    },
+    { equal: sameJson },
+  );
   protected readonly tracksError = signal('');
-  /** Widths the user prefers to keep, like the thin segments that reach a pad. */
+  protected readonly tracksState = computed(() => {
+    const profile = this.profile();
+    if (profile && this.tracksByQuery().has(queryKey(profile))) return 'ready';
+    return this.tracksError() ? 'failed' : 'reading';
+  });
   /** Whether the tracks of length tuning patterns change too. */
   protected readonly withTuned = signal(false);
+  /** Widths the user prefers to keep, like the thin segments that reach a pad. */
   private readonly kept = signal<ReadonlySet<string>>(new Set());
   private reads = 0;
-  private readFrom = '';
-  private readonly widthField = computed(() => (this.profile()?.type === 'pair' ? 'pairWidth' : 'trackWidth'));
+  private readonly widthField = computed(() => widthField(this.profile()));
   /** Each layer with its own width: a routed track does not depend on the single class value. */
   protected readonly routed = computed(() => {
     const profile = this.profile();
@@ -252,10 +286,23 @@ export class ImpedanceProfiles {
       // A pair track that runs alone has no differential impedance.
       const apart = profile.type === 'pair' && group.gap === null;
       const now = apart ? null : this.caseOf(profile, layer, { width: group.width, gap: group.gap ?? 0 });
-      const changes = !!after && !(same(after.width, group.width) && nearly(after.gap ?? 0, group.gap ?? 0));
+      const changes = !!after && this.differs(profile, group);
       const free = group.count - group.locked - (this.withTuned() ? 0 : group.tuned);
-      return [{ ...group, key, name: layer.name, now, after, changes, free, resize: changes && free > 0 && !this.kept().has(key) }];
+      return [{ ...group, key, name: layer.name, used: planned.line.used, now, after, changes, free, resize: changes && free > 0 && !this.kept().has(key) }];
     });
+  });
+  protected readonly wrong = computed(() => this.routed().filter((t) => t.changes));
+  protected readonly right = computed(() => this.routed().filter((t) => !t.changes));
+  protected readonly rightSummary = computed(() => {
+    const total = (groups: Tracks[]) => groups.reduce((sum, t) => sum + t.count, 0);
+    const matching = total(this.right().filter((t) => t.after));
+    const outside = total(this.right().filter((t) => !t.used));
+    const unknown = total(this.right().filter((t) => t.used && !t.after));
+    return [
+      ...(matching ? [`${countTracks(matching)} already right`] : []),
+      ...(outside ? [`${countTracks(outside)} on layers without this profile`] : []),
+      ...(unknown ? [`${countTracks(unknown)} waiting for valid measures`] : []),
+    ].join(', ');
   });
   private readonly changing = computed(() => this.routed().filter((t) => t.changes && !this.kept().has(t.key)));
   protected readonly toResize = computed(() => this.routed().filter((t) => t.resize));
@@ -275,7 +322,7 @@ export class ImpedanceProfiles {
     return new Map([...longest].map(([layer, t]) => [layer, t.width + t.gap!]));
   });
   protected readonly canKeepCentres = computed(() => this.moves() && this.canFit());
-  protected readonly unusedLayers = computed(() => [...new Set(this.routed().filter((t) => t.after === null).map((t) => t.name))]);
+  protected readonly unusedLayers = computed(() => [...new Set(this.routed().filter((t) => !t.used).map((t) => t.name))]);
 
   private readonly uncovered = signal<Uncovered[]>([], { equal: sameJson });
   private uncoveredReads = 0;
@@ -291,10 +338,10 @@ export class ImpedanceProfiles {
     { equal: sameJson },
   );
   protected readonly offPlane = computed(() =>
-    this.uncovered().filter((u) => u.filled).map((u) => ({ ...u, layer: this.nameOf(u.layer), plane: this.nameOf(u.plane) })),
+    this.uncovered().filter((u) => u.filled).map((u) => ({ ...u, layer: this.layerName(u.layer), plane: this.layerName(u.plane) })),
   );
   protected readonly unfilled = computed(() => [
-    ...new Set(this.uncovered().filter((u) => !u.filled).map((u) => this.nameOf(u.plane))),
+    ...new Set(this.uncovered().filter((u) => !u.filled).map((u) => this.layerName(u.plane))),
   ]);
 
   protected readonly targetError = computed(() => (this.profile()!.target > 0 ? '' : 'Use more than 0 Ω.'));
@@ -305,8 +352,17 @@ export class ImpedanceProfiles {
   });
   protected readonly canApply = computed(
     () =>
-      !this.busy() && !!this.current()?.cut && (!this.upToDate() || !!this.resizeCount()) &&
+      !this.busy() && !!this.source()?.cut && (!this.upToDate() || !!this.resizeCount()) &&
       (this.target() ? this.tracksState() === 'ready' : !this.newNameError()) && this.changes().every((c) => c.after > 0),
+  );
+
+  protected readonly applyLabel = computed(() =>
+    applyLabel({
+      name: this.target()?.name ?? this.newName().trim(),
+      create: !this.target(),
+      updates: !this.upToDate(),
+      tracks: this.resizeCount(),
+    }),
   );
 
   protected readonly loader = boardLoader(async () => {
@@ -318,7 +374,7 @@ export class ImpedanceProfiles {
     this.profiles.set(profiles);
     this.selectedId.set(profiles.at(0)?.id ?? '');
     this.saveError.set('');
-    this.deleting.set(false);
+    this.deleting.set('');
     this.job.dismiss();
     this.checks.set(null);
     void this.readChecks();
@@ -328,7 +384,7 @@ export class ImpedanceProfiles {
     effect(() => {
       const selected = this.current();
       const own = (c: Case) => Number(c.profile === selected?.profile);
-      const shown = this.cases().filter((c) => c.line.used).sort((a, b) => own(b) - own(a));
+      const shown = this.cases().filter((c) => c.line.used || c === this.source()).sort((a, b) => own(b) - own(a));
       const routed = this.routed().filter((t) => t.after).map((t) => t.now);
       const sections = [selected, ...routed, ...shown].flatMap((c) => (c?.cut ? [c.cut.section] : []));
       untracked(() => this.solver.want(sections));
@@ -345,8 +401,7 @@ export class ImpedanceProfiles {
     effect(() => {
       // Also if the classes change: which one gives each net its width may have changed.
       this.classes();
-      this.target();
-      this.widthField();
+      this.queries();
       untracked(() => void this.readTracks());
     });
     effect(() => {
@@ -378,7 +433,7 @@ export class ImpedanceProfiles {
 
   protected select(profile: Profile): void {
     this.job.dismiss();
-    this.deleting.set(false);
+    this.deleting.set('');
     this.kept.set(new Set());
     this.withTuned.set(false);
     this.selectedId.set(profile.id);
@@ -388,6 +443,14 @@ export class ImpedanceProfiles {
     const id = this.profile()?.id;
     this.job.dismiss();
     this.profiles.update((profiles) => profiles.map((p) => (p.id === id ? { ...p, ...change } : p)));
+  }
+
+  protected setPlane(side: 'above' | 'below', plane: string, layer: string): void {
+    this.editLine({ [side]: plane }, layer);
+  }
+
+  protected look(layer: Layer): void {
+    this.viewed.set(layer.id);
   }
 
   protected editLine(change: Partial<Line>, layer = this.layer()!.id): void {
@@ -405,16 +468,13 @@ export class ImpedanceProfiles {
     this.kept.update((kept) => new Set(resize ? [...kept].filter((k) => k !== key) : [...kept, key]));
   }
 
-  protected add({ name, type, target }: Starter): void {
-    const names = new Set(this.profiles().map((p) => p.name));
-    let unique = name;
-    for (let n = 2; names.has(unique); n++) unique = `${name} (${n})`;
+  protected add(): void {
     const profile: Profile = {
       id: crypto.randomUUID(),
-      name: unique,
-      type,
+      name: '',
+      type: 'single',
       coplanar: false,
-      target,
+      target: 50,
       tolerance: 10,
       layer: this.copper().at(0)?.id ?? '',
       netClass: '',
@@ -426,22 +486,27 @@ export class ImpedanceProfiles {
     this.fit('width');
   }
 
-  protected remove(): void {
-    const id = this.profile()!.id;
-    this.deleting.set(false);
+  protected askDelete(profile: Profile): void {
+    this.deleting.set(profile.id);
+    setTimeout(() => document.getElementById('keep-profile')?.focus());
+  }
+
+  protected remove({ id }: Profile): void {
+    this.job.dismiss();
+    this.deleting.set('');
     this.profiles.update((profiles) => profiles.filter((p) => p.id !== id));
   }
 
   /** With the same distance as the class, the profile follows the class. */
-  protected setGround(value: number): void {
-    this.editLine({ ground: same(value, this.classClearance(this.profile()!)) ? null : value });
+  protected setGround(value: number, layer: string): void {
+    this.editLine({ ground: same(value, this.classClearance(this.profile()!)) ? null : value }, layer);
   }
 
   /** All layers with the distance the class is going to have, and the matching width. */
   protected followClass(): void {
     const { lines, setClearance } = this.profile()!;
     // If the clearance comes from this layer, its own stays.
-    const own = setClearance ? this.layer()!.id : '';
+    const own = setClearance ? this.source()!.layer.id : '';
     const follow = ([id, line]: [string, Line]) => [id, id === own ? line : { ...line, ground: null }];
     this.edit({ lines: Object.fromEntries(Object.entries(lines).map(follow)) });
     this.fit('width');
@@ -571,10 +636,17 @@ export class ImpedanceProfiles {
   protected sectionLabel({ profile, layer, cut }: Case): string {
     const solution = this.solution();
     const result = solution ? `, ${solution.Z.toFixed(1)} ohm` : '';
-    return `Cross section of ${profile.name} on ${layer.name}: ${cut!.structure}${result}`;
+    return `Cross section of ${nameOf(profile)} on ${layer.name}: ${cut!.structure}${result}`;
   }
 
   protected readonly countTracks = countTracks;
+  protected readonly defaultName = defaultName;
+  protected readonly nameOf = nameOf;
+  protected readonly trash = TRASH;
+
+  protected measures(width: number, gap?: number | null): string {
+    return gap ? `${width} mm, gap ${gap}` : `${width} mm`;
+  }
 
   /** Below 10 mm, one decimal: the short segments are the ones worth recognizing. */
   protected lengthOf(mm: number): number {
@@ -636,37 +708,50 @@ export class ImpedanceProfiles {
     if (found && read === this.uncoveredReads) this.uncovered.set(found);
   }
 
-  private nameOf(layer: string): string {
+  private layerName(layer: string): string {
     return this.copper().find((l) => l.id === layer)?.name ?? layer;
   }
 
+  /** One class at a time, starting with the one on screen. */
   private async readTracks(): Promise<void> {
-    const name = this.target()?.name;
-    const field = this.widthField();
     const read = ++this.reads;
-    if (this.readFrom !== `${name} ${field}`) {
-      // Tracks of another class cannot stay on screen while the ones of this class arrive.
-      this.readFrom = `${name} ${field}`;
-      this.tracks.set([]);
-      this.tracksState.set('reading');
-    }
-    if (!name) return;
+    const profile = this.profile();
+    const first = profile ? queryKey(profile) : '';
+    const queries = [...this.queries()].sort(([a], [b]) => Number(b === first) - Number(a === first));
+    const wanted = new Set(queries.map(([key]) => key));
+    this.tracksByQuery.update((found) => new Map([...found].filter(([key]) => wanted.has(key))));
     try {
-      const tracks = await this.bridge.call<Tracks[]>(ID, 'tracks', { name, field });
-      // The chosen class may have changed while reading.
-      if (read !== this.reads) return;
-      this.tracks.set(tracks);
-      this.tracksState.set('ready');
+      for (const [key, { name, field }] of queries) {
+        const tracks = await this.bridge.call<Tracks[]>(ID, 'tracks', { name, field });
+        // The classes may have changed while reading.
+        if (read !== this.reads) return;
+        this.tracksByQuery.update((found) => new Map(found).set(key, tracks));
+      }
+      this.tracksError.set('');
     } catch (error) {
       if (read !== this.reads) return;
-      this.tracks.set([]);
+      this.tracksByQuery.set(new Map());
       this.tracksError.set(messageOf(error));
-      this.tracksState.set('failed');
     }
   }
 
+  /** Whether the profile gives other dimensions to these tracks. */
+  private differs(profile: Profile, { layer, width, gap }: Tracks): boolean {
+    if (!this.copper().some((l) => l.id === layer)) return false;
+    const line = lineOn(profile, layer, this.stackup());
+    return line.used && !(same(line.width, width) && nearly(gap ? line.gap : 0, gap ?? 0));
+  }
+
+  /** The layer whose values go to the class: the chosen one if the profile uses it, or else the first it uses. */
   private layerOf(profile: Profile | null): Layer | null {
-    return this.copper().find((l) => l.id === profile?.layer) ?? this.copper().at(0) ?? null;
+    const used = profile ? this.copper().filter((l) => lineOn(profile, l.id, this.stackup()).used) : [];
+    const candidates = used.length ? used : this.copper();
+    return candidates.find((l) => l.id === profile?.layer) ?? candidates.at(0) ?? null;
+  }
+
+  private errorOf(found: Case | null): string {
+    const result = this.resultOf(found);
+    return found?.error ?? (result && 'error' in result ? result.error : '');
   }
 
   private resultOf(found: Case | null): Result | undefined {
@@ -716,6 +801,11 @@ function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function countTracks(count: number): string {
-  return count === 1 ? '1 track' : `${count} tracks`;
+function widthField(profile: Profile | null): 'pairWidth' | 'trackWidth' {
+  return profile?.type === 'pair' ? 'pairWidth' : 'trackWidth';
+}
+
+/** The tracks depend on the class and on whether they are read as pairs. */
+function queryKey(profile: Profile): string {
+  return `${widthField(profile)} ${profile.netClass}`;
 }

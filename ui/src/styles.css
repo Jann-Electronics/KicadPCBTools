@@ -90,6 +90,11 @@ button, input, select { font: inherit; color: inherit; }
 
 .row { display: grid; grid-template-columns: 1fr 132px; align-items: center; gap: 4px 12px; }
 .row.wide { grid-template-columns: 72px 1fr; }
+/* Fields with the label above, and fields whose label is the header of the table. */
+:is(.stacked, .bare) .row { grid-template-columns: minmax(0, 1fr); }
+.bare .row { position: relative; }
+.bare .row :is(label, .error) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.bare .unit { display: none; }
 
 .input, .select {
   width: 100%;

@@ -136,18 +136,20 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, cut: Cut
   }
 
   // `side` 1 puts the dimension on the side away from the bottom reference; -1, between the track and it.
-  const across = (name: string, a: number, b: number, y: number, side: 1 | -1) => {
+  const across = (name: string, a: number, b: number, y: number, side: 1 | -1, lift = 0) => {
     const away = mirrored ? side : -side;
     const at = py(y) + away * 9;
     g.strokeStyle = TEXT;
     g.lineWidth = 1;
     lines([[px(a), at], [px(b), at]], [[px(a), at - 4], [px(a), at + 4]], [[px(b), at - 4], [px(b), at + 4]]);
-    text(`${name} ${short(b - a)}`, (px(a) + px(b)) / 2, at + away * 12, 'center');
+    text(`${name} ${short(b - a)}`, (px(a) + px(b)) / 2, at + away * (12 + lift), 'center');
   };
   const clear = yt + (section.mask?.c2 ?? 0);
   across('Width', tracks[0][0], tracks[0][1], ys, -1);
   if (pair) across('Gap', -inner, inner, clear, 1);
-  if (section.coplanar) across('Ground', outer, ground, clear, 1);
+  // Side by side, the two texts need about 80 px between their centers.
+  const crowded = pair && ((outer + ground) / 2) * scale < 80;
+  if (section.coplanar) across('Ground', outer, ground, clear, 1, crowded ? 15 : 0);
 
   const upright = (y0: number, y1: number) => {
     const [a, b] = [py(y0), py(y1)];

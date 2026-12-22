@@ -142,6 +142,11 @@ export class ToggleReferences {
     if (!total) return { total, text: already ? `Nothing to change: ${already} ${already === 1 ? 'reference' : 'references'} ${rest}` : '' };
     return { total, text: `${describe(shown, hidden, 'will be ')}.${already ? ` ${already} ${rest}` : ''}` };
   });
+  protected readonly applyLabel = computed(() => {
+    const total = this.changes().total;
+    const verb = { show: 'Show', hide: 'Hide', toggle: 'Invert' }[this.action()];
+    return `${verb} ${total || ''} ${total === 1 ? 'reference' : 'references'}`.replace('  ', ' ');
+  });
   protected readonly warnings = computed(() => {
     const changed = this.preview().filter((p) => p.fate === 'shown' || p.fate === 'hidden');
     const fragile = this.chosen().filter((p) => p.fragile && this.visibleAfter(p) !== p.visible).map((p) => p.reference);

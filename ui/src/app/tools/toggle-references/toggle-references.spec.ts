@@ -62,10 +62,10 @@ describe('ToggleReferences', () => {
     label('Invert').click();
 
     button('None').click();
-    await vi.waitFor(() => expect(button('Apply').disabled).toBe(true));
+    await vi.waitFor(() => expect(button('Invert references').disabled).toBe(true));
     label('R (2)').click();
     await vi.waitFor(() => expect(status()).toContain('2 references will be hidden.'));
-    button('Apply').click();
+    button('Invert 2 references').click();
     await vi.waitFor(() => expect(status()).toContain('1 reference hidden'));
     expect(calls.find(([command]) => command === 'apply')![1]).toEqual({ action: 'toggle', scope: 'all', skip_types: ['C', 'U'] });
     page.remove();

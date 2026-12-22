@@ -121,7 +121,8 @@ Each point below is a decision that should not be reverted without reading why i
 - Two segments are a pair if they run parallel, close, and at least half of the length of each runs beside the other. The impedance shown comes from the real gap.
 - The distance to ground is the clearance of the class, unless another is typed. With a fixed value per layer, two equal layers gave different widths. The zone clearance is not read: if it is larger, it has to be typed.
 - A net can have several classes. Its tracks count for the first one by priority, which sets the width.
-- Tracks are read on opening, on changing class and on coming back to the window. Reading them all is too slow for a poll, except to retry a read that failed.
+- Looking at a layer and feeding the net class are apart: before, a click in the table changed what was going to be written.
+- Tracks are read for every profile with a class, so the list can tell how each one is. They are read on opening, on changing class and on coming back to the window. Reading them all is too slow for a poll, except to retry a read that failed.
 
 ## Silkscreen Art
 

@@ -4,6 +4,7 @@ import { Bridge } from '../../core/bridge';
 import { ComponentScope } from '../../core/component-scope';
 import { Job, Outcome } from '../../core/job';
 import { boardLoader } from '../../core/loader';
+import { Losses, lossWarnings } from '../../core/losses';
 import { ZoomView } from '../../core/zoom-view';
 import { JobStatus } from '../../shared/job-status';
 import { NumberField } from '../../shared/number-field';
@@ -21,8 +22,7 @@ interface Drawing {
   outline: string;
   /** What the board edge covers: min x, min y, max x, max y. */
   bounds: number[] | null;
-  /** Reference of the components with groups inside, by id. */
-  grouped: Record<string, string>;
+  losses: Losses;
   zones: boolean;
 }
 
@@ -39,7 +39,6 @@ interface Result {
 const ID = 'pad-rounding';
 /** View width from which the corners can be told apart. */
 const CLOSE_UP_MM = 30;
-const NAMES_SHOWN = 5;
 
 @Component({
   selector: 'app-pad-rounding',
@@ -59,7 +58,7 @@ export class PadRounding {
   protected readonly scope = new ComponentScope(ID, this.bridge, this.job, () => this.refresh());
   protected readonly pads = signal<Pad[]>([]);
   protected readonly outline = signal('');
-  private readonly grouped = signal<Drawing['grouped']>({});
+  private readonly losses = signal<Losses>({});
   protected readonly hasZones = signal(false);
   protected readonly side = signal<Side>('front');
 
@@ -124,13 +123,8 @@ export class PadRounding {
     const radii = this.radii();
     const changed = this.inScope().filter((p) => radii.has(p.id));
     const grown = changed.filter((p) => gainsCopper(p, radii.get(p.id)!)).length;
-    const names = [...new Set(changed.map((p) => p.component))].filter((id) => id in this.grouped())
-      .map((id) => this.grouped()[id] || 'a component without reference').sort();
-    const shown = names.slice(0, NAMES_SHOWN).join(', ') + (names.length > NAMES_SHOWN ? ` and ${names.length - NAMES_SHOWN} more` : '');
-    return [
-      grown ? `${grown === 1 ? '1 pad gets' : `${grown} pads get`} more copper than now, closer to what is around.` : '',
-      names.length ? `The groups inside ${shown} will be undone: KiCad does not keep them. Their items stay.` : '',
-    ].filter(Boolean);
+    const copper = `${grown === 1 ? '1 pad gets' : `${grown} pads get`} more copper than now, closer to what is around.`;
+    return [...(grown ? [copper] : []), ...lossWarnings(changed.map((p) => p.component), this.losses())];
   });
   protected readonly drawn = computed(() =>
     this.pads()
@@ -178,7 +172,7 @@ export class PadRounding {
   }
 
   private async draw(): Promise<void> {
-    const { pads, outline, bounds, grouped, zones } = await this.bridge.call<Drawing>(ID, 'drawing');
+    const { pads, outline, bounds, losses, zones } = await this.bridge.call<Drawing>(ID, 'drawing');
     const [x0, y0, x1, y1] = [[], [], [], []] as number[][];
     for (const pad of pads) {
       const reach = Math.hypot(pad.width, pad.height) / 2;
@@ -194,7 +188,7 @@ export class PadRounding {
     if (corners.every(Number.isFinite)) this.zoom.show(corners);
     this.pads.set(pads);
     this.outline.set(outline);
-    this.grouped.set(grouped);
+    this.losses.set(losses);
     this.hasZones.set(zones);
   }
 }

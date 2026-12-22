@@ -8,7 +8,7 @@ from kipy.proto.common.commands import editor_commands_pb2
 from kipy.proto.common.types import DocumentSpecifier
 
 from host.errors import UserError
-from pcb.footprints import footprints_with_groups
+from pcb.footprints import read_losses
 from pcb.pads import draw_pad, pads_in
 from tools.pad_rounding.manager import Options, PadRoundingManager, Scope
 from tools.pad_rounding.tool import PadRoundingTool
@@ -192,8 +192,8 @@ class Refill(unittest.TestCase):
         self.assertEqual(self.apply(ZoneType.ZT_COPPER, error=TimeoutError("busy")), (1, False, "busy"))
 
 
-class InnerGroups(unittest.TestCase):
-    def test_only_the_footprints_with_groups_inside(self):
+class Losses(unittest.TestCase):
+    def test_only_what_is_inside_a_footprint_counts(self):
         text = """(kicad_pcb
 \t(footprint "a"
 \t\t(uuid "one")
@@ -206,12 +206,33 @@ class InnerGroups(unittest.TestCase):
 \t)
 \t(footprint "b"
 \t\t(uuid "two")
+\t\t(dimension
+\t\t\t(type aligned)
+\t\t)
+\t\t(fp_poly
+\t\t\t(fill cross_hatch)
+\t\t)
+\t)
+\t(footprint "c"
+\t\t(uuid "three")
+\t\t(fp_poly
+\t\t\t(fill yes)
+\t\t)
+\t)
+\t(dimension
+\t\t(uuid "d1")
 \t)
 \t(group "outside"
 \t\t(uuid "g2")
 \t)
 )"""
-        self.assertEqual(footprints_with_groups(SimpleNamespace(get_as_string=lambda: text)), {"one"})
+        footprints = [FootprintInstance() for _ in range(3)]
+        for footprint, uid in zip(footprints, ("one", "two", "three")):
+            footprint.id.value = uid
+            footprint.reference_field.text.text.text = uid.upper()
+        self.assertEqual(read_losses(SimpleNamespace(get_as_string=lambda: text), footprints), {
+            "one": {"reference": "ONE", "kinds": ["group"]},
+            "two": {"reference": "TWO", "kinds": ["dimension", "hatch"]}})
 
 
 class Drawing(unittest.TestCase):

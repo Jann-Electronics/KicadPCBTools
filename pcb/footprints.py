@@ -18,7 +18,8 @@ from kipy.proto.common.types import KiCadObjectType
 from .items import update_items
 
 # At one tab, a footprint or any other item of the board; at two, what belongs to it.
-_FOOTPRINT_PARTS = re.compile(r'^\t(?:(\()|\t\(uuid "([^"]+)"|\t(\(group) )', re.MULTILINE)
+_FOOTPRINT_PARTS = re.compile(
+    r'^\t(?:(\()|\t\(uuid "([^"]+)"|\t\((group|dimension)\b|\t\t\(fill (?:\w+_)?(hatch)\))', re.MULTILINE)
 
 
 def _command(board, command_type):
@@ -54,18 +55,23 @@ def read_groups(board) -> list[Group]:
     return _unpack(board.client.send(command, GetItemsResponse).items, Group)
 
 
-def footprints_with_groups(board) -> set[str]:
-    """Ids of the footprints with groups inside. The API does not list those groups and loses them on an update."""
-    found = set()
-    uid, grouped = "", False
-    for item, own_uid, group in _FOOTPRINT_PARTS.findall(board.get_as_string()):
+def read_losses(board, footprints: list[FootprintInstance]) -> dict[str, dict]:
+    """What KiCad 10.0.9 would lose if a footprint is sent again: 'group', 'dimension' or 'hatch', by footprint id.
+
+    The API does not say that a footprint has them, so they are looked up in the text of the board.
+    """
+    found = {}
+    uid, kinds = "", set()
+    for item, own_uid, child, hatch in _FOOTPRINT_PARTS.findall(board.get_as_string()):
         if item:
-            uid, grouped = "", False
+            uid, kinds = "", set()
             continue
-        uid, grouped = own_uid or uid, grouped or bool(group)
-        if uid and grouped:
-            found.add(uid)
-    return found
+        uid = own_uid or uid
+        kinds.update(kind for kind in (child, hatch) if kind)
+        if uid and kinds:
+            found[uid] = kinds
+    return {fp.id.value: {"reference": fp.reference_field.text.text.text, "kinds": sorted(found[fp.id.value])}
+            for fp in footprints if fp.id.value in found}
 
 
 def update_footprints(board, footprints: list[FootprintInstance]) -> None:

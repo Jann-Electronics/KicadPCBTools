@@ -1,7 +1,4 @@
 .warn { color: var(--warn); }
-.obstacles { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
-.obstacles li { display: flex; gap: 8px; }
-.obstacles strong { min-width: 3ch; text-align: right; }
 
 .preview { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--kc-bg); }
 .canvas { position: absolute; inset: 0; touch-action: none; cursor: grab; }

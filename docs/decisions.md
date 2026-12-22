@@ -88,7 +88,7 @@ Each point below is a decision that should not be reverted without reading why i
 
 - The whole footprint is sent again. With loose pads, KiCad 10.0.9 answers OK but changes one pad per footprint and ignores the rest.
 - So the groups inside the footprint are lost, as in Detach Silkscreen. The original plugin did not lose them.
-- The API does not list those groups. The screen finds them in the text of the board, to warn before applying.
+- The API does not list those groups. The screen finds them in the text of the board, to warn before applying, along with hatched fills and dimensions.
 - Pads with a different shape per layer are not changed.
 - Rounding more adds no DRC errors. Rounding less makes the copper larger: the screen says so before applying, refills the zones and asks to run the DRC.
 
@@ -132,6 +132,9 @@ Each point below is a decision that should not be reverted without reading why i
 
 - The silkscreen is deleted by sending the footprint again without it. `DeleteItems` answers OK but leaves part of it inside the footprint.
 - Sending a footprint again loses its inner groups. The DRC result does not change.
+- It also empties hatched fills and deletes dimensions, and the API does not say that they are there. Here those components are skipped; Pad Rounding only warns. The other tools that send footprints do not check it yet.
+- Text boxes and barcodes are not copied: the API does not give the border or margins of a text box.
+- The groups go in a second commit, as in the via tools. They are optional and off at first, because a group makes it harder to edit one drawing.
 - The UUID of each copy comes from the UUID of the component. That way what was already copied is known without storing anything, and a Ctrl+Z also undoes it. Update Footprints from Library keeps the UUID of the component.
 - With a copy on the board, silkscreen that comes back from the library is only deleted: copying it again would land on top of what was edited.
 - Texts with variables, such as `${REFERENCE}`, stay in the component: on the board they would not resolve.

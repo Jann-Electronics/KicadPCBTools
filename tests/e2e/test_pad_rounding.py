@@ -74,7 +74,7 @@ class PadRounding(KiCadTestCase):
 
     def test_the_drawing_names_the_components_that_would_lose_groups(self):
         drawing = self.tool.drawing()
-        self.assertEqual(list(drawing["grouped"].values()), ["U1"])
+        self.assertEqual(list(drawing["losses"].values()), [{"reference": "U1", "kinds": ["group"]}])
         self.assertTrue(drawing["zones"])
         self.assertEqual(sorted(p["obstacle"] for p in drawing["pads"] if p["obstacle"]), ["layers", "round", "round"])
 

@@ -60,11 +60,18 @@ class BoardWriter:
         same commit, because they are not on the board yet and the group then has
         no layers.
         """
-        group = Group()
-        group.proto.name = name
-        group.proto.items.extend(_kiid(i) for i in item_ids)
+        return self.create_groups([(name, item_ids)])[0]
+
+    def create_groups(self, groups: list[tuple[str, list[str]]]) -> list[str]:
+        """Like group_items, with several groups in the same commit."""
+        messages = []
+        for name, item_ids in groups:
+            group = Group()
+            group.proto.name = name
+            group.proto.items.extend(_kiid(i) for i in item_ids)
+            messages.append(group.proto)
         with commit(self.board, f"{self.label}: group"):
-            return self._create([group.proto])[0]
+            return self._create(messages)
 
     def delete_items(self, item_ids: list[str]) -> None:
         ids = [_kiid(i) for i in item_ids]

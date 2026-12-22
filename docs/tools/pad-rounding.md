@@ -23,4 +23,4 @@ Turns rectangular pads into rounded rectangles.
 - KiCad updates the teardrops by itself.
 - Undo takes 1 Ctrl+Z, or 2 if the zones were refilled.
 - Pads with a different shape on each layer are not changed.
-- The groups inside a changed footprint are lost, because the whole footprint is written again. The window names those components first. The items stay.
+- The groups inside a changed footprint are lost, because the whole footprint is written again. The items stay. Hatched drawings inside it lose their fill and dimensions are deleted. The window names those components first.

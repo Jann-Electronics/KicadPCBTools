@@ -24,10 +24,25 @@
             The drawings stay in the same place but no longer belong to the component: if you move it, they do not
             follow.
           </p>
+          <label class="check">
+            <input type="checkbox" [checked]="group()" (change)="group.set($any($event.target).checked)" />
+            <span>Group the drawings of each component</span>
+          </label>
+          <p class="hint">A group is selected and moved as one. In KiCad, double-click it to edit one drawing.</p>
         } @else {
           <p class="hint warn">The pin 1 and polarity marks are deleted too.</p>
         }
         <p class="hint">References are not changed.</p>
+        @if (stays().length) {
+          <details>
+            <summary>What stays in the components</summary>
+            <ul class="reasons">
+              @for (row of stays(); track row.text) {
+                <li class="hint"><strong class="num">{{ row.count }}</strong> <span>{{ row.text }}</span></li>
+              }
+            </ul>
+          </details>
+        }
       </section>
 
       <app-scope-picker class="group" [scope]="scope" [total]="parts().length">
@@ -110,6 +125,9 @@
             deleted{{ keepCopy() ? ', because its copy is already on the board' : '' }}.
           }
         </p>
+        @for (warning of warnings(); track warning) {
+          <p class="hint warn">{{ warning }}</p>
+        }
       }
     </app-job-status>
     <button class="btn" type="button" [disabled]="busy()" (click)="reload()">Reload board</button>

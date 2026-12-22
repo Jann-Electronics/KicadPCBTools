@@ -38,7 +38,7 @@
           @if (other.count) {
             <details>
               <summary class="num">{{ other.count }} {{ other.count === 1 ? 'pad' : 'pads' }} can't be rounded</summary>
-              <ul class="obstacles">
+              <ul class="reasons">
                 @for (row of other.rows; track row.text) {
                   <li class="hint"><strong class="num">{{ row.count }}</strong> <span>{{ row.text }}</span></li>
                 }

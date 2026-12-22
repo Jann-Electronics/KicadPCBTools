@@ -149,6 +149,9 @@ button, input, select { font: inherit; color: inherit; }
 .check input { width: 16px; height: 16px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
 
 .hint { color: var(--muted); font-size: 13px; max-width: 60ch; }
+.reasons { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.reasons li { display: flex; gap: 8px; }
+.reasons strong { min-width: 3ch; text-align: right; }
 .error { color: var(--danger); font-size: 13px; }
 
 .group { display: grid; gap: 10px; min-width: 0; padding: 0; border: 0; }

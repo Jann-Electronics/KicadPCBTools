@@ -6,7 +6,7 @@ from kipy.proto.board.board_types_pb2 import Pad, PadStackShape, PadStackType, P
 
 from host.errors import UserError
 from pcb.commits import commit
-from pcb.footprints import add_to_selection, footprints_with_groups, read_footprints, update_footprints
+from pcb.footprints import add_to_selection, read_footprints, read_losses, update_footprints
 from pcb.geometry import nm_to_mm
 from pcb.outline import bounds_mm, read_edges, svg_path
 from pcb.pads import ROUND, draw_pad, pads_in, read_selection
@@ -145,14 +145,13 @@ class PadRoundingManager:
         return any(z.type in (ZoneType.ZT_COPPER, ZoneType.ZT_GRAPHICAL) for z in self._get_board().get_zones())
 
     def read_drawing(self) -> dict:
-        """Pads and board edge in mm, for the preview, and the components that would lose groups."""
+        """Pads and board edge in mm, for the preview, and what the components would lose."""
         board = self._get_board()
         footprints = read_footprints(board)
         edges = read_edges(board, footprints)
-        grouped = footprints_with_groups(board)
         return {
             "pads": [self._drawn(pad, fp.id.value) for fp in footprints for pad in pads_in(fp.definition.items)],
-            "grouped": {fp.id.value: fp.reference_field.text.text.text for fp in footprints if fp.id.value in grouped},
+            "losses": read_losses(board, footprints),
             "zones": self.has_zones(),
             "outline": svg_path(edges),
             "bounds": bounds_mm(edges),

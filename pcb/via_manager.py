@@ -7,7 +7,7 @@ import shapely
 from shapely.geometry import Point
 
 from .board_reader import BoardReader
-from .board_writer import BoardWriter
+from .board_writer import BoardWriter, refill_after
 from .design_rules import project_file, read_design_rules
 from .footprints import read_groups
 from .geometry import XY, mm_to_nm
@@ -133,7 +133,7 @@ class ViaManager:
         writer = BoardWriter(board, self.LABEL)
         self._write(writer, board, snapshot, plan.positions, result, replaced_group)
         if self.options.refill_zones:
-            self._refill(writer, result, progress)
+            refill_after(writer, result, progress)
         return result
 
     def _write(self, writer: BoardWriter, board, snapshot: BoardSnapshot, positions: list[XY], result,
@@ -152,17 +152,6 @@ class ViaManager:
         except WriteError as e:
             # The vias are already on the board and work without the group.
             result.group_error = str(e)
-
-    @staticmethod
-    def _refill(writer: BoardWriter, result, progress: ProgressCallback | None) -> None:
-        if progress:
-            progress("Refilling zones...", can_cancel=False)
-        try:
-            writer.refill_zones()
-            result.refilled = True
-        except Exception as e:
-            # The vias are already placed; the user can still refill with B.
-            result.refill_error = str(e) or type(e).__name__
 
     # --- groups ----------------------------------------------------------------
 

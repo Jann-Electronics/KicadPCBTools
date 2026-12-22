@@ -2,14 +2,14 @@
 from dataclasses import dataclass
 from enum import Enum
 
-from kipy.proto.board.board_types_pb2 import Pad, PadStackShape, PadStackType, PadType
+from kipy.proto.board.board_types_pb2 import Pad, PadStackShape, PadStackType, PadType, ZoneType
 
 from host.errors import UserError
 from pcb.commits import commit
-from pcb.footprints import add_to_selection, read_footprints, update_footprints
+from pcb.footprints import add_to_selection, footprints_with_groups, read_footprints, update_footprints
 from pcb.geometry import nm_to_mm
 from pcb.outline import bounds_mm, read_edges, svg_path
-from pcb.pads import draw_pad, pads_in, read_selection
+from pcb.pads import ROUND, draw_pad, pads_in, read_selection
 
 MAX_RATIO = 0.5
 # The radius is saved with 4 decimals of the short side: less than that is not a change.
@@ -38,6 +38,8 @@ class RoundingResult:
     squared: int = 0
     unchanged: int = 0
     grown: int = 0  # With corners less round than before: they have more copper.
+    refilled: bool = False
+    refill_error: str = ""
 
 
 def kind_of(pad: Pad) -> str:
@@ -47,6 +49,16 @@ def kind_of(pad: Pad) -> str:
     if stack.type != PadStackType.PST_NORMAL or not stack.copper_layers or stack.copper_layers[0].shape not in CORNERS:
         return ""
     return KINDS.get(pad.type, "")
+
+
+def obstacle_of(pad: Pad) -> str:
+    """Why a pad without kind cannot be rounded."""
+    stack = pad.pad_stack
+    if pad.type == PadType.PT_NPTH:
+        return "hole"
+    if stack.type != PadStackType.PST_NORMAL:
+        return "layers"
+    return "round" if stack.copper_layers and stack.copper_layers[0].shape in ROUND else "shape"
 
 
 def corners_of(pad: Pad) -> str:
@@ -128,18 +140,26 @@ class PadRoundingManager:
             result.rounded += 1
         return True
 
+    def has_zones(self) -> bool:
+        """Zones that a refill changes: KiCad updates the teardrops by itself."""
+        return any(z.type in (ZoneType.ZT_COPPER, ZoneType.ZT_GRAPHICAL) for z in self._get_board().get_zones())
+
     def read_drawing(self) -> dict:
-        """Pads and board edge in mm, for the preview."""
+        """Pads and board edge in mm, for the preview, and the components that would lose groups."""
         board = self._get_board()
         footprints = read_footprints(board)
         edges = read_edges(board, footprints)
+        grouped = footprints_with_groups(board)
         return {
-            "pads": [self._drawn(pad) for fp in footprints for pad in pads_in(fp.definition.items)],
+            "pads": [self._drawn(pad, fp.id.value) for fp in footprints for pad in pads_in(fp.definition.items)],
+            "grouped": {fp.id.value: fp.reference_field.text.text.text for fp in footprints if fp.id.value in grouped},
+            "zones": self.has_zones(),
             "outline": svg_path(edges),
             "bounds": bounds_mm(edges),
         }
 
     @staticmethod
-    def _drawn(pad: Pad) -> dict:
+    def _drawn(pad: Pad, component: str) -> dict:
         kind = kind_of(pad)
-        return {"id": pad.id.value, "kind": kind, "corners": corners_of(pad) if kind else "", **draw_pad(pad)}
+        return {"id": pad.id.value, "component": component, "kind": kind, "corners": corners_of(pad) if kind else "",
+                "obstacle": "" if kind else obstacle_of(pad), **draw_pad(pad)}

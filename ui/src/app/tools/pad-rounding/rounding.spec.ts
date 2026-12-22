@@ -1,7 +1,7 @@
-import { isIncluded, newRadius, Options, Pad } from './rounding';
+import { gainsCopper, isIncluded, newRadius, Options, Pad } from './rounding';
 
 const pad = (change: Partial<Pad> = {}): Pad => ({
-  id: 'p', kind: 'smd', corners: 'square', x: 0, y: 0, width: 1, height: 0.5, radius: 0, angle: 0, front: true, back: false,
+  id: 'p', component: 'u', kind: 'smd', corners: 'square', obstacle: '', x: 0, y: 0, width: 1, height: 0.5, radius: 0, angle: 0, front: true, back: false,
   ...change,
 });
 const options = (change: Partial<Options> = {}): Options => ({
@@ -24,6 +24,14 @@ describe('newRadius', () => {
 
   it('makes rounded pads square again with 0', () => {
     expect(newRadius(pad({ corners: 'round', radius: 0.125 }), options({ ratio: 0 }))).toBe(0);
+  });
+});
+
+describe('gainsCopper', () => {
+  it('is true only with less round corners', () => {
+    const round = pad({ corners: 'round', radius: 0.125 });
+    expect([0, 0.1, 0.2].map((radius) => gainsCopper(round, radius))).toEqual([true, true, false]);
+    expect(gainsCopper(pad(), 0.1)).toBe(false);
   });
 });
 

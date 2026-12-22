@@ -88,8 +88,9 @@ Each point below is a decision that should not be reverted without reading why i
 
 - The whole footprint is sent again. With loose pads, KiCad 10.0.9 answers OK but changes one pad per footprint and ignores the rest.
 - So the groups inside the footprint are lost, as in Detach Silkscreen. The original plugin did not lose them.
+- The API does not list those groups. The screen finds them in the text of the board, to warn before applying.
 - Pads with a different shape per layer are not changed.
-- Rounding more adds no DRC errors. Rounding less makes the copper larger: the screen asks to refill the zones and run the DRC.
+- Rounding more adds no DRC errors. Rounding less makes the copper larger: the screen says so before applying, refills the zones and asks to run the DRC.
 
 ## Impedance Profiles
 

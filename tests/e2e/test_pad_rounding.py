@@ -10,6 +10,7 @@ from tools.pad_rounding.tool import PadRoundingTool
 from .isolated_kicad import SHORT, KiCadTestCase, undo
 
 OPTIONS = {"ratio": 0.25, "max_radius": 0.25, "smd": True, "through": False, "rounded": False}
+NOT_REFILLED = {"refilled": False, "refill_error": ""}
 
 
 class PadRounding(KiCadTestCase):
@@ -20,6 +21,9 @@ class PadRounding(KiCadTestCase):
         self.board = self.kicad.get_board()
         self.board.clear_selection()
         self.tool = PadRoundingTool(Host(connect=lambda timeout_ms: self.kicad))
+
+    def apply(self, options, scope, refill=False) -> dict:
+        return self.tool.apply(options, scope, refill, lambda *_a, **_k: True)
 
     def saved(self) -> Counter:
         path = os.path.join(SHORT, "rounding.kicad_pcb")
@@ -32,7 +36,7 @@ class PadRounding(KiCadTestCase):
 
     def test_only_the_corners_change_and_one_undo_restores_them(self):
         before, corners = self.saved(), self.corners()
-        self.assertEqual(self.tool.apply({**OPTIONS, "through": True}, "all"), {"rounded": 6, "squared": 0, "unchanged": 0, "grown": 0})
+        self.assertEqual(self.apply({**OPTIONS, "through": True}, "all"), {"rounded": 6, "squared": 0, "unchanged": 0, "grown": 0, **NOT_REFILLED})
         after = self.saved()
         self.assertEqual(after - before, Counter({
             '(pad "1" smd roundrect': 3, '(pad "2" smd roundrect': 2, '(pad "1" thru_hole roundrect': 1,
@@ -45,14 +49,34 @@ class PadRounding(KiCadTestCase):
         self.assertEqual(self.saved()['(group "inside"'], 1)
 
     def test_changes_can_follow_one_another(self):
-        self.tool.apply(OPTIONS, "all")
+        self.apply(OPTIONS, "all")
         again = {**OPTIONS, "ratio": 0.1, "rounded": True}
-        self.assertEqual(self.tool.apply(again, "all"), {"rounded": 4, "squared": 0, "unchanged": 2, "grown": 4})
-        self.assertEqual(self.tool.apply(again, "all"), {"rounded": 0, "squared": 0, "unchanged": 6, "grown": 0})
-        self.assertEqual(self.tool.apply({**again, "ratio": 0}, "all")["squared"], 6)
+        self.assertEqual(self.apply(again, "all"), {"rounded": 4, "squared": 0, "unchanged": 2, "grown": 4, **NOT_REFILLED})
+        self.assertEqual(self.apply(again, "all"), {"rounded": 0, "squared": 0, "unchanged": 6, "grown": 0, **NOT_REFILLED})
+        self.assertEqual(self.apply({**again, "ratio": 0}, "all")["squared"], 6)
         self.assertEqual(self.corners().count("round"), 0)
         for _ in range(3):
             undo(self.kicad)
+
+    def test_the_zones_are_refilled_and_two_undos_restore_everything(self):
+        corners = self.corners()
+        q1 = next(fp for fp in read_footprints(self.board) if fp.reference_field.text.text.text == "Q1")
+        add_to_selection(self.board, [q1.id])
+        result = self.apply(OPTIONS, "selection", refill=True)
+        self.assertTrue(result["refilled"], result["refill_error"])
+        self.assertTrue(self.board.get_zones()[0].proto.filled)
+        self.assertEqual(len(self.tool.selection()), 1)
+        undo(self.kicad)
+        self.assertNotEqual(self.corners(), corners)
+        undo(self.kicad)
+        self.assertEqual(self.corners(), corners)
+        self.assertFalse(self.board.get_zones()[0].proto.filled)
+
+    def test_the_drawing_names_the_components_that_would_lose_groups(self):
+        drawing = self.tool.drawing()
+        self.assertEqual(list(drawing["grouped"].values()), ["U1"])
+        self.assertTrue(drawing["zones"])
+        self.assertEqual(sorted(p["obstacle"] for p in drawing["pads"] if p["obstacle"]), ["layers", "round", "round"])
 
     def test_selection_is_respected_and_kept(self):
         tab = next(fp for fp in read_footprints(self.board) if fp.reference_field.text.text.text == "Q1")
@@ -60,6 +84,6 @@ class PadRounding(KiCadTestCase):
         pad = pads_in(small.definition.items)[0]
         add_to_selection(self.board, [tab.id, pad.id])
         self.assertEqual(len(self.tool.selection()), 2)
-        self.assertEqual(self.tool.apply(OPTIONS, "selection")["rounded"], 2)
+        self.assertEqual(self.apply(OPTIONS, "selection")["rounded"], 2)
         self.assertCountEqual([i.value for i in read_selection(self.board)[0]], [tab.id.value, pad.id.value])
         undo(self.kicad)

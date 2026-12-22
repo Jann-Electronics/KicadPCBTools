@@ -1,16 +1,15 @@
 """Changes the open board over KiCad's IPC API. Each change is one commit, so one Ctrl+Z."""
 import time
 
-from google.protobuf.empty_pb2 import Empty
 from kipy.board_types import Group, Via
 from kipy.errors import ApiError
 from kipy.geometry import Vector2
 from kipy.proto.board import board_types_pb2
-from kipy.proto.common.commands import Ping
 from kipy.proto.common.envelope_pb2 import ApiStatusCode
 from kipy.proto.common.types import base_types_pb2
 
 from .commits import commit
+from .footprints import read_groups
 from .geometry import XY
 from .items import create_items
 
@@ -90,7 +89,7 @@ class BoardWriter:
         while time.monotonic() < deadline:
             time.sleep(poll_seconds)
             try:
-                self.board.client.send(Ping(), Empty)
+                read_groups(self.board)  # Not a Ping: KiCad answers it even while busy.
                 return
             except IOError:
                 continue  # Transport timeout while KiCad is filling.
@@ -99,3 +98,14 @@ class BoardWriter:
                     continue
                 raise
         raise TimeoutError("KiCad took too long to refill the zones.")
+
+
+def refill_after(writer: BoardWriter, result, progress=None) -> None:
+    """Sets result.refilled or result.refill_error: the change is already on the board and B still refills it."""
+    if progress:
+        progress("Refilling zones...", can_cancel=False)
+    try:
+        writer.refill_zones()
+        result.refilled = True
+    except Exception as e:
+        result.refill_error = str(e) or type(e).__name__

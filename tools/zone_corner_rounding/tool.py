@@ -2,7 +2,7 @@ from dataclasses import asdict
 
 from host.errors import UserError
 from host.tool import Tool, command, poll
-from pcb.board_writer import BoardWriter
+from pcb.board_writer import BoardWriter, refill_after
 from pcb.geometry import nm_to_mm
 
 from .manager import (
@@ -136,13 +136,7 @@ class ZoneCornerRoundingTool(Tool):
         except (ZoneChangedError, ZoneNotFoundError, ZoneLockedError) as e:
             return {"outcome": "stopped", "message": str(e), "state": self._state()}
         if result.changed and self.refill:
-            progress("Refilling zones...", can_cancel=False)
-            try:
-                BoardWriter(self.host.get_board(), "Zone Corner Rounding").refill_zones()
-                result.refilled = True
-            except Exception as e:
-                # The outline is already written; the user can still refill with B.
-                result.refill_error = str(e) or type(e).__name__
+            refill_after(BoardWriter(self.host.get_board(), "Zone Corner Rounding"), result, progress)
         summary = asdict(result)
         del summary["per_corner_status"]
         return {"outcome": "done", "result": summary, "state": self._state()}

@@ -1,0 +1,369 @@
+<app-tool-page toolId="differential-pairs" [loader]="loader">
+  <app-split>
+    <div options (input)="job.dismiss()">
+      @if (nets(); as names) {
+        <section class="group">
+          <h2>{{ title() }}</h2>
+          <p class="nets hint">{{ names[1] }}<br />{{ names[0] }}</p>
+          @if (section(); as routed) {
+            <p>{{ routed.label }} <span class="hint">{{ isGone() ? 'Deleted when you apply' : 'In KiCad' }}</span></p>
+          }
+          @if (ends(); as chosen) {
+            @for (end of chosen; track $index) {
+              @let isLast = $index === 1;
+              <div class="row wide">
+                <label [for]="'pair-end-' + $index">{{ isLast ? 'To' : 'From' }}</label>
+                <select class="select" [id]="'pair-end-' + $index" (change)="moveEnd($index, $any($event.target).value)">
+                  @for (place of placesOf($index); track place.key) {
+                    <option [value]="place.key" [selected]="place.key === end">{{ place.label }}</option>
+                  }
+                </select>
+              </div>
+            }
+            @if (wayLayers().length > 1) {
+              <div class="row">
+                <label for="pair-way-layer">Layer</label>
+                <select class="select" id="pair-way-layer" (change)="useWayLayer(+$any($event.target).value)">
+                  @for (option of wayLayers(); track option.value) {
+                    <option [value]="option.value" [selected]="option.value === preview().pair?.layer">{{ option.label }}</option>
+                  }
+                </select>
+              </div>
+            }
+          }
+          @if (current()?.trace?.fixed) {
+            <p class="hint">A suggested route. It goes as it is; delete it to draw it by hand.</p>
+          } @else if (pair() && (ends() || current())) {
+            @if (hasVias() && measures(); as sizes) {
+              <div class="sizes">
+                <span></span><span class="hint">Width</span><span class="hint">Gap</span>
+                @for (layer of sizedLayers(); track layer.id) {
+                  <span>{{ layer.name }}</span>
+                  <app-number-field class="bare" [label]="'Width on ' + layer.name" [step]="0.01" [value]="layer.width" (valueChange)="type('width', $event, layer.id)" />
+                  <app-number-field class="bare" [label]="'Gap on ' + layer.name" [step]="0.01" [value]="layer.gap" (valueChange)="type('gap', $event, layer.id)" />
+                }
+                <span></span><span class="hint">Diameter</span><span class="hint">Hole</span>
+                <span>Vias</span>
+                <app-number-field class="bare" label="Diameter of the vias" [value]="sizes.via" (valueChange)="type('via', $event)" />
+                <app-number-field class="bare" label="Hole of the vias" [value]="sizes.drill" (valueChange)="type('drill', $event)" />
+              </div>
+              @if (board()?.ground; as net) {
+                <label class="check">
+                  <input type="checkbox" [checked]="wantsGround()" (change)="setGround(checkedOf($event))" />
+                  <span>A via of {{ net }} beside each one<br /><span class="hint">For fast pairs, such as USB or Ethernet</span></span>
+                </label>
+              }
+            } @else {
+              @for (layer of sizedLayers(); track layer.id) {
+                <app-number-field label="Width" [step]="0.01" [value]="layer.width" (valueChange)="type('width', $event, layer.id)" />
+                <app-number-field label="Gap" [step]="0.01" [value]="layer.gap" (valueChange)="type('gap', $event, layer.id)" />
+              }
+            }
+            @if (isTyped()) {
+              <button class="btn small" type="button" (click)="useClass()">Use {{ classes() }}</button>
+            } @else {
+              <p class="hint">From {{ classes() }}.</p>
+            }
+          }
+          @for (text of warnings(); track text) {
+            <p class="hint">{{ text }}</p>
+          }
+          @if (ends()) {
+            <button class="btn small" type="button" (click)="leaveSuggestion()">Back to drawing</button>
+          } @else if (section(); as routed) {
+            <button class="btn small" type="button" (click)="sketch.setGone(routed.id, !isGone())">{{ isGone() ? 'Do not delete it' : 'Delete this one' }}</button>
+          } @else if (!isDrawing() && current(); as chosen) {
+            @if (sketch.isChange(chosen.trace)) {
+              <button class="btn small" type="button" (click)="sketch.giveBack(chosen.trace.id)">Keep the one in KiCad</button>
+            }
+            <button class="btn small" type="button" (click)="deletePart(chosen.trace.id, null)">Delete this one</button>
+          }
+        </section>
+
+        @if (ends()) {
+          <section class="group">
+            <h2>Suggested routes</h2>
+            <div class="ways" role="radiogroup" aria-label="Route">
+              @for (option of suggested(); track option.id) {
+                <label class="way" [class.on]="option.id === way()?.id">
+                  <input type="radio" name="pair-way" [checked]="option.id === way()?.id" (change)="pick(option.id)" />
+                  <strong>{{ option.name }}</strong>
+                  <span class="hint num">{{ option.detail }}</span>
+                </label>
+              } @empty {
+                <p class="hint">{{ updating() ? 'Looking for the route...' : 'There is none.' }}</p>
+              }
+            </div>
+            @if (way() && way()?.id !== 'apart') {
+              <p class="hint">Drag the route to change it. It keeps its gap and the clearance. A click on a point takes it away.</p>
+            }
+            @if (through().length) {
+              <button class="btn small" type="button" (click)="through.set([])">Take the points away</button>
+            }
+          </section>
+        }
+      }
+
+      @if (!ends()) {
+        <section class="group">
+          <h2>Pairs</h2>
+          @for (row of rows(); track $index) {
+            <h3>{{ row.name }}</h3>
+            @if (row.note) {
+              <p class="hint">{{ row.note }}</p>
+            }
+            <ul class="list">
+              @for (link of row.rows; track link.id) {
+                <li class="list">
+                  <button
+                    class="item"
+                    type="button"
+                    [class.on]="hovered() === link.mark"
+                    [class.chosen]="focused() === link.id || section()?.id === link.id"
+                    (click)="goTo(link)"
+                    (mouseenter)="hovered.set(link.mark)"
+                    (mouseleave)="hovered.set('')"
+                  ><span>{{ link.label }}</span><span class="state" [class.done]="link.isDone">{{ link.state }}</span></button>
+                  @if (focused() === link.id && link.link?.isOpen && !isDrawing()) {
+                    <button class="btn small" type="button" (click)="suggest(link.link!.ends)">Suggest a route</button>
+                  }
+                </li>
+              }
+            </ul>
+          } @empty {
+            <p class="hint">{{ board() ? 'The board has no pairs. Their nets end in + and -, or in P and N.' : 'Reading the board...' }}</p>
+          }
+        </section>
+        @if (total()) {
+          <section class="group">
+            @if (board()?.zones) {
+              <app-refill-choice />
+            }
+            @if (total() > 1) {
+              <button class="btn small" type="button" (click)="sketch.clear()">{{ sketch.removed().length ? 'Discard all the changes' : 'Delete everything drawn' }}</button>
+            }
+          </section>
+        }
+      }
+    </div>
+
+    <div preview class="preview" [class.drawing]="isDrawing()">
+      <div class="stage">
+        <svg
+          class="canvas"
+          role="img"
+          [attr.aria-label]="sketch.ready().length || way() ? 'The board with the new pairs' : 'The board'"
+          [attr.viewBox]="zoom.viewBox()"
+          (wheel)="zoom.wheel($event)"
+          (pointerdown)="press($event)"
+          (pointermove)="move($event)"
+          (pointerup)="release($event)"
+          (pointerleave)="leave()"
+          (pointercancel)="cancelDrag()"
+        >
+          @if (board(); as b) {
+            <g [appBoardCopper]="b.drawing" [dim]="sketch.pairs().length > 0" [focus]="side()" />
+          }
+          @for (one of routed(); track one.id) {
+            <g class="routed" [class.gone]="one.isGone" [class.over]="one.isCurrent || hovered() === one.id" [class.other]="ends() || one.isOther">
+              @for (line of one.lines; track $index) {
+                <path class="line" [class.n]="!line.net" [class.p]="line.net" [class.away]="line.away" [attr.d]="line.d" [attr.stroke-width]="line.width" />
+              }
+              @for (via of one.vias; track $index) {
+                <path class="line" [class.n]="!via.net" [class.p]="via.net" [attr.d]="via.d" [attr.stroke-width]="via.diameter" />
+                <path class="line hole" [attr.d]="via.d" [attr.stroke-width]="via.drill" />
+              }
+            </g>
+          }
+          @if (!ends()) {
+            @for (link of openLinks(); track link.id) {
+              @if (!isDrawing()) {
+                <path class="link" [class.on]="hovered() === link.keys.join() || focused() === link.id" [attr.d]="'M' + link.line[0] + 'L' + link.line[1]" />
+              }
+            }
+          }
+          @for (trace of traces(); track trace.id) {
+            <g class="trace" [class.other]="ends() || (current() && !trace.isCurrent)">
+              @for (leg of trace.legs; track $index) {
+                <g class="trace" [class.away]="leg.away">
+                  <path class="line n" [attr.d]="leg.n" [attr.stroke-width]="leg.width" />
+                  <path class="line p" [attr.d]="leg.p" [attr.stroke-width]="leg.width" />
+                </g>
+              }
+              @for (via of trace.vias; track $index) {
+                <path class="line n" [attr.d]="via[0]" [attr.stroke-width]="trace.via" />
+                <path class="line p" [attr.d]="via[1]" [attr.stroke-width]="trace.via" />
+                <path class="line hole" [attr.d]="via[0] + via[1]" [attr.stroke-width]="trace.drill" />
+              }
+              @for (ground of trace.grounds; track $index) {
+                <path class="line g" [attr.d]="ground" [attr.stroke-width]="trace.via" />
+                <path class="line hole" [attr.d]="ground" [attr.stroke-width]="trace.drill" />
+              }
+              @for (part of trace.clashes; track $index) {
+                <path class="clash" [attr.d]="part" [attr.stroke-width]="trace.width" />
+              }
+              @for (spot of trace.spots; track $index) {
+                <circle class="clash spot" [attr.cx]="spot[0]" [attr.cy]="spot[1]" [attr.r]="trace.via * 0.65" />
+              }
+            </g>
+          }
+          @if (ends()) {
+            @if (way(); as chosen) {
+              <path class="line n" [attr.d]="chosen.drawn[0]" [attr.stroke-width]="preview().pair!.width" />
+              <path class="line p" [attr.d]="chosen.drawn[1]" [attr.stroke-width]="preview().pair!.width" />
+            }
+            @for (end of endPoints(); track $index) {
+              <circle class="end" [attr.cx]="end[0]" [attr.cy]="end[1]" [attr.r]="mark()" />
+            }
+            @for (point of handles(); track $index) {
+              <circle
+                class="handle"
+                tabindex="0"
+                role="button"
+                [attr.aria-label]="'Point ' + ($index + 1) + ' of the route. Arrows move it, Delete takes it away.'"
+                [attr.cx]="point[0]"
+                [attr.cy]="point[1]"
+                [attr.r]="mark() * 0.8"
+                (keydown)="handleKey($event, $index)"
+              />
+            }
+            @if (preview().at; as at) {
+              <circle class="stuck" [attr.cx]="at[0]" [attr.cy]="at[1]" [attr.r]="mark() * 2" />
+            }
+          } @else {
+            @for (place of sketch.targets(); track place.key) {
+              @for (point of place.points; track $index) {
+                <circle class="target" [class.on]="place === sketch.over()" [attr.cx]="point[0]" [attr.cy]="point[1]" [attr.r]="mark()" />
+              }
+            }
+            @for (place of sketch.elsewhere(); track place.key) {
+              @for (point of place.points; track $index) {
+                <circle class="target away" [attr.cx]="point[0]" [attr.cy]="point[1]" [attr.r]="mark()" />
+              }
+            }
+            @for (corner of stops(); track $index) {
+              @if (corner.layer === undefined) {
+                <circle class="handle" [class.on]="$index === stop()" [attr.cx]="corner.at[0]" [attr.cy]="corner.at[1]" [attr.r]="mark() * 0.6" />
+              } @else {
+                <circle class="handle via" [class.on]="$index === stop()" [attr.cx]="corner.at[0]" [attr.cy]="corner.at[1]" [attr.r]="mark() * 0.6" />
+              }
+            }
+          }
+        </svg>
+        <div class="bar">
+          @if (!ends()) {
+            <button class="btn small icon" type="button" aria-label="Undo" title="Undo (Ctrl+Z)" [disabled]="!sketch.history.canUndo()" (click)="step('undo')">
+              <app-glyph path="M8 5L4 9l4 4M4 9h9a5.5 5.5 0 0 1 0 11H9" />
+            </button>
+            <button class="btn small icon" type="button" aria-label="Redo" title="Redo (Ctrl+Y)" [disabled]="!sketch.history.canRedo()" (click)="step('redo')">
+              <app-glyph path="M16 5l4 4-4 4M20 9h-9a5.5 5.5 0 0 0 0 11h4" />
+            </button>
+            @if (layerOptions().length > 1) {
+              @if (layerOptions().length > maxButtons) {
+                <select class="select" aria-label="Layer" (change)="chooseLayer(+$any($event.target).value)">
+                  @for (option of layerOptions(); track option.value) {
+                    <option [value]="option.value" [selected]="option.value === layerNow()">{{ option.label }}</option>
+                  }
+                </select>
+              } @else {
+                <app-segmented label="Layer" [options]="layerOptions()" [value]="layerNow()" (valueChange)="chooseLayer($event)" />
+              }
+            }
+          }
+        </div>
+        <app-zoom-controls [view]="zoom" />
+        <p class="canvas-note">
+          @if (way() || sketch.ready().length || routed().length) {
+            <span class="key" aria-hidden="true"></span> N
+            <span class="key positive" aria-hidden="true"></span> P
+          }
+          @if (updating()) {
+            <span class="updating">Updating...</span>
+          }
+        </p>
+      </div>
+      <p class="guide">
+        @if (ends()) {
+          Use this route adds it to what is drawn. Nothing is sent to KiCad yet.
+        } @else if (viaLayer()) {
+          Click to place the vias and go on in {{ viaLayer() }}.
+          @if (sketch.layers().length > 2) {
+            <kbd>V</kbd> goes to the next layer.
+          }
+          <kbd>Esc</kbd> takes the vias away.
+        } @else if (isDrawing()) {
+          Click to fix a corner{{ awayLayer() ? '' : ', or on the marked pads to end there' }}.
+          @if (awayLayer()) {
+            The other pads are on {{ awayLayer() }}: press <kbd>V</kbd> to go there.
+          } @else if (sketch.layers().length > 1) {
+            <kbd>V</kbd> changes layer with vias.
+          }
+          <kbd>/</kbd> changes how it leaves the pads. <kbd>Enter</kbd> leaves it here, <kbd>Backspace</kbd> goes back, <kbd>Esc</kbd> cancels it.
+        } @else if (isGone()) {
+          It is still in KiCad, and will be deleted when you apply. Click its pads to draw another one.
+        } @else if (section(); as routed) {
+          @if (routed.route) {
+            Drag the pair, a corner or its vias to change it.
+          }
+          <kbd>Delete</kbd> marks it to be deleted. KiCad keeps it as it is until you apply.
+        } @else if (current(); as chosen) {
+          @if (!chosen.trace.fixed) {
+            Drag the pair, a corner or its vias to change it. <kbd>/</kbd> changes how it leaves the pads.
+          }
+          @if (!chosen.trace.end) {
+            Click its last corner to go on.
+          }
+          <kbd>Delete</kbd> takes away the chosen corner, or the whole pair. Click other pads to draw the next one.
+        } @else if (allLinks().length) {
+          Click any marked pad to start drawing, or a routed pair to change it. Everything goes to KiCad together.
+        } @else if (routed().length) {
+          Click a routed pair to see its lengths, change it or delete it.
+        }
+      </p>
+    </div>
+  </app-split>
+
+  <ng-container actions>
+    @let state = job.state();
+    <app-job-status [job]="job">
+      @if (!isValid()) {
+        <p>Check the values marked in red.</p>
+      } @else if (ends()) {
+        @if (preview().problem || preview().hint; as text) {
+          <p class="warn">{{ text }}</p>
+        } @else if (way(); as chosen) {
+          @if (chosen.id === 'apart') {
+            <p class="warn">These tracks do not go as a pair: side by side they do not fit, or only with a long detour.</p>
+          } @else {
+            <p>{{ chosen.name }}, on {{ nameOfLayer(preview().pair!.layer) }}.</p>
+          }
+        } @else if (updating()) {
+          <p>Looking for the route...</p>
+        }
+      } @else {
+        @if (clashText()) {
+          <p class="warn">{{ clashText() }}</p>
+        }
+        @if (lengths()) {
+          <p class="num">{{ lengths() }}</p>
+        }
+        @if (summary()) {
+          <p class="hint">{{ summary() }}</p>
+        }
+        @if (!clashText() && !lengths() && !summary()) {
+          <p [class.warn]="preview().problem">{{ preview().problem || (board() ? '' : 'Reading the board...') }}</p>
+        }
+      }
+    </app-job-status>
+    @if (state.kind === 'running') {
+      <button class="btn" type="button" [disabled]="!state.canCancel" (click)="job.cancel()">Cancel</button>
+    } @else {
+      <button class="btn" type="button" (click)="reload()">Reload board</button>
+      @if (ends()) {
+        <button class="btn primary" type="button" [disabled]="!isValid() || !way() || updating()" (click)="useRoute()">Use this route</button>
+      } @else {
+        <button class="btn primary" type="button" [disabled]="!isValid() || !total()" (click)="place()">{{ placeLabel() }}</button>
+      }
+    }
+  </ng-container>
+</app-tool-page>

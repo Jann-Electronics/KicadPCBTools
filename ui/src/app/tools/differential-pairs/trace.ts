@@ -1,0 +1,263 @@
+import { distance, Point } from '../../core/geometry';
+import { BLOCKED, Drawing, drawPair } from './draw';
+import { Ends, middleOf, PairRules } from './pairs';
+
+/** A corner or, with a layer, a couple of vias to go on there. */
+export interface Stop {
+  at: Point;
+  layer?: number;
+  /** From the via of N to that of P, if they stay as they were on the board. */
+  across?: Point;
+}
+
+/** A pair drawn from a place, which may be left half way. The places are the keys of N and P, joined. */
+export interface Trace {
+  id: number;
+  nets: [string, string];
+  start: string;
+  layer: number;
+  stops: Stop[];
+  end: string | null;
+  /** A suggested route: it goes as it is. */
+  fixed?: { width: number; paths: [Point[], Point[]] };
+  /** How it leaves the pads. */
+  style?: Style;
+  /** The routed pair it takes the place of. */
+  replaces?: string;
+  /** Its own sizes, which it had on the board. They go before those of the pair. */
+  base?: Sizes;
+  /** Its legs as they were on the board, by what they would be drawn from. While that does not change, they stay. */
+  kept?: Record<string, [Point[], Point[]]>;
+  /** The same for what was already placed here, also up to a corner: only what comes after it is drawn again. */
+  held?: Record<string, [Point[], Point[]]>;
+  /** Whether N and P go on their own somewhere in what is held. */
+  isApart?: boolean;
+}
+
+export type Style = '' | 'diagonal' | 'straight';
+export const STYLES: Style[] = ['', 'diagonal', 'straight'];
+
+/** What was typed for a pair instead of the values of its net class. */
+export interface Sizes {
+  layers: Record<number, { width?: number; gap?: number }>;
+  via?: number;
+  drill?: number;
+  ground?: boolean;
+}
+
+/** The sizes in use. */
+export interface Measures {
+  width: (layer: number) => number;
+  gap: (layer: number) => number;
+  via: number;
+  drill: number;
+}
+
+export interface Leg {
+  layer: number;
+  width: number;
+  options: Drawing[];
+  /** What it was drawn from. */
+  source?: string;
+  /** To draw it around what is in the middle: its ends, or only one if it is left half way, and its corners. */
+  around?: { first: AroundEnd; second: AroundEnd | null; stops: Point[]; gap: number; style: Style; head?: [Point[], Point[]]; rest?: Point[] };
+  /** It stays as it was placed. */
+  isHeld?: boolean;
+}
+
+interface AroundEnd extends Pick<Ends, 'points' | 'heading'> {
+  is_pad: boolean;
+}
+
+/** What a trace is on the board. */
+export interface Shape {
+  legs: Leg[];
+  vias: Ends[];
+}
+
+const TURNS: Point[] = [[1, 0], [Math.SQRT1_2, Math.SQRT1_2], [0, 1], [-Math.SQRT1_2, Math.SQRT1_2]];
+const NO_WAY = 1000;
+/** In mm of track: what another way has to save to take the place of the one on screen. */
+const STAY = 0.5;
+const MAX_KNOWN = 4000;
+
+/** The first of the sizes that has each value wins. */
+export function measuresOf(rules: PairRules, ...sizes: (Sizes | undefined)[]): Measures {
+  const first = (read: (sizes: Sizes) => number | undefined) => sizes.map((one) => one && read(one)).find((value) => value !== undefined);
+  return {
+    width: (layer) => first(({ layers }) => layers[layer]?.width) ?? rules.width,
+    gap: (layer) => first(({ layers }) => layers[layer]?.gap) ?? rules.gap,
+    via: first(({ via }) => via) ?? rules.via,
+    drill: first(({ drill }) => drill) ?? rules.drill,
+  };
+}
+
+/** Where it goes on from the last stop. */
+export function layerOf({ layer, stops }: Pick<Trace, 'layer' | 'stops'>): number {
+  return stops.reduce((now, stop) => stop.layer ?? now, layer);
+}
+
+export function layersOf({ layer, stops }: Pick<Trace, 'layer' | 'stops'>): number[] {
+  return [...new Set([layer, ...stops.flatMap((stop) => stop.layer ?? [])])];
+}
+
+/** What was on screen before a change: the form of each leg, and from N to P in each couple of vias. */
+export interface Seen {
+  forms: (string | undefined)[];
+  turns: Point[];
+}
+
+/** The couples of vias that each change of layer can be, turned every 45 degrees unless it is as it was on the board. */
+export function couplesOf(trace: Trace, measures: Measures, rules: PairRules): Ends[][] {
+  let now = trace.layer;
+  return trace.stops.flatMap(({ at, layer, across }) => {
+    if (layer === undefined) return [];
+    const apart = viaPitch(measures, rules, [now, layer]);
+    const keep = (measures.via + Math.max(measures.width(now), measures.width(layer))) / 2 + rules.clearance;
+    now = layer;
+    return [(across && Math.hypot(...across) > apart - 1e-3 ? [coupleAt(at, across)] : couplesAt(at, apart)).map((couple) => ({ ...couple, keep }))];
+  });
+}
+
+/**
+ * The legs between vias. Each couple of vias turns to where the pair goes through it best. What was seen stays if it is almost as good.
+ * 'free' says which turns of each couple fit on the board, in the order of couplesOf.
+ */
+export function shapeOf(trace: Trace, start: Ends, end: Ends | null, measures: Measures, rules: PairRules, seen?: Seen, free: readonly (readonly boolean[])[] = []): Shape {
+  if (trace.fixed) return { legs: [{ layer: trace.layer, width: trace.fixed.width, options: [{ paths: trace.fixed.paths, cost: 0 }] }], vias: [] };
+  const parts: { layer: number; corners: Point[] }[] = [{ layer: trace.layer, corners: [] }];
+  const couples = couplesOf(trace, measures, rules);
+  for (const { at, layer } of trace.stops) {
+    if (layer === undefined) parts[parts.length - 1].corners.push(at);
+    else parts.push({ layer, corners: [] });
+  }
+  const pitches = parts.map(({ layer }) => measures.width(layer) + measures.gap(layer));
+  const nodes: (Ends | null)[][] = [[start], ...couples, [end]];
+  // The cheapest way to get to each couple, with the one it comes from.
+  let reached = [{ cost: 0, path: [0] }];
+  parts.forEach(({ corners }, i) => {
+    reached = nodes[i + 1].map((to, at) => reached
+      .map(({ cost, path }, from) => ({ cost: cost + costOf(nodes[i][from]!, corners, to, pitches[i]) - (to && isTurned(to, seen?.turns[i]) ? STAY : 0) + (free[i]?.[at] === false ? BLOCKED : 0), path: [...path, at] }))
+      .reduce((best, one) => (one.cost < best.cost ? one : best)));
+  });
+  const path = reached[0].path;
+  const forms = seen?.forms.length === parts.length ? seen.forms : [];
+  return {
+    legs: parts.map(({ layer, corners }, i) => {
+      const [from, to] = [nodes[i][path[i]]!, nodes[i + 1][path[i + 1]]];
+      const sourceTo = (count: number, points?: Point[]) => JSON.stringify([from.points, corners.slice(0, count), points, layer, measures.width(layer), measures.gap(layer)], rounded);
+      const source = sourceTo(corners.length, to?.points);
+      const kept = trace.kept?.[source];
+      const leg = { layer, width: measures.width(layer), source };
+      if (kept) return { ...leg, options: [{ paths: kept, cost: 0 }] };
+      const around = { first: endOf(from), second: to && endOf(to), stops: corners, gap: measures.gap(layer), style: trace.style ?? '' };
+      const whole = trace.held?.[source];
+      if (whole) return { ...leg, options: [{ paths: whole, cost: 0 }], around, isHeld: true };
+      const count = corners.reduce((found, _, at) => (trace.held?.[sourceTo(at + 1)] ? at + 1 : found), 0);
+      if (!count) return { ...leg, options: withFirst(draw(from, corners, to, pitches[i]), forms[i]), around };
+      const head = trace.held![sourceTo(count)];
+      const tip = tipOf({ legs: [], vias: [] }, [head])!;
+      const middle = middleOf(tip.points);
+      const rest = corners.slice(count);
+      // The pointer is still where it clicked.
+      if (!to && rest.every((at) => distance(at, middle) < pitches[i] / 2)) return { ...leg, options: [{ paths: head, cost: 0 }], around, isHeld: true };
+      const options = draw(tip, rest, to, pitches[i]).map((one): Drawing => ({ ...one, paths: [0, 1].map((net) => [...head[net], ...one.paths[net].slice(1)]) as [Point[], Point[]] }));
+      return { ...leg, options: withFirst(options, forms[i]), around: { ...around, head, rest } };
+    }),
+    vias: couples.map((couple, i) => couple[path[i + 1]]),
+  };
+}
+
+/** Without the noise of the last decimals, which would make two equal ones different. */
+const rounded = (_: string, value: unknown) => (typeof value === 'number' ? Math.round(value * 1e6) / 1e6 : value);
+/** What a leg left half way would be drawn from with those corners. */
+export function sourceOf({ source }: Leg, corners: Point[]): string {
+  const [points, , ...rest] = JSON.parse(source!);
+  return JSON.stringify([points, corners, null, ...rest.slice(1)], rounded);
+}
+
+const endOf = ({ points, heading, keep }: Ends): AroundEnd => ({ points, heading, is_pad: !heading && !keep });
+
+/** The option of that form goes first, unless another one is clearly better. */
+function withFirst(options: Drawing[], form?: string): Drawing[] {
+  const first = form && options.find((one) => one.form === form);
+  return first && first.cost <= options[0].cost + STAY ? [first, ...options.filter((one) => one !== first)] : options;
+}
+
+export const turnOf = ({ points: [n, p] }: Ends): Point => [p[0] - n[0], p[1] - n[1]];
+const isTurned = (couple: Ends, turn?: Point) => !!turn && distance(turnOf(couple), turn) < 1e-6;
+
+/** From the center of a via to the other one. Never less than the pair, which then goes straight through. */
+function viaPitch({ width, gap, via, drill }: Measures, { via_gap, clearance, hole_to_hole }: PairRules, layers: number[]): number {
+  return Math.max(via + Math.max(via_gap, clearance), drill + hole_to_hole, ...layers.map((layer) => width(layer) + gap(layer)));
+}
+
+const known = new Map<string, Drawing[]>();
+const numbers = new WeakMap<readonly boolean[], number>();
+let count = 0;
+
+function numberOf(open?: readonly boolean[]): number {
+  if (!open) return 0;
+  if (!numbers.has(open)) numbers.set(open, ++count);
+  return numbers.get(open)!;
+}
+
+function draw(start: Ends, corners: Point[], end: Ends | null, pitch: number, isVaried = true): Drawing[] {
+  // Without anything after the vias there is nothing to draw yet.
+  if (!corners.length && !end) return [];
+  const key = JSON.stringify([start.points, start.heading, start.keep, numberOf(start.open), corners, end?.points, end?.heading, end?.keep, numberOf(end?.open), pitch, isVaried]);
+  if (!known.has(key)) {
+    if (known.size > MAX_KNOWN) known.clear();
+    known.set(key, pitch > 0 ? drawPair(start, corners, end, pitch, isVaried) : []);
+  }
+  return known.get(key)!;
+}
+
+function costOf(start: Ends, corners: Point[], end: Ends | null, pitch: number): number {
+  if (!corners.length && !end) return 0;
+  return draw(start, corners, end, pitch, false)[0]?.cost ?? NO_WAY;
+}
+
+/** Two vias around a point, turned every 45 degrees, with N at each side. */
+function couplesAt(at: Point, apart: number): Ends[] {
+  return TURNS.flatMap(([dx, dy]) => [apart, -apart].map((r) => coupleAt(at, [-dx * r, -dy * r])));
+}
+
+function coupleAt([x, y]: Point, [dx, dy]: Point): Ends {
+  return { points: [[x - dx / 2, y - dy / 2], [x + dx / 2, y + dy / 2]], heading: null };
+}
+
+/** Where a trace left half way ends: its vias or the tips of its tracks. */
+export function tipOf({ vias }: Shape, paths: readonly ([Point[], Point[]] | null)[]): Ends | null {
+  const last = paths[paths.length - 1];
+  if (!last) return vias[vias.length - 1] ?? null;
+  const [a, b] = last[0].slice(-2);
+  const size = distance(a, b);
+  return { points: [last[0][last[0].length - 1], last[1][last[1].length - 1]], heading: [(b[0] - a[0]) / size, (b[1] - a[1]) / size] };
+}
+
+/** Without that stop. Vias take with them the ones that would lead to the layer it is already in; null if the trace needs them. */
+export function withoutStop(trace: Trace, index: number, endLayers: readonly number[] | null): Trace | null {
+  let now = trace.layer;
+  const stops = trace.stops.filter((_, i) => i !== index).filter(({ layer }) => {
+    if (layer === undefined) return true;
+    const changes = layer !== now;
+    now = layer;
+    return changes;
+  });
+  return endLayers && !endLayers.includes(now) ? null : { ...trace, stops };
+}
+
+/** Where a new corner goes: after how many stops. */
+export function orderIn(trace: Trace, leg: number, before: number): number {
+  let legs = 0;
+  let first = 0;
+  while (legs < leg) if (trace.stops[first++].layer !== undefined) legs++;
+  return first + before;
+}
+
+export function cornersOf(trace: Trace, leg: number): Point[] {
+  const first = orderIn(trace, leg, 0);
+  const next = trace.stops.findIndex(({ layer }, i) => i >= first && layer !== undefined);
+  return trace.stops.slice(first, next < 0 ? undefined : next).map(({ at }) => at);
+}

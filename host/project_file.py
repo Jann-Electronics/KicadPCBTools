@@ -34,7 +34,7 @@ def read_section(folder: str, section: str, check: Callable[[object], T]) -> T |
     if section in sections:
         data = sections[section]
     else:
-        path = os.path.join(folder, OLD_FILES[section])
+        path = os.path.join(folder, OLD_FILES.get(section, ""))
         if not os.path.isfile(path):
             return []
         data = _read_json(path)
@@ -60,11 +60,12 @@ def file_problem(folder: str) -> str:
 
 
 def write_sections(folder: str, sections: dict[str, object]) -> None:
-    """The other sections stay as they are."""
+    """The other sections stay as they are. None takes a section away."""
     if not os.path.isdir(folder):
         raise UserError("The folder of the project no longer exists, so nothing was saved.")
     path = os.path.join(folder, FILENAME)
-    data = {"version": VERSION, "tools": {**_read_sections(folder), **sections}}
+    data = {"version": VERSION, "tools": {
+        name: content for name, content in {**_read_sections(folder), **sections}.items() if content is not None}}
     partial = path + ".tmp"
     try:
         with open(partial, "w", encoding="utf-8") as file:

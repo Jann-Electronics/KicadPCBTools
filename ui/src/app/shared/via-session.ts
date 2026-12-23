@@ -5,7 +5,9 @@ import { Point } from '../core/geometry';
 import { boardChange, Job, Outcome } from '../core/job';
 import { boardLoader } from '../core/loader';
 import { pollWhileVisible } from '../core/poll';
+import { Refill } from '../core/refill';
 import { ZoomView } from '../core/zoom-view';
+import { BoardDrawing, SideStroke } from './board-copper';
 
 export interface ViaResult {
   placed: number;
@@ -24,7 +26,6 @@ interface ViaValues {
   drill: number;
   /** Added to the clearance of the board. */
   extraClearance: number;
-  refill: boolean;
   net: string;
 }
 
@@ -58,27 +59,6 @@ export interface ZoneRow {
   done?: boolean;
   /** Its vias would connect nothing, but they can be placed anyway. */
   oneLayer?: boolean;
-}
-
-type Side = 'front' | 'back' | 'inner' | 'through';
-
-interface Stroke {
-  width: number;
-  d: string;
-}
-
-interface SideStroke extends Stroke {
-  side: Side;
-}
-
-interface BoardDrawing {
-  outline: string;
-  bounds: number[] | null;
-  zones: { id: string; outline: string; side: Side; fill: string }[];
-  tracks: SideStroke[];
-  pads: { side: Side; d: string }[];
-  vias: Stroke[];
-  holes: Stroke[];
 }
 
 interface Plan {
@@ -134,7 +114,7 @@ export class ViaSession<T extends object> {
   readonly copper = signal(0.45);
   readonly drill = signal(0.2);
   readonly extraClearance = signal(0);
-  readonly refill = signal(true);
+  private readonly refill = inject(Refill);
   readonly net = signal('');
   readonly nets = signal<string[]>([]);
 
@@ -283,7 +263,6 @@ export class ViaSession<T extends object> {
     this.copper.set(options.copper);
     this.drill.set(options.drill);
     this.extraClearance.set(options.extraClearance);
-    this.refill.set(options.refill);
     this.own.write(options);
   }
 
@@ -297,7 +276,7 @@ export class ViaSession<T extends object> {
       copper: this.copper(),
       drill: this.drill(),
       extraClearance: this.extraClearance(),
-      refill: this.refill(),
+      refill: this.refill.mode(),
       net: this.net(),
       ...this.own.read(),
     } as ViaValues & T;

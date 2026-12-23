@@ -1,9 +1,11 @@
 from dataclasses import asdict
 
+from shapely.geometry import Polygon
+
 from host.errors import UserError
 from host.tool import Tool, command, poll
-from pcb.board_writer import BoardWriter, refill_after
 from pcb.geometry import nm_to_mm
+from pcb.refill import refill_after
 
 from .manager import (
     HatchSmoothingLossError,
@@ -30,7 +32,7 @@ class ZoneCornerRoundingTool(Tool):
     def __init__(self, host):
         super().__init__(host)
         self.manager = ZoneRoundingManager(host.get_board)
-        self.radius, self.refill = 1.0, True
+        self.radius = 1.0
         self._restore()
 
     def _restore(self) -> None:
@@ -46,13 +48,12 @@ class ZoneCornerRoundingTool(Tool):
             options.max_error_um, options.overlap_fit_percent = usual
         if type(saved.get("radius")) in (int, float) and saved["radius"] > 0:
             self.radius = saved["radius"]
-        self.refill = saved.get("refill") is not False
 
-    def _remember(self, radius: float | None, refill: bool) -> None:
-        self.radius, self.refill = radius or self.radius, refill
+    def _remember(self, radius: float | None) -> None:
+        self.radius = radius or self.radius
         options = self.manager.options
         self.host.settings.update(zoneRounding={
-            "radius": self.radius, "refill": refill,
+            "radius": self.radius,
             "maxError": options.max_error_um, "overlapFit": options.overlap_fit_percent,
         })
 
@@ -81,7 +82,6 @@ class ZoneCornerRoundingTool(Tool):
             "maxError": m.options.max_error_um,
             "overlapFit": m.options.overlap_fit_percent,
             "radius": self.radius,
-            "refill": self.refill,
         }
 
     def _sync(self, edits: dict) -> None:
@@ -116,30 +116,36 @@ class ZoneCornerRoundingTool(Tool):
         return self._state()
 
     @command
-    def apply(self, edits: dict, progress, radius: float | None, refill: bool, accept_loss: bool = False) -> dict:
+    def apply(self, edits: dict, progress, radius: float | None, refill: str, accept_loss: bool = False) -> dict:
         self._sync(edits)
-        self._remember(radius, refill)
-        return self._write(self.manager.apply, accept_loss, progress)
+        self._remember(radius)
+        return self._write(self.manager.apply, accept_loss, refill, progress)
 
     @command
-    def remove_rounding(self, edits: dict, progress, radius: float | None, refill: bool, accept_loss: bool = False) -> dict:
+    def remove_rounding(self, edits: dict, progress, radius: float | None, refill: str, accept_loss: bool = False) -> dict:
         self._sync(edits)
-        self._remember(radius, refill)
-        return self._write(self.manager.remove_rounding, accept_loss, progress)
+        self._remember(radius)
+        return self._write(self.manager.remove_rounding, accept_loss, refill, progress)
 
-    def _write(self, action, accept_loss: bool, progress) -> dict:
+    def _write(self, action, accept_loss: bool, refill: str, progress) -> dict:
         """'outcome' is 'done', 'confirm' if it must ask first or 'stopped' if nothing was written."""
+        before = self.manager.loaded_outline
         try:
             result = action(accept_loss)
         except HatchSmoothingLossError as e:
             return {"outcome": "confirm", "message": str(e), "state": self._state()}
         except (ZoneChangedError, ZoneNotFoundError, ZoneLockedError) as e:
             return {"outcome": "stopped", "message": str(e), "state": self._state()}
-        if result.changed and self.refill:
-            refill_after(BoardWriter(self.host.get_board(), "Zone Corner Rounding"), result, progress)
+        if result.changed:
+            refill_after(self.host.get_board(), result, refill, lambda: self._changes(before), progress)
         summary = asdict(result)
         del summary["per_corner_status"]
         return {"outcome": "done", "result": summary, "state": self._state()}
+
+    def _changes(self, before: list) -> list[tuple]:
+        """The zone, as it was and as it is."""
+        zone = next(z for z in self.host.get_board().get_zones() if zone_uuid(z) == self.manager.zone_uuid)
+        return [(list(zone.layers), Polygon(outline).buffer(0)) for outline in (before, read_outer_outline(zone))]
 
     @command
     def restore_rounding(self) -> dict:

@@ -1,8 +1,8 @@
 # PCB Tools
 
-Ten tools for the KiCad 10 PCB editor, in one window. Select something in KiCad, open a tool, and see the result on your board before anything is written. Every change can be undone with Ctrl+Z in KiCad.
+Eleven tools for the KiCad 10 PCB editor, in one window. Select something in KiCad, open a tool, and see the result on your board before anything is written. Every change can be undone with Ctrl+Z in KiCad.
 
-![The home page lists the ten tools](docs/images/home.png)
+![The home page lists the eleven tools](docs/images/home.png)
 
 The home page also warns when something a tool made no longer matches the board, such as a shield whose track moved.
 
@@ -25,6 +25,14 @@ Lines one or both sides of a track with vias of a net you choose, usually GND, f
 ![Route Shielding places a row of vias on each side of a track](docs/images/route-shielding.png)
 
 [More about Route Shielding](docs/tools/route-shielding.md)
+
+### Differential Pairs
+
+Draws both tracks of a differential pair at once, with the width and gap of its net class. Click a pad, click each corner, press V to change layer with vias, and click the pads at the other end: the pair snaps to them. What is too close turns red. Draw all the pairs and place them in one step. The pairs already routed are there too, to change or delete them. It also lists what is missing in each pair, and can suggest a route.
+
+![Differential Pairs with three routed pairs, one of them being changed](docs/images/differential-pairs.png)
+
+[More about Differential Pairs](docs/tools/differential-pairs.md)
 
 ### Board Rotate
 
@@ -114,4 +122,4 @@ How it is built, how to change the interface, add a tool and run the tests: [doc
 
 ## Screenshots
 
-The screenshots use the RoyalBlue54L Feather demo board that comes with KiCad, under the CERN-OHL-P-2.0 license. The Route Shielding one uses a small test board.
+The screenshots use the RoyalBlue54L Feather demo board that comes with KiCad, under the CERN-OHL-P-2.0 license. The Route Shielding and Differential Pairs ones use small test boards.

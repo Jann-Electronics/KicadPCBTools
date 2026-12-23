@@ -1,13 +1,14 @@
 import { Component, computed, input, output } from '@angular/core';
 
 import { Point } from '../core/geometry';
+import { BOARD_STYLES, BoardCopper } from './board-copper';
 import { ViaSession } from './via-session';
 import { ZoomControls } from './zoom-controls';
 
 /** The open board and where the vias would go. The discs are zero length strokes with round caps. */
 @Component({
   selector: 'app-via-preview',
-  imports: [ZoomControls],
+  imports: [BoardCopper, ZoomControls],
   template: `
     @let s = session();
     @let board = s.board();
@@ -31,21 +32,7 @@ import { ZoomControls } from './zoom-controls';
           <path class="zone" [class]="zone.side" [attr.d]="zone.fill" />
           <path class="edge blocking" [attr.d]="zone.outline" />
         }
-        <g class="copper" [class.dim]="plan.vias.length || plan.route.length">
-          @for (track of board.tracks; track $index) {
-            <path class="line" [class]="track.side" [attr.d]="track.d" [attr.stroke-width]="track.width" />
-          }
-          @for (pad of board.pads; track $index) {
-            <path class="area" [class]="pad.side" [attr.d]="pad.d" />
-          }
-          @for (via of board.vias; track $index) {
-            <path class="line via" [attr.d]="via.d" [attr.stroke-width]="via.width" />
-          }
-        </g>
-        @for (hole of board.holes; track $index) {
-          <path class="line hole" [attr.d]="hole.d" [attr.stroke-width]="hole.width" />
-        }
-        <path class="edge" [attr.d]="board.outline" />
+        <g [appBoardCopper]="board" [dim]="!!(plan.vias.length || plan.route.length)" />
         @if (plan.focus) {
           @for (zone of zones(); track zone.id) {
             <path class="edge target" [attr.d]="zone.outline" />
@@ -99,26 +86,15 @@ import { ZoomControls } from './zoom-controls';
       }
     </p>
   `,
-  styles: `
+  styles: [BOARD_STYLES, `
     :host { --new: #6dffe0; position: relative; display: block; min-width: 0; min-height: 0; overflow: hidden; background: var(--kc-bg); }
     .canvas { position: absolute; inset: 0; touch-action: none; cursor: grab; }
     .canvas:active { cursor: grabbing; }
     .canvas-note { position: absolute; bottom: 10px; left: 14px; display: flex; align-items: center; gap: 6px; pointer-events: none; }
 
-    path { --side: #7f93ab; }
-    .front { --side: var(--kc-front); }
-    .back { --side: var(--kc-back); }
-    .through { --side: #c2a14d; }
-    .line { fill: none; stroke: var(--side); stroke-linecap: round; stroke-linejoin: round; }
-    .area { fill: var(--side); fill-rule: evenodd; }
-    .copper { opacity: 0.75; }
-    .copper.dim { opacity: 0.4; }
     .zone { fill: var(--side); fill-opacity: 0.3; fill-rule: evenodd; }
     .zone.off { fill-opacity: 0.1; }
     .press { fill: transparent; pointer-events: all; cursor: pointer; }
-    .via { stroke: #8d99a6; }
-    .hole { stroke: var(--kc-bg); }
-    .edge { fill: none; stroke: var(--kc-edge); stroke-width: 1px; vector-effect: non-scaling-stroke; }
     .edge.blocking { stroke: #ffc46b; stroke-dasharray: 5 4; }
     .target { stroke: #fff; stroke-dasharray: 5 4; }
     .hovered { stroke: #ffc46b; stroke-width: 2.5px; }
@@ -135,7 +111,7 @@ import { ZoomControls } from './zoom-controls';
     .key.blocking { margin-left: 8px; border: 1px dashed #ffc46b; border-radius: 2px; }
     .failed { position: absolute; top: 14px; left: 14px; max-width: 46ch; color: #ffc46b; pointer-events: none; }
     .updating { margin-left: 8px; color: #e3ebf5; }
-  `,
+  `],
 })
 export class ViaPreview {
   readonly session = input.required<ViaSession<any>>();

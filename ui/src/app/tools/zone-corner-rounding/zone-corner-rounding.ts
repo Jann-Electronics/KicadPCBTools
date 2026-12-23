@@ -5,7 +5,9 @@ import { Point, toPath } from '../../core/geometry';
 import { Job, Outcome } from '../../core/job';
 import { boardLoader } from '../../core/loader';
 import { pollWhileVisible } from '../../core/poll';
+import { Refill } from '../../core/refill';
 import { toDrawing, ZoomView } from '../../core/zoom-view';
+import { RefillChoice } from '../../shared/refill-choice';
 import { JobStatus } from '../../shared/job-status';
 import { NumberField } from '../../shared/number-field';
 import { ToolPage } from '../../shared/tool-page';
@@ -49,7 +51,6 @@ interface State {
   overlapFit: number;
   /** Last values used. */
   radius: number;
-  refill: boolean;
 }
 
 interface Result {
@@ -79,7 +80,7 @@ const COLORS = { front: 'var(--kc-front)', back: 'var(--kc-back)', inner: '#7f93
 
 @Component({
   selector: 'app-zone-corner-rounding',
-  imports: [JobStatus, NumberField, ToolPage, ZoomControls],
+  imports: [JobStatus, NumberField, RefillChoice, ToolPage, ZoomControls],
   templateUrl: './zone-corner-rounding.html',
   styleUrl: './zone-corner-rounding.css',
 })
@@ -93,7 +94,7 @@ export class ZoneCornerRounding {
   protected readonly alreadyRounded = signal(0);
   protected readonly canRestore = signal(false);
   protected readonly globalRadius = signal(1);
-  protected readonly refill = signal(true);
+  protected readonly refill = inject(Refill);
   protected readonly color = signal(COLORS.front);
   protected readonly holes = signal<Point[][]>([]);
   protected readonly maxError = signal(5);
@@ -152,7 +153,6 @@ export class ZoneCornerRounding {
   protected readonly loader = boardLoader(async () => {
     const state = await this.bridge.call<State>(ID, 'load');
     this.globalRadius.set(state.radius);
-    this.refill.set(state.refill);
     this.adopt(state, true);
     this.markWritten(state);
     this.job.dismiss();
@@ -218,7 +218,7 @@ export class ZoneCornerRounding {
     this.confirming.set(null);
     const radius = this.globalRadius();
     const args = {
-      edits: this.edits(), radius: radius > 0 ? radius : null, refill: this.refill(), accept_loss: acceptLoss,
+      edits: this.edits(), radius: radius > 0 ? radius : null, refill: this.refill.mode(), accept_loss: acceptLoss,
     };
     void this.job.run('Writing the outline...', async (job) => {
       const { outcome, message, result, state } = await this.bridge.call<Written>(ID, command, args, job);

@@ -5,7 +5,7 @@ import { Point } from '../../core/geometry';
 import {
   addPoint, Around, Art, art, boundsOf, boundsOfAll, Boxed, boxOf, canRemovePoint, crowded, followsHeight, groupOf, isBoxed, isOutline, Item, mirrorAll, move, newId, overlap, pathOf, pointsOf, removePoint, resolve, ringsOf, rotateAll, round, Shape, Text,
 } from './design';
-import { History } from './history';
+import { History } from '../../core/history';
 import { Letters } from './letters';
 import {
   contentOf, grouped, isInk, joinedTo, keyFor, keyOf, measuredFrom, moveOver, partsOf, piecesOf, put, Scene, turnedOver, withCutsJoined, withFreshIds, withInk, without,

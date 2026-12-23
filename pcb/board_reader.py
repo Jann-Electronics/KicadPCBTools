@@ -11,10 +11,10 @@ from shapely.geometry import LineString, MultiLineString, Polygon
 from shapely.geometry.base import BaseGeometry
 
 from kipy.proto.board import board_commands_pb2, board_types_pb2
-from kipy.proto.board.board_types_pb2 import BoardLayer, ZoneType
+from kipy.proto.board.board_types_pb2 import BoardLayer, PadType, ZoneType
 from kipy.proto.common.commands import base_commands_pb2
 from kipy.proto.common.types import KiCadObjectType, PolySet
-from kipy.proto.common.types.base_types_pb2 import GraphicFillType
+from kipy.proto.common.types.base_types_pb2 import GraphicFillType, LockedState
 
 from .footprints import read_footprints, read_groups
 from .geometry import XY, areas_only, circle_points, cubic_bezier_points, flatten_arc, make_polygon, thick_path
@@ -181,11 +181,17 @@ def pad_shapes(board, pad_ids: list, layer: int) -> dict[str, BaseGeometry]:
     return {pad_id: area for pad_id, area in areas.items() if not area.is_empty}
 
 
+PAD_KINDS = {
+    PadType.PT_PTH: "Through-hole", PadType.PT_SMD: "SMD", PadType.PT_EDGE_CONNECTOR: "Edge connector", PadType.PT_NPTH: "NPTH, mechanical",
+}
+
+
 class BoardReader:
 
     def __init__(self, board):
         self.board = board
         self._net_clearance: dict[str, int] = {}
+        self._net_classes: dict[str, list[str]] = {}
         self.unknown_selection: set[str] = set()  # Selected, but not in the snapshot.
 
     def read(self, rules: DesignRules) -> BoardSnapshot:
@@ -194,8 +200,11 @@ class BoardReader:
         snapshot = BoardSnapshot(rules=rules, net_names=sorted(n.name for n in nets if n.name))
         self._net_clearance = self._read_net_clearances(nets)
         snapshot.net_clearance = dict(self._net_clearance)
+        snapshot.net_classes = self._net_classes
+        snapshot.copper_layers = sorted(layer for layer in board.get_enabled_layers() if is_copper(layer))
 
         footprints = read_footprints(board)
+        snapshot.references = {fp.id.value: fp.reference_field.text.text.text for fp in footprints}
         fp_items = footprint_items(footprints)
         for zone in [z.proto for z in board.get_zones()] + fp_items["Zone"]:
             if zone.type == ZoneType.ZT_RULE_AREA:
@@ -244,6 +253,7 @@ class BoardReader:
         if not named:
             return {}
         classes = self.board.get_netclass_for_nets(named)
+        self._net_classes = {name: nc.constituents or [nc.name] for name, nc in classes.items()}
         return {name: (nc.clearance or 0) for name, nc in classes.items()}
 
     def _clearance_of_net(self, net_name: str) -> int:
@@ -251,14 +261,17 @@ class BoardReader:
 
     @staticmethod
     def _add_keepout(snapshot: BoardSnapshot, zone) -> None:
-        """Only rule areas that forbid vias matter."""
-        if not zone.rule_area_settings.keepout_vias:
-            return
-        if not any(is_copper(layer) for layer in zone.layers):
+        """Only rule areas that forbid vias or tracks matter."""
+        rules, layers = zone.rule_area_settings, [layer for layer in zone.layers if is_copper(layer)]
+        if not layers or not (rules.keepout_vias or rules.keepout_tracks):
             return
         area = polyset_area(zone.outline)
-        if not area.is_empty:
+        if area.is_empty:
+            return
+        if rules.keepout_vias:
             snapshot.via_keepouts.append(area)
+        if rules.keepout_tracks:
+            snapshot.track_keepouts.append((area, layers))
 
     def _add_zone(self, snapshot: BoardSnapshot, zone) -> None:
         layers = sorted(layer for layer in zone.layers if is_copper(layer))
@@ -308,6 +321,10 @@ class BoardReader:
                 clearance=clearance,
                 net=proto.net.name,
                 layers=[layer for layer in proto.pad_stack.layers if is_copper(layer)],
+                id=proto.id.value,
+                owner=proto.parent.value,
+                number=proto.number,
+                kind=PAD_KINDS.get(proto.type, ""),
             ))
 
     def _pad_copper(self, pads) -> dict[str, BaseGeometry]:
@@ -336,6 +353,7 @@ class BoardReader:
                 mid=mid,
                 id=proto.id.value,
                 layer=proto.layer,
+                locked=proto.locked == LockedState.LS_LOCKED,
             ))
 
     def _add_vias(self, snapshot: BoardSnapshot, vias) -> None:
@@ -350,6 +368,7 @@ class BoardReader:
                 drill=stack.drill.diameter.x_nm,
                 net=proto.net.name,
                 clearance=self._clearance_of_net(proto.net.name),
+                locked=proto.locked == LockedState.LS_LOCKED,
             ))
 
     def _add_shapes(self, snapshot: BoardSnapshot, shapes) -> None:
@@ -362,6 +381,7 @@ class BoardReader:
                 geometry = copper_geometry(shape.shape)
                 if geometry is not None and not geometry.is_empty:
                     snapshot.copper_graphics.append(geometry)
+                    snapshot.graphic_layers.append(shape.layer)
 
     def _add_texts(self, snapshot: BoardSnapshot, texts) -> None:
         copper = [t for t in texts if is_copper(t.layer)]
@@ -376,7 +396,8 @@ class BoardReader:
                 inner.textbox.CopyFrom(t.textbox)
             cmd.text.append(inner)
         reply = self.board.client.send(cmd, base_commands_pb2.GetTextAsShapesResponse)
-        for entry in reply.text_with_shapes:
+        for text, entry in zip(copper, reply.text_with_shapes):
             parts = [g for g in (copper_geometry(s) for s in entry.shapes.shapes) if g is not None]
             if parts:
                 snapshot.copper_graphics.append(shapely.union_all(parts))
+                snapshot.graphic_layers.append(text.layer)

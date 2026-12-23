@@ -1,8 +1,10 @@
 """Rounds the corners of rectangular pads."""
 from dataclasses import dataclass
 from enum import Enum
+from math import hypot
 
 from kipy.proto.board.board_types_pb2 import Pad, PadStackShape, PadStackType, PadType, ZoneType
+from shapely.geometry import Point
 
 from host.errors import UserError
 from pcb.commits import commit
@@ -84,6 +86,7 @@ class PadRoundingManager:
     def __init__(self, get_board):
         """get_board returns the board open now; it is requested again on each operation."""
         self._get_board = get_board
+        self.changed: list[tuple] = []  # The layers and the surroundings of each pad of the last change.
 
     def apply(self, options: Options, scope: Scope) -> RoundingResult:
         if not 0 <= options.ratio <= MAX_RATIO:
@@ -93,7 +96,7 @@ class PadRoundingManager:
         board = self._get_board()
         selected, selected_pads = read_selection(board) if scope == Scope.SELECTION else ([], None)
         result = RoundingResult()
-        modified = []
+        modified, self.changed = [], []
         found = False
         for footprint in read_footprints(board):
             changed = False
@@ -105,6 +108,8 @@ class PadRoundingManager:
                 if matches(pad, options) and self._round(pad, options, result):
                     item.Pack(pad)
                     changed = True
+                    size = pad.pad_stack.copper_layers[0].size
+                    self.changed.append((list(pad.pad_stack.layers), Point(pad.position.x_nm, pad.position.y_nm).buffer(hypot(size.x_nm, size.y_nm))))
             if changed:
                 modified.append(footprint)
         if not found:

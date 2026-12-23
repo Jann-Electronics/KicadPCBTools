@@ -43,6 +43,9 @@ class FakeKiCad:
     def get_zones(self):
         return self.zones
 
+    def refill_zones(self, block):
+        pass
+
     def get_as_string(self):
         return self.text
 
@@ -173,18 +176,17 @@ class PadRounding(unittest.TestCase):
 class Refill(unittest.TestCase):
     OPTIONS = {"ratio": 0.25, "max_radius": 0.25, "smd": True, "through": False, "rounded": False}
 
-    def apply(self, zone_type, refill=True, error=None, **options):
+    def apply(self, zone_type, refill="all", error=None, **options):
         board = FakeKiCad(pad("a"))
         board.zones = [SimpleNamespace(type=zone_type)]
         tool = PadRoundingTool(SimpleNamespace(get_board=lambda: board))
-        with mock.patch("tools.pad_rounding.tool.BoardWriter") as writer:
-            writer.return_value.refill_zones.side_effect = error
+        with mock.patch("pcb.refill._wait", side_effect=error):
             result = tool.apply({**self.OPTIONS, **options}, "all", refill, lambda *_a, **_k: True)
         return result["rounded"], result["refilled"], result["refill_error"]
 
     def test_only_when_it_is_asked_and_useful(self):
         self.assertEqual(self.apply(ZoneType.ZT_COPPER), (1, True, ""))
-        self.assertEqual(self.apply(ZoneType.ZT_COPPER, refill=False), (1, False, ""))
+        self.assertEqual(self.apply(ZoneType.ZT_COPPER, refill="none"), (1, False, ""))
         self.assertEqual(self.apply(ZoneType.ZT_TEARDROP), (1, False, ""))
         self.assertEqual(self.apply(ZoneType.ZT_COPPER, smd=False), (0, False, ""))
 

@@ -7,7 +7,7 @@ VERSION = 1
 # Groups that are not on the board stay in the file: Ctrl+Z can bring them back, and a project can have more boards.
 MAX_GROUPS = 200
 # 'clearance' is only in the groups made before 'extraClearance': it was the whole clearance.
-_SHARED = {"id": str, "clearance": float, "extraClearance": float, "refill": bool}
+_SHARED = {"id": str, "clearance": float, "extraClearance": float}
 _OPTIONAL = frozenset({"clearance", "extraClearance"})
 
 

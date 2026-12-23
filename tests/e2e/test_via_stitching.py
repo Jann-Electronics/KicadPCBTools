@@ -21,7 +21,7 @@ def options(copper=0.6, drill=0.3, grid=5.0, net="GND", refill=True) -> Stitchin
     o.via.drill_diameter_mm = drill
     o.grid_mm = grid
     o.net_name = net
-    o.refill_zones = refill
+    o.refill = "all" if refill else "none"
     return o
 
 

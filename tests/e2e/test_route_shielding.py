@@ -27,7 +27,7 @@ def options(copper=0.6, drill=0.3, pitch=1.27, offset=0.5, side=Side.BOTH, net="
     o.offset_mm = offset
     o.side = side
     o.net_name = net
-    o.refill_zones = refill
+    o.refill = "all" if refill else "none"
     return o
 
 

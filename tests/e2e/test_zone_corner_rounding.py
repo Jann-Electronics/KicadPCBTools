@@ -129,7 +129,7 @@ class AgainstRealKiCad(KiCadTestCase):
         tool = ZoneCornerRoundingTool(Host(connect=lambda timeout_ms: self.kicad))
         corners = [{"enabled": True, "radius": 2}] * len(tool.load()["corners"])
         edits = {"corners": corners, "maxError": 5, "overlapFit": 100}
-        result = tool.apply(edits, lambda *_a, **_k: True, 2, True)["result"]
+        result = tool.apply(edits, lambda *_a, **_k: True, 2, "all")["result"]
         self.undo_steps += 2
         self.assertTrue(result["refilled"], result["refill_error"])
         self.assertTrue(self.zone("ZSIMPLE").proto.filled)

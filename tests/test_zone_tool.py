@@ -16,7 +16,7 @@ class Saved(dict):
     """Like Settings, without a file."""
 
 
-def apply(tool, radius=2, refill=False):
+def apply(tool, radius=2, refill="none"):
     corners = [{"enabled": True, "radius": radius}] * len(tool.manager.corners)
     return tool.apply({"corners": corners, "maxError": 5, "overlapFit": 100}, lambda *_a, **_k: True, radius, refill)
 
@@ -61,15 +61,14 @@ class FollowingTheSelection(unittest.TestCase):
 
     def test_the_last_values_come_back_and_broken_ones_do_not(self):
         first = self.tool.load()
-        self.assertEqual((first["radius"], first["maxError"], first["refill"]), (1, 1, True))
+        self.assertEqual((first["radius"], first["maxError"]), (1, 1))
         apply(self.tool)
         again = ZoneCornerRoundingTool(self.tool.host).load()
-        self.assertEqual([again[k] for k in ("radius", "maxError", "overlapFit", "refill")], [2, 5, 100, False])
+        self.assertEqual([again[k] for k in ("radius", "maxError", "overlapFit")], [2, 5, 100])
 
     def test_a_failed_refill_does_not_hide_that_the_zone_was_written(self):
-        with mock.patch("tools.zone_corner_rounding.tool.BoardWriter") as writer:
-            writer.return_value.refill_zones.side_effect = TimeoutError("busy")
-            result = apply(self.tool, refill=True)["result"]
+        with mock.patch("pcb.refill._wait", side_effect=TimeoutError("busy")):
+            result = apply(self.tool, refill="all")["result"]
         self.assertEqual((result["changed"], result["refilled"], result["refill_error"]), (True, False, "busy"))
 
     def test_the_holes_and_the_side_are_shown(self):

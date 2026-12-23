@@ -30,6 +30,14 @@ class AppTool(Tool):
     def set_panel_width(self, width: int) -> None:
         self.host.settings.update(panel=width)
 
+    @command
+    def refill(self) -> str:
+        return self.host.settings["refill"]
+
+    @command
+    def set_refill(self, mode: str) -> None:
+        self.host.settings.update(refill=mode)
+
     @poll
     def board(self) -> dict:
         """The cheap reads: requested each time the screen changes."""

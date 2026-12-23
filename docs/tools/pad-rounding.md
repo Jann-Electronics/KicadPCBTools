@@ -15,7 +15,7 @@ Turns rectangular pads into rounded rectangles.
 - **Corner size:** a percent of the shorter side. 50% gives round ends, 0% makes rounded pads square again. It is half of the roundness value in Eagle.
 - **Limit the radius of large pads:** keeps big pads, such as thermal pads, from getting a huge radius.
 - **Pads:** rectangular SMD pads, rectangular through-hole pads (usually pin 1), and pads that are already rounded. Below, a list says how many pads can't be rounded and why.
-- **Refill zones after applying:** refills every zone, as B does in KiCad. It only shows if the board has zones.
+- **Refill zones afterwards:** all of them, only those the change touches, or none. It is the same choice in every tool, and it is remembered. It only shows if the board has zones.
 
 ## Good to know
 

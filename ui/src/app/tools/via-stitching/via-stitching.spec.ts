@@ -11,7 +11,7 @@ const ANSWERS: Record<string, unknown> = {
   defaults: {
     nets: ['GND'],
     options: {
-      net: 'GND', copper: 0.5, drill: 0.3, extraClearance: 0, refill: true,
+      net: 'GND', copper: 0.5, drill: 0.3, extraClearance: 0,
       fill: 'area', edgeGap: 0.5, grid: 1, pattern: 'rectangular', skipZones: [], crossZones: [], singleZones: [],
     },
   },
@@ -52,10 +52,9 @@ describe('ViaStitching', () => {
     page.querySelector<HTMLButtonElement>('.notice button')!.click();
     await vi.waitFor(() => expect(page.querySelector('app-zone-list')).toBeTruthy());
     page.querySelector<HTMLInputElement>('app-zone-list li input')!.click();
-    [...page.querySelectorAll('label')].find((l) => l.textContent!.includes('Refill'))!.querySelector('input')!.click();
     toggle().click();
     await vi.waitFor(() => expect(page.querySelector('app-zone-list')).toBeNull());
-    expect(toggle().textContent).toContain('2 changes');
+    expect(toggle().textContent).toContain('1 change');
     expect(saved).toEqual([{ is_open: true }, { is_open: false }]);
   });
 });

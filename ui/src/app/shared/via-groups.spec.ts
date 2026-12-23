@@ -8,7 +8,7 @@ import { ViaActions } from './via-actions';
 import { ViaGroups } from './via-groups';
 import { ViaSession } from './via-session';
 
-const VALUES = { net: 'GND', copper: 0.5, drill: 0.3, clearance: 0.1, refill: true };
+const VALUES = { net: 'GND', copper: 0.5, drill: 0.3, clearance: 0.1 };
 const GROUPS = ['a', 'b'].map((id) => ({ id, name: id, net: 'GND', vias: 1, created: 0, copper: 0.5, options: { copper: 0.8 } }));
 const ANSWERS: Record<string, unknown> = {
   board: { file: 'a.kicad_pcb', project: 'a', kicad: '10' },

@@ -19,6 +19,8 @@ Each point below is a decision that should not be reverted without reading why i
 - Screens keep their values when you switch tools. They reset only when KiCad switches to another board.
 - Losing the selection never widens the scope to the whole board.
 - The previews of Zone Corner Rounding and of the via tools are computed in Python, so they match what is written.
+- Which zones are refilled is one choice for all the tools: all, only those within 2 mm of the change or their own clearance, or none. The Fabrication Exporter keeps its own, because it protects what is sent to be made.
+- The API of KiCad 10 refuses to refill some zones only. They are selected, filled with the action of KiCad for that, and the selection of the user is given back.
 - The via preview does keep the board it read, because it is recalculated on every change. Placing vias always reads it again, and drops the one that was kept.
 - If KiCad is busy, as it can be after a refill, the via preview tries again for 10 s. If it still fails, it says so and removes the drawing: the old one would hide the new vias.
 - The last options of the via tools are kept in the plugin settings, without the net or the zones, and raised to the minimums of the open board.
@@ -58,7 +60,7 @@ Each point below is a decision that should not be reverted without reading why i
 ## Rules and geometry
 
 - The board minimums come from the `.kicad_pro`, because the API does not give them. A change in Board Setup that is not saved is not seen.
-- Custom rules (`.kicad_dru`) are not evaluated.
+- Custom rules (`.kicad_dru`) are not evaluated, except the distance to holes in Differential Pairs.
 - Clearance is resolved by hand: pad, footprint and net class, with the board minimum as the floor.
 - A pad with a drill and no copper only adds the drill circle. An empty polygon has NaN bounds.
 - Rule areas without copper layers do not block vias.
@@ -76,6 +78,35 @@ Each point below is a decision that should not be reverted without reading why i
 - The options of each group are kept next to the board, to edit it later. Route Shielding also keeps the ids of the tracks: they survive a drag, but not a new route. Groups that are no longer on the board stay in the file, because Ctrl+Z can bring them back.
 - Replacing a group deletes its vias in the same commit that creates the new ones.
 - The inside of the outline of those zones blocks, not only their fill: a deleted via leaves its gap until the next refill.
+
+## Differential Pairs
+
+- The user draws the pair. The plugin only opens it at the pads, and a route is searched only when it is asked for. It never routes several pairs at once: the order matters, because one can close the way of another.
+- A drawing that breaks a clearance is shown in red and can be placed anyway, as KiCad allows. A suggested route never breaks one.
+- Everything drawn stays in the plugin until it is placed, in one commit. Placing each part to go on with the next one was slow.
+- What is drawn is kept in `pcb_tools.json` with the ids of the pads. If they are gone, it is hidden, not deleted. If those tracks were routed, changed or deleted in KiCad meanwhile, it is discarded and the plugin says so: KiCad has the last word.
+- Reload board leaves the routed pairs as they are in KiCad, and Ctrl+Z brings back what was changed or deleted here. New drawings stay, because they are nowhere else.
+- While a pair is dragged it keeps the way it opens until that one is not free, or another one is clearly shorter. This is only for when the search has no way.
+- What is drawn is searched on the board, through the corners of the user, with a cost for what looks bad at a pad: a wide triangle, a tiny piece, or turning back beside another track. The `/` key changes how it leaves the pads, as in KiCad.
+- If N and P are mixed, as in a USB-C connector, each net goes on its own track. If another drawing of the same pair closes the way, it is drawn again to leave room. Taking the best one at each move made it shake.
+- The ways out of the pads and the turns of the vias are measured on the board before they are drawn, and only the free ones are used. Drawn without knowing what is around, the pair touched a pad between its own ones although it could go past it. If the pointer is closer than where the pair can close, it is drawn past the pointer.
+- Each part between vias is drawn like a whole pair, and the two vias are one more place where it opens. They turn every 45 degrees to where the pair goes through best.
+- Vias are through vias, and they are measured on every layer. The ground vias are optional, and only go where they fit.
+- A click places what is on screen, up to where the pair fits, and only what comes after the last corner is drawn again. Kept at the pointer, a corner between two pads left no way, and what was already placed changed with each move.
+- What follows the pointer never goes more than 1.5 times the direct way, or 2 mm more if that is longer. Past that it stays as close as it gets, and the user goes around with corners: a long detour nobody asked for looked like an error.
+- A suggested route stays on one layer, and keeps away from what is on the board.
+- The pair is searched as one wide track on a grid, and a fan at each end opens it to the pads. The grid goes from 0.05 to 0.2 mm, depending on the distance.
+- What is missing is the shortest set of joints between the parts of each net that tracks and vias do not join yet. Zones do not count. If only one net misses a track, it is not a pair to route, and the list says so.
+- The points dragged by the user are stops of the same search, so the clearance is always kept. The route is not free.
+- Every route is measured again on its final tracks before it is shown. Everything drawn is measured against the board as it is when it is placed.
+- A suggestion tries one straight lane with an opening at each end first. Tracks on their own are only offered when the pair cannot go together.
+- With two routes for the pair, the one with even lengths is proposed first.
+- A pair that is already joined is not routed twice, because the old tracks would be left under the new ones. It is changed or marked to be deleted, and then its pads are free.
+- A routed pair is seen in sections, from the pads or shared vias of one end to those of the next. It stays as it is until the first change, which turns it into a drawing with the sizes it had.
+- The identity of a section comes from its tracks and vias. If anything in it changes in KiCad, it is another one, and what was going to replace or delete it is not applied.
+- Only the part between vias that is touched is drawn again. What that would lose is said before the first change, not avoided: curves and meanders are not drawn here.
+- The ground vias beside a pair are never deleted with it, because they can be of another use.
+- Of the custom rules (`.kicad_dru`), it reads the distance from holes to copper (`hole_clearance`), with conditions about types, nets, net classes and layers. With any other condition, such as an area, the rule counts as if it applied: the pair stays farther than needed, never closer. A custom rule never goes below the minimum of the board.
 
 ## Board Rotate
 
@@ -218,6 +249,11 @@ Each point below is a decision that should not be reverted without reading why i
 - A staggered grid.
 - Vias in pads, for the heat of a part. Off by default, because open holes take the solder.
 - Blind and buried vias.
+
+## Left for later in Differential Pairs
+
+- Vias in a suggested route.
+- Meanders to make the lengths equal in long pairs.
 
 ## Left for later in Route Shielding
 

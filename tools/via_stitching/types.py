@@ -23,7 +23,7 @@ class StitchingOptions:
     fill: FillKind = FillKind.AREA
     edge_gap_mm: float = 0.5      # From the edge of the zone or the board to the edge of the via.
     net_name: str = "GND"
-    refill_zones: bool = True
+    refill: str = "all"  # One of refill.MODES.
     skip_zones: frozenset[str] = frozenset()   # Zones of the net that are not filled, by id.
     cross_zones: frozenset[str] = frozenset()  # Zones of other nets the vias can go through, by id.
     single_zones: frozenset[str] = frozenset()  # Zones of the net filled even where no other layer connects, by id.

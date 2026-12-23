@@ -24,7 +24,7 @@ describe('ViaSession', () => {
       board: () => ({ file: 'a.kicad_pcb', project: 'a', kicad: '10' }),
       defaults: () => ({
         nets: ['GND'],
-        options: { net: 'GND', copper: 0.5, drill: 0.3, extraClearance: 0.1, refill: true },
+        options: { net: 'GND', copper: 0.5, drill: 0.3, extraClearance: 0.1 },
       }),
       nets: () => ['GND'],
       selection: () => [],

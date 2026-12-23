@@ -38,10 +38,7 @@
               Set selected{{ selected().size ? ' (' + selected().size + ')' : '' }}
             </button>
           </div>
-          <label class="check">
-            <input type="checkbox" [checked]="refill()" (change)="refill.set($any($event.target).checked)" />
-            Refill zones after applying
-          </label>
+          <app-refill-choice />
           <details>
             <summary>Arc precision</summary>
             <div class="group">

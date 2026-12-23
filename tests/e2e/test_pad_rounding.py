@@ -22,7 +22,7 @@ class PadRounding(KiCadTestCase):
         self.board.clear_selection()
         self.tool = PadRoundingTool(Host(connect=lambda timeout_ms: self.kicad))
 
-    def apply(self, options, scope, refill=False) -> dict:
+    def apply(self, options, scope, refill="none") -> dict:
         return self.tool.apply(options, scope, refill, lambda *_a, **_k: True)
 
     def saved(self) -> Counter:
@@ -62,7 +62,7 @@ class PadRounding(KiCadTestCase):
         corners = self.corners()
         q1 = next(fp for fp in read_footprints(self.board) if fp.reference_field.text.text.text == "Q1")
         add_to_selection(self.board, [q1.id])
-        result = self.apply(OPTIONS, "selection", refill=True)
+        result = self.apply(OPTIONS, "selection", refill="all")
         self.assertTrue(result["refilled"], result["refill_error"])
         self.assertTrue(self.board.get_zones()[0].proto.filled)
         self.assertEqual(len(self.tool.selection()), 1)

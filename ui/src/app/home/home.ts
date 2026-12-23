@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 
 import { Board, onBoard } from '../core/board';
 import { Bridge } from '../core/bridge';
+import { Refill, RefillMode } from '../core/refill';
 import { Theme, ThemeMode } from '../core/theme';
 import { TOOLS } from '../core/tools';
 import { Warnings } from '../core/warnings';
@@ -25,6 +26,7 @@ export class Home {
   protected readonly tools = TOOLS;
   protected readonly board = inject(Board);
   protected readonly warnings = inject(Warnings);
+  protected readonly refill = inject(Refill);
   protected readonly theme = inject(Theme);
   protected readonly details = signal('');
   protected readonly importing = signal(false);
@@ -43,6 +45,10 @@ export class Home {
         () => undefined,
       );
     });
+  }
+
+  protected setRefill(event: Event): void {
+    this.refill.set((event.target as HTMLSelectElement).value as RefillMode);
   }
 
   protected setTheme(event: Event): void {

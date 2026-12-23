@@ -1,15 +1,10 @@
 """Changes the open board over KiCad's IPC API. Each change is one commit, so one Ctrl+Z."""
-import time
-
 from kipy.board_types import Group, Via
-from kipy.errors import ApiError
 from kipy.geometry import Vector2
 from kipy.proto.board import board_types_pb2
-from kipy.proto.common.envelope_pb2 import ApiStatusCode
 from kipy.proto.common.types import base_types_pb2
 
 from .commits import commit
-from .footprints import read_groups
 from .geometry import XY
 from .items import create_items
 
@@ -85,34 +80,3 @@ class BoardWriter:
         items = self.board.get_items_by_id([_kiid(i) for i in item_ids])
         if items:
             self.board.add_to_selection(items)
-
-    def refill_zones(self, max_seconds: float = 600.0, poll_seconds: float = 0.25) -> None:
-        """Refills every zone, as the B key does, and waits for KiCad to finish.
-
-        KiCad answers AS_BUSY while it fills, and the fill cannot be cancelled.
-        """
-        self.board.refill_zones(block=False)
-        deadline = time.monotonic() + max_seconds
-        while time.monotonic() < deadline:
-            time.sleep(poll_seconds)
-            try:
-                read_groups(self.board)  # Not a Ping: KiCad answers it even while busy.
-                return
-            except IOError:
-                continue  # Transport timeout while KiCad is filling.
-            except ApiError as e:
-                if e.code == ApiStatusCode.AS_BUSY:
-                    continue
-                raise
-        raise TimeoutError("KiCad took too long to refill the zones.")
-
-
-def refill_after(writer: BoardWriter, result, progress=None) -> None:
-    """Sets result.refilled or result.refill_error: the change is already on the board and B still refills it."""
-    if progress:
-        progress("Refilling zones...", can_cancel=False)
-    try:
-        writer.refill_zones()
-        result.refilled = True
-    except Exception as e:
-        result.refill_error = str(e) or type(e).__name__

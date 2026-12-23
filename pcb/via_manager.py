@@ -4,15 +4,16 @@ from dataclasses import replace
 from typing import Callable
 
 import shapely
-from shapely.geometry import Point
+from shapely.geometry import MultiPoint, Point
 
 from .board_reader import BoardReader
-from .board_writer import BoardWriter, refill_after
+from .board_writer import BoardWriter
 from .design_rules import project_file, read_design_rules
 from .footprints import read_groups
 from .geometry import XY, mm_to_nm
 from .items import WriteError
 from .placement import ProgressCallback, fit_default_via_to_board
+from .refill import refill_after
 from .snapshot import BoardSnapshot
 from .types import DesignRules, ViaGroupInfo
 
@@ -132,9 +133,11 @@ class ViaManager:
 
         self._preview = None
         writer = BoardWriter(board, self.LABEL)
+        gone = set(self._current(replaced_group).via_ids) if replaced_group else set()
+        radius = mm_to_nm(self.options.via.copper_diameter_mm) / 2
         self._write(writer, board, snapshot, plan.positions, result, replaced_group)
-        if self.options.refill_zones:
-            refill_after(writer, result, progress)
+        places = [*plan.positions, *(via.position for via in snapshot.vias if via.id in gone)]
+        refill_after(board, result, self.options.refill, lambda: [(None, MultiPoint(places).buffer(radius))], progress)
         return result
 
     def _write(self, writer: BoardWriter, board, snapshot: BoardSnapshot, positions: list[XY], result,

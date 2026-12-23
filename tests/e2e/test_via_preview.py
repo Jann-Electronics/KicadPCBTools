@@ -16,7 +16,7 @@ class _Preview(KiCadTestCase):
 
     def open(self, tool_type) -> tuple:
         tool = tool_type(Host(connect=lambda timeout_ms: self.kicad))
-        options = {**tool.defaults()["options"], "net": "GND", "refill": False}
+        options = {**tool.defaults()["options"], "net": "GND", "refill": "none"}
         return tool, options
 
     def vias(self) -> set:
@@ -55,7 +55,7 @@ class Refilled(_Preview):
 
     def test_after_placing_it_shows_the_vias_and_proposes_no_more(self):
         tool, options = self.open(ViaStitchingTool)
-        options |= {"grid": 1.5, "pattern": "rectangular", "refill": True}
+        options |= {"grid": 1.5, "pattern": "rectangular", "refill": "all"}
         placed = tool.apply(options, keep_going)["placed"]
         self.assertGreater(placed, 1000)
         shown = tool.preview("GND", options, False, keep_going)

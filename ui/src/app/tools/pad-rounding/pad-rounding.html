@@ -54,10 +54,7 @@
 
       @if (hasZones()) {
         <div class="group">
-          <label class="check">
-            <input type="checkbox" [checked]="refill()" (change)="refill.set(checkedOf($event))" />
-            <span>Refill zones after applying</span>
-          </label>
+          <app-refill-choice />
         </div>
       }
     </div>

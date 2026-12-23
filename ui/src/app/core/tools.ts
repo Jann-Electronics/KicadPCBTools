@@ -5,6 +5,7 @@ import type { Finding } from './warnings';
 
 import { BoardRotateArt } from '../tools/board-rotate/board-rotate-art';
 import { DetachSilkscreenArt } from '../tools/detach-silkscreen/detach-silkscreen-art';
+import { DifferentialPairsArt } from '../tools/differential-pairs/differential-pairs-art';
 import { ProjectExporterArt } from '../tools/project-exporter/project-exporter-art';
 import { ImpedanceProfilesArt } from '../tools/impedance-profiles/impedance-profiles-art';
 import { LabelEditorArt } from '../tools/label-editor/label-editor-art';
@@ -46,6 +47,14 @@ export const TOOLS: Tool[] = [
     art: RouteShieldingArt,
     load: () => import('../tools/route-shielding/route-shielding').then((m) => m.RouteShielding),
     review: () => import('../shared/via-review').then((m) => m.reviewVias('route-shielding')),
+  },
+  {
+    id: 'differential-pairs',
+    name: 'Differential Pairs',
+    description: 'Draw both tracks of a pair at once.',
+    glyph: 'M3 5h4l4 4h2l4-4h4M3 19h4l4-4h2l4 4h4',
+    art: DifferentialPairsArt,
+    load: () => import('../tools/differential-pairs/differential-pairs').then((m) => m.DifferentialPairs),
   },
   {
     id: 'board-rotate',

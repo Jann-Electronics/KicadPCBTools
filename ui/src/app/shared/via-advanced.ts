@@ -2,12 +2,13 @@ import { Component, computed, inject, input, OnInit, signal } from '@angular/cor
 
 import { Bridge } from '../core/bridge';
 import { NumberField } from './number-field';
+import { RefillChoice } from './refill-choice';
 import { ViaSession } from './via-session';
 
 /** The options few people need. While closed, it says what is wrong and how many are not the usual ones. */
 @Component({
   selector: 'app-via-advanced',
-  imports: [NumberField],
+  imports: [NumberField, RefillChoice],
   template: `
     @let s = session();
     <button class="toggle" type="button" [attr.aria-expanded]="open()" (click)="setOpen(!open())">
@@ -31,10 +32,7 @@ import { ViaSession } from './via-session';
           This is added to it, to keep the vias farther from other nets.
           <ng-content select="[clearanceHint]" />
         </p>
-        <label class="check">
-          <input type="checkbox" [checked]="s.refill()" (change)="s.refill.set($any($event.target).checked)" />
-          Refill zones after placing
-        </label>
+        <app-refill-choice />
       </section>
       @if (s.plan().skips?.length) {
         <details>
@@ -74,8 +72,8 @@ export class ViaAdvanced implements OnInit {
   /** A wrong value is never hidden. */
   readonly open = computed(() => this.opened() || !!this.session().clearanceError());
   protected readonly allChanges = computed(() => {
-    const { refill, extraClearance } = this.session();
-    return this.changes() + (refill() ? 0 : 1) + (extraClearance() ? 1 : 0);
+    const { extraClearance } = this.session();
+    return this.changes() + (extraClearance() ? 1 : 0);
   });
 
   ngOnInit(): void {

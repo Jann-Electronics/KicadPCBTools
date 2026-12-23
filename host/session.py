@@ -60,7 +60,7 @@ class Settings:
     """Window preferences, in the folder KiCad gives each plugin."""
 
     DEFAULTS = {"theme": "kicad", "width": 1180, "height": 800, "panel": 350, "labelGrid": 0.5, "labelGrids": [],
-                "vias": {}, "viaAdvanced": [], "zoneRounding": {}, "groupSilkscreen": False, "labelDrafts": {}, "ignored": {},
+                "vias": {}, "viaAdvanced": [], "zoneRounding": {}, "groupSilkscreen": False, "labelDrafts": {}, "ignored": {}, "refill": "all",
                 "labelCut": {"pads": True, "silk": True, "loose": True, "edge": True, "clearance": 0.2}}
 
     def __init__(self, host: Host):
@@ -71,6 +71,9 @@ class Settings:
             with open(self._path, encoding="utf-8") as file:
                 saved = json.load(file)
             self._values.update({k: v for k, v in saved.items() if type(v) is type(self.DEFAULTS.get(k))})
+            # Before, each tool had its own: who turned one off does not get them refilled without asking.
+            if "refill" not in saved and any(isinstance(v, dict) and v.get("refill") is False for v in (self["zoneRounding"], *self["vias"].values())):
+                self._values["refill"] = "none"
         except (ApiError, ConnectionError, OSError, ValueError, AttributeError):
             pass  # Without saved settings the defaults are used.
 

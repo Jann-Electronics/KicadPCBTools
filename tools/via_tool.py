@@ -23,7 +23,8 @@ from .via_storage import GroupStore
 BUSY_SECONDS = 10.0
 BUSY_RETRY_SECONDS = 0.25
 # Options that belong to the board, so they are not kept for the next time.
-BOARD_OPTIONS = ("net", "skipZones", "crossZones", "singleZones", "tracks")
+# The zones to refill are chosen for all the tools, so they are not kept here either.
+BOARD_OPTIONS = ("refill", "net", "skipZones", "crossZones", "singleZones", "tracks")
 
 
 def zone_row(zone) -> dict:
@@ -140,7 +141,6 @@ class ViaTool(Tool):
             "copper": via.copper_diameter_mm,
             "drill": via.drill_diameter_mm,
             "extraClearance": self.manager.options.extra_clearance_mm,
-            "refill": self.manager.options.refill_zones,
         }
 
     def _set_via_values(self, options: dict) -> None:
@@ -149,7 +149,7 @@ class ViaTool(Tool):
         o.via.drill_diameter_mm = float(options["drill"])
         o.extra_clearance_mm = float(options["extraClearance"])
         o.net_name = options["net"]
-        o.refill_zones = bool(options["refill"])
+        o.refill = options.get("refill", "all")
 
     @command
     def nets(self) -> list[str]:

@@ -1,5 +1,5 @@
 import { Point } from '../../core/geometry';
-import { History } from './history';
+import { History } from '../../core/history';
 import { align, snap } from './snap';
 
 describe('History', () => {

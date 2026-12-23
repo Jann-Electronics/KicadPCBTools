@@ -75,6 +75,9 @@ class FakeBoard:
     def _copy(zone):
         return Zone(proto=zone.proto)
 
+    def refill_zones(self, block):
+        pass
+
     def get_zones(self):
         return [self._copy(z) for z in self.zones.values()]
 

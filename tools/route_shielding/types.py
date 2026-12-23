@@ -18,7 +18,7 @@ class ShieldingOptions:
     offset_mm: float = 0.5           # Gap from the edge of the track to the edge of the via.
     side: Side = Side.BOTH
     net_name: str = "GND"
-    refill_zones: bool = True
+    refill: str = "all"  # One of refill.MODES.
     cross_zones: frozenset[str] = frozenset()  # Zones of other nets the vias can go through, by id.
     tracks: tuple[str, ...] = ()     # Tracks to shield, by id. Empty: the ones selected in KiCad.
 

@@ -20,7 +20,7 @@ Open Advanced to choose the zones, let vias cross zones of other nets, and chang
 - **Spacing, distance to edge,** in Edge: the spacing is the most two vias are apart; each side is divided evenly. The distance goes from the edge to the copper of the via. A spot taken by a pad or a track moves a little along the edge.
 - **Check against a frequency:** warns if the vias are farther apart than a twentieth of the wavelength inside the board, a common rule. It is a maximum: closer vias also work. It never changes the value nor stops you. For digital signals, take the frequency of the edges, about 0.35 divided by the rise time.
 - **Grid and pattern,** in Area: Rectangular places vias in rows and columns. Concentric places them in circles around the center of the zone. A spot closer than half the grid to a via of the same net is skipped, so a zone that is already filled only gets more vias with a smaller grid.
-- **Refill zones after placing:** refills the zones so the vias connect.
+- **Refill zones afterwards:** for the vias to connect: all of them, only those the change touches, or none. It is the same choice in every tool, and it is remembered.
 
 ## Zones, in Advanced
 

@@ -5,7 +5,9 @@ import { ComponentScope } from '../../core/component-scope';
 import { Job, Outcome } from '../../core/job';
 import { boardLoader } from '../../core/loader';
 import { Losses, lossWarnings } from '../../core/losses';
+import { Refill } from '../../core/refill';
 import { ZoomView } from '../../core/zoom-view';
+import { RefillChoice } from '../../shared/refill-choice';
 import { JobStatus } from '../../shared/job-status';
 import { NumberField } from '../../shared/number-field';
 import { ScopePicker } from '../../shared/scope-picker';
@@ -42,7 +44,7 @@ const CLOSE_UP_MM = 30;
 
 @Component({
   selector: 'app-pad-rounding',
-  imports: [JobStatus, NumberField, ScopePicker, Segmented, Split, ToolPage, ZoomControls],
+  imports: [JobStatus, NumberField, RefillChoice, ScopePicker, Segmented, Split, ToolPage, ZoomControls],
   templateUrl: './pad-rounding.html',
   styleUrl: './pad-rounding.css',
 })
@@ -69,7 +71,7 @@ export class PadRounding {
   protected readonly smd = signal(true);
   protected readonly through = signal(false);
   protected readonly rounded = signal(false);
-  protected readonly refill = signal(true);
+  protected readonly refill = inject(Refill);
 
   protected readonly loader = boardLoader(async () => {
     await this.draw();
@@ -140,7 +142,7 @@ export class PadRounding {
   protected readonly busy = computed(() => this.job.state().kind === 'running');
 
   protected apply(): void {
-    const args = { options: this.options(), scope: this.scope.value(), refill: this.refill() };
+    const args = { options: this.options(), scope: this.scope.value(), refill: this.refill.mode() };
     void this.job.run('Updating the pads...', async (job) => {
       const result = await this.bridge.call<Result>(ID, 'apply', args, job);
       await this.draw().catch(() => undefined);

@@ -68,11 +68,12 @@
   </div>
 </nav>
 
-@if (board.info(); as info) {
-  <footer class="hint">
+<footer class="hint">
+  @if (board.info(); as info) {
     <p>Connected to KiCad {{ info.kicad }}</p>
     @if (warnings.ignored(); as count) {
       <button type="button" class="btn small" (click)="warnings.showIgnored()">Show {{ count }} ignored {{ count === 1 ? 'warning' : 'warnings' }}</button>
     }
-  </footer>
-}
+  }
+  <app-about />
+</footer>

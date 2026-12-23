@@ -34,6 +34,9 @@ def main() -> None:
     version = release["version"]
     if read_json(ROOT / "ui" / "package.json")["version"] != version:
         raise SystemExit("The version of packaging/metadata.json and ui/package.json is not the same.")
+    # The About button shows the version that was there when web/ was built.
+    if not any(f'"{version}"' in path.read_text(encoding="utf-8") for path in (ROOT / "web").glob("*.js")):
+        raise SystemExit(f"web/ was not built with version {version}. Run 'npm --prefix ui run build'.")
     if read_json(ROOT / "plugin.json")["identifier"] != metadata["identifier"]:
         raise SystemExit("The identifier of packaging/metadata.json and plugin.json is not the same.")
 

@@ -10,7 +10,8 @@
 
 header, footer { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 24px; }
 h1 { font-size: 1.9rem; }
-footer { max-width: none; }
+footer { align-items: center; max-width: none; }
+footer app-about { margin-left: auto; }
 .side { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
 .theme { display: flex; align-items: center; gap: 10px; color: var(--muted); }
 .theme .select { width: auto; color: var(--text); }

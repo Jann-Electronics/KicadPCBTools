@@ -1,6 +1,6 @@
 # Decisions and status
 
-PCB Tools joins eight earlier plugins: Via Stitching, Route Shielding, Zone Corner Rounding, Pad Rounding, Toggle References, Fabrication Exporter, SlimeKi Board Rotate and SlimeKi Project Export. Tested on 2026-12-23 with KiCad 10.0.9 on Windows 11.
+PCB Tools joins eight earlier plugins: Via Stitching, Route Shielding, Zone Corner Rounding, Pad Rounding, Toggle References, Fabrication Exporter, SlimeKi Board Rotate and SlimeKi Project Export. Tested on 2026-12-24 with KiCad 10.0.9 on Windows 11.
 
 Each point below is a decision that should not be reverted without reading why it was made.
 
@@ -14,7 +14,10 @@ Each point below is a decision that should not be reverted without reading why i
 ## Window
 
 - KiCad stays usable while the window is open. That is why every operation reads the board again and keeps nothing it read.
-- The window starts on top because it cannot be a child of KiCad, which is another process. The padlock turns that off, in every screen, and the choice is kept for all the projects.
+- The window starts on top because it cannot be a child of KiCad, which is another process. The padlock turns that off, and the choice is kept for all the projects.
+- What is common to all the tools is in one bar, on every screen, and is not repeated inside them.
+- Import from another project always goes to the home page first: a tool in use would keep what it had read and could write it over what was imported.
+- A bug is reported in the browser, with the form of the repository. GitHub does not take images from its API, and sending the report from here would need an account or a token inside the plugin.
 - Closing the window during a write waits for it to finish. Cutting it would leave a commit open in KiCad.
 - Commands go in a queue, because the connection serves one request at a time. Polls use another connection with a short timeout. What does not use KiCad has its own queue: Differential Pairs checks what is drawn while the board is read, against the one from before.
 - Screens keep their values when you switch tools. They reset only when KiCad switches to another board.

@@ -86,7 +86,6 @@ Each one says the length of both tracks, their difference, and how much of the w
 ## Options
 
 - **Width and gap:** they come from the net class. Another value can be typed for each layer. Below the minimums of the board there is a warning.
-- **Refill zones afterwards:** the zones open around the new tracks, and fill where there were others. All of them, only those the change touches, or none. It is the same choice in every tool, and it is remembered.
 
 If there is no route, the red mark shows the closest the pair gets, or the ends it cannot leave. Move what is there, choose another layer, or draw it by hand with vias.
 
@@ -96,4 +95,5 @@ If there is no route, the red mark shows the closest the pair gets, or the ends 
 - The pads already joined are not marked. Delete what joins them to draw it again.
 - It keeps the clearance of the net classes, pads and board, the distance to holes and edges, and the areas that do not allow tracks. Of the custom rules of the board (`.kicad_dru`), it reads the distance to holes. With custom rules about anything else, run the DRC after placing.
 - The board is read again when you place the pair. If something new is too close, it is not placed and you see it in red.
+- When the zones are refilled, they open around the new tracks and fill where there were others. Refill zones, in the bar at the top, says which ones.
 - Undo takes 1 Ctrl+Z, plus 1 if the zones were refilled.

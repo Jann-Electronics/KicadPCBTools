@@ -18,7 +18,7 @@ In the preview, choose whether to select segments or whole routes. A route is ev
 - **Pitch:** the distance between two vias, in a straight line. The wall turns around the corners without openings. Check against a frequency works as in [Via Stitching](via-stitching.md).
 - **Gap, track to via:** the distance from the edge of the track to the edge of the via.
 - **Extra clearance,** in Advanced: the vias always keep the clearance the board asks for. This is added to it, to keep them farther from the copper of other nets. The gap to the shielded track does not change.
-- **Copper diameter, drill diameter, refill:** as in [Via Stitching](via-stitching.md).
+- **Copper diameter, drill diameter:** as in [Via Stitching](via-stitching.md).
 - **Other nets in the way,** in Advanced: zones of other nets block the vias until marked, as in Via Stitching. The preview outlines the ones that block.
 
 ## Vias without a zone
@@ -39,4 +39,5 @@ If the route gets longer than what was shielded, the group says how many mm have
 - A spot closer than half the pitch to a via of the same net is skipped, so another pitch does not mix with the vias already placed. To change the pitch, edit the group.
 - "Why spots are skipped", in Advanced, counts every reason.
 - The last values used come back the next time the window is opened, except the net and the zones.
+- Refill zones, in the bar at the top, says which zones are refilled after placing.
 - Undo takes 2 Ctrl+Z, plus 1 if the zones were refilled.

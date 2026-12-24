@@ -14,13 +14,13 @@ Rounds the corners of a copper zone, each with its own radius.
 
 - **Arc precision:** the maximum error of the arc, since a zone outline is made of points. A larger error uses fewer points.
 - **Overlap fit:** when two arcs meet on one side, how much of the largest radius that fits is used. 90% leaves a short straight stretch between them.
-- **Refill zones afterwards:** all of them, only those the change touches, or none. It is the same choice in every tool, and it is remembered.
 
 ## Good to know
 
 - A corner whose radius does not fit is reduced and marked in Status. The same happens if the arc would cut through another side or a hole.
 - The holes of a zone are drawn, but keep their corners.
 - Zones are rounded one at a time. With several selected, the first one is loaded.
+- Refill zones, in the bar at the top, says which zones are refilled after applying.
 - Undo takes 1 Ctrl+Z, or 2 if the zones were refilled.
 - The last radius and precision come back the next time the window is opened.
 - A locked zone is refused, and hatch smoothing is asked about first, because the API loses both when it writes a zone.

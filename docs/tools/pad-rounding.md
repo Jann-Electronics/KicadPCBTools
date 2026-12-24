@@ -17,12 +17,12 @@ In the preview, a click selects one pad, and a drag selects those with their cen
 - **Corner size:** a percent of the shorter side. 50% gives round ends, 0% makes rounded pads square again. It is half of the roundness value in Eagle.
 - **Limit the radius of large pads:** keeps big pads, such as thermal pads, from getting a huge radius.
 - **Pads:** rectangular SMD pads, rectangular through-hole pads (usually pin 1), and pads that are already rounded. Below, a list says how many pads can't be rounded and why.
-- **Refill zones afterwards:** all of them, only those the change touches, or none. It is the same choice in every tool, and it is remembered. It only shows if the board has zones.
 
 ## Good to know
 
 - Rounding more adds no DRC errors. Rounding less makes the copper larger: the window says on how many pads before applying. Refill the zones and run the DRC.
 - KiCad updates the teardrops by itself.
+- Refill zones, in the bar at the top, says which zones are refilled after rounding.
 - Undo takes 1 Ctrl+Z, or 2 if the zones were refilled.
 - Pads with a different shape on each layer are not changed.
 - The groups inside a changed footprint are lost, because the whole footprint is written again. The items stay. Hatched drawings inside it lose their fill and dimensions are deleted. The window names those components first.

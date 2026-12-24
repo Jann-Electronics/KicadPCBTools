@@ -12,6 +12,7 @@ PCB Tools runs in its own process and talks to KiCad through the IPC API. The wi
 - `ui/`: the Angular source. `web/`: its build, which is what the plugin loads. It is committed because KiCad does not run npm.
 - `tests/`: Python tests, the development bridge and the end-to-end tests in `tests/e2e/`.
 - `packaging/`: the metadata and icon for KiCad's Plugin and Content Manager, and the script that builds the package.
+- `.github/`: the form to report a bug. The links of About fill its fields by their `id`.
 - `docs/`: this file, the decisions, a page per tool and the README images.
 
 The root folder has no `__init__.py`: KiCad's SWIG plugin loader would import it.
@@ -45,6 +46,8 @@ npm --prefix ui start
 
 `tests/dev_bridge.py` serves the same commands as the window on `127.0.0.1:4311`, and `ng serve` forwards `/bridge` to it. It only accepts JSON from this machine.
 
+What is common to all the tools goes in the bar at the top, `ui/src/app/shared/global-bar.ts`.
+
 Interface text is in English, in sentence case. Each component style has a budget of 4 kB.
 
 ## Add a tool
@@ -61,7 +64,7 @@ In Angular:
 
 1. Create `ui/src/app/tools/<id>/` with the screen, inside `<app-tool-page>`, and the drawing for the home page.
 2. Call the commands with `Bridge.call(id, command, arguments)`.
-3. Add the entry to `TOOLS` in `ui/src/app/core/tools.ts`, with the same `id`.
+3. Add the entry to `TOOLS` in `ui/src/app/core/tools.ts`, with the same `id`, and its name to the list in `.github/ISSUE_TEMPLATE/bug_report.yml`.
 4. If what the tool makes can stop being right when the board changes, give that entry a `review`, and the home page will say it.
 5. Build.
 

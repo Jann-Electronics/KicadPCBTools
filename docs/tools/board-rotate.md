@@ -2,7 +2,7 @@
 
 Turns the whole board so that any side is level, and turns it back later. KiCad routes at 0, 45 and 90 degrees, so a slanted side of a hexagonal or triangular board is hard to follow. Level that side, route it, and go back home.
 
-![Board Rotate previews the board turned 30 degrees around its center](../images/board-rotate.png)
+![Board Rotate previews the board turned 30 degrees around a component](../images/board-rotate.png)
 
 ## How to use it
 

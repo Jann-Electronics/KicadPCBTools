@@ -4,14 +4,15 @@ Eleven tools for the KiCad 10 PCB editor, in one window. Select something in KiC
 
 ![The home page lists the eleven tools](docs/images/home.png)
 
-The home page also has what is common to all the tools:
+The bar at the top is the same on every screen, with what is common to all the tools:
 
-- **Warnings:** what a tool made and no longer matches the board, such as a shield whose track moved. Ignore hides one until it changes.
-- **Refill zones:** what happens to the zones after a tool changes the copper: all of them are refilled, only those the change touches, or none.
-- **Import from another project:** brings its export settings, impedance profiles, silkscreen templates and saved views.
+- **Import from another project:** brings its export settings, impedance profiles, silkscreen templates and saved views. It opens on the home page.
+- **Refill zones:** what happens to the zones after a tool changes the copper: all of them are refilled, only those the change touches, or none. It is remembered.
 - **Theme:** light, dark, or the same as KiCad.
-- **Padlock:** keeps the window on top of the others, or lets them cover it. It is at the top right of every tool too, and it is remembered.
-- **About:** the version of the plugin and the website of Jann Electronics.
+- **About:** the version of the plugin, the website of Jann Electronics, the source code and Report a bug.
+- **Padlock:** closed, the window stays on top of the others. Open, they can cover it. It is remembered.
+
+The home page also lists the warnings: what a tool made and no longer matches the board, such as a shield whose track moved. Ignore hides one until it changes.
 
 PCB Tools talks to KiCad through its IPC API, so it runs next to the editor: you can keep working in KiCad while the window is open.
 
@@ -45,7 +46,7 @@ Draws both tracks of a differential pair at once, with the width and gap of its 
 
 Turns the whole board so any side is level, then turns it back. It is meant for boards with hexagonal, triangular or other odd outlines, so you can route at 0 and 45 degrees along a slanted side. You choose the turning point, save named views, and the board always returns to the same place.
 
-![Board Rotate previews the board turned 30 degrees around its center](docs/images/board-rotate.png)
+![Board Rotate previews the board turned 30 degrees around a component](docs/images/board-rotate.png)
 
 [More about Board Rotate](docs/tools/board-rotate.md)
 
@@ -117,7 +118,21 @@ You can also download the ZIP from [Releases](https://github.com/Jann-Electronic
 
 ## Status
 
-Version 1.1.0. Tested with KiCad 10.0.9 on Windows 11. It has not been tested on Linux or macOS yet.
+Version 1.2.0. Tested with KiCad 10.0.9 on Windows 11. It has not been tested on Linux or macOS yet.
+
+New since 1.1.0:
+
+- Differential Pairs, a new tool.
+- Label Editor is now Silkscreen Art: it imports SVG files, has ellipses, curves and ready shapes, and cuts the drawing around pads and silkscreen.
+- The bar at the top, with the padlock, a single choice of which zones are refilled, and Import from another project.
+- Warnings about what no longer matches the board.
+- Pads, components and tracks can be selected in the previews, and Board Rotate turns around the pad or component you click.
+- Via Stitching places a row along the edge and lets you choose the zones. In both via tools a placed group can be edited, and the spacing can be checked against a frequency.
+- All the tools keep their data in one file, `pcb_tools.json`. What earlier versions saved is still read.
+
+## Report a bug
+
+Press About, then Report a bug: it opens a form on GitHub with the versions filled in. You need a GitHub account, and the report is public, so check that the screenshots show nothing private.
 
 ## Development
 
@@ -129,4 +144,4 @@ How it is built, how to change the interface, add a tool and run the tests: [doc
 
 ## Screenshots
 
-The screenshots use the RoyalBlue54L Feather demo board that comes with KiCad, under the CERN-OHL-P-2.0 license. The Route Shielding and Differential Pairs ones use small test boards.
+The screenshots use the RoyalBlue54L Feather demo board that comes with KiCad, under the CERN-OHL-P-2.0 license. The Impedance Profiles one uses the CM5 MINIMA demo board, and the Route Shielding, Differential Pairs and Silkscreen Art ones use small test boards.

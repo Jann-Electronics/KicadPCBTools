@@ -30,9 +30,9 @@ Choose the columns, rename them, group the BOM rows by the field you choose, and
 - The BOM and the Pick and Place come from the open board. The other files are made by `kicad-cli` from the saved files, so the screen warns when the board has unsaved changes and offers to save it first.
 - The schematic cannot be checked for unsaved changes: the screen only warns when it is open.
 - Each file replaces the previous one only when it was made without errors. If one output fails, the others go on.
-- Gerbers, ODB++ and the DRC refill the zones first, without changing your board. On very large boards it takes longer and can be turned off. The other files use the saved fill and warn if a zone has none.
+- Gerbers, ODB++ and the DRC refill the zones first, without changing your board. On very large boards it takes longer and can be turned off in each output: it is not the Refill zones of the bar at the top, which is for the board. The other files use the saved fill and warn if a zone has none.
 - Gerbers without ZIP do not delete the files that were in the folder: if some are not from this export, the result names them.
 - The 3D model names the 3D models it did not find. The 3D views cannot tell.
 - If the board is turned with Board Rotate, the screen warns: the files would come out turned.
 - What the other tools find wrong on the board is listed at the top, with a link to each one. It does not stop the export.
-- Everything is kept in `pcb_tools.json` next to the project. To use the configuration of another project, press Import from another project on the home page.
+- Everything is kept in `pcb_tools.json` next to the project. To use the configuration of another project, press Import from another project in the bar at the top.

@@ -10,7 +10,7 @@ Fills copper zones with stitching vias of one net, usually GND.
 2. Set the via size, the grid and the pattern. The preview shows the new vias and the ones already on the board, and the bottom line says how many will be placed and how many spots were skipped.
 3. Press Place vias.
 
-Open Advanced to choose the zones, let vias cross zones of other nets, and change the pattern, the extra clearance or the refill. While it is closed, a line says if a zone gets no vias, and the button counts the advanced options that are not the usual ones, except the refill: they still apply.
+Open Advanced to choose the zones, let vias cross zones of other nets, and change the pattern or the extra clearance. While it is closed, a line says if a zone gets no vias, and the button counts the advanced options that are not the usual ones: they still apply.
 
 ## Options
 
@@ -20,7 +20,6 @@ Open Advanced to choose the zones, let vias cross zones of other nets, and chang
 - **Spacing, distance to edge,** in Edge: the spacing is the most two vias are apart; each side is divided evenly. The distance goes from the edge to the copper of the via. A spot taken by a pad or a track moves a little along the edge.
 - **Check against a frequency:** warns if the vias are farther apart than a twentieth of the wavelength inside the board, a common rule. It is a maximum: closer vias also work. It never changes the value nor stops you. For digital signals, take the frequency of the edges, about 0.35 divided by the rise time.
 - **Grid and pattern,** in Area: Rectangular places vias in rows and columns. Concentric places them in circles around the center of the zone. A spot closer than half the grid to a via of the same net is skipped, so a zone that is already filled only gets more vias with a smaller grid.
-- **Refill zones afterwards:** for the vias to connect: all of them, only those the change touches, or none. It is the same choice in every tool, and it is remembered.
 
 ## Zones, in Advanced
 
@@ -51,6 +50,7 @@ The options of each group are kept in `pcb_tools.json`, next to the board. A gro
 
 ## Good to know
 
+- The vias connect to the zones when these are refilled. Refill zones, in the bar at the top, says which ones are refilled after placing.
 - Edge does not follow the cutouts inside the board.
 - Zones that overlap share one grid. In a small or narrow area the rectangular grid moves up to half a step to fit more vias.
 - Vias always go through the whole board: blind and buried vias are not made.

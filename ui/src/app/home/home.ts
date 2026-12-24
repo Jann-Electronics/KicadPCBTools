@@ -1,5 +1,5 @@
 import { NgComponentOutlet } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { Board, onBoard } from '../core/board';
@@ -31,6 +31,8 @@ export class Home {
   protected readonly importing = inject(ImportPanel);
 
   constructor() {
+    // Left open, its button would be disabled in the tools.
+    inject(DestroyRef).onDestroy(() => this.importing.close());
     const bridge = inject(Bridge);
     onBoard(() => {
       this.details.set('');

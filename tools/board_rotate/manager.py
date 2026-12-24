@@ -21,7 +21,7 @@ from host.errors import UserError
 from pcb.board_reader import EDGE_CUTS, edge_geometry, footprint_items
 from pcb.commits import commit
 from pcb.geometry import board_area, mm_to_nm, nm_to_mm
-from pcb.items import update_items
+from pcb.items import new_command, update_items
 from pcb.outline import bounds_mm, svg_path
 from pcb.pads import draw_pad, pads_in
 from pcb.scene import track_paths
@@ -187,8 +187,7 @@ def _folder_of(board) -> str:
 
 
 def _read(board, kind) -> list:
-    command = GetItems()
-    command.header.document.CopyFrom(board.document)
+    command = new_command(board, GetItems)
     command.types.append(kind)
     messages = []
     for item in board.client.send(command, GetItemsResponse).items:

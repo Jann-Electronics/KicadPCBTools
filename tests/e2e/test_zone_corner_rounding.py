@@ -31,6 +31,11 @@ def corners_of(x, y, side=25):
     return [(p[0] * MM_TO_NM, p[1] * MM_TO_NM) for p in ((x, y), (x + side, y), (x + side, y + side), (x, y + side))]
 
 
+def set_all_radii(manager, radius_mm):
+    for corner in manager.corners:
+        corner.radius_mm = radius_mm
+
+
 class AgainstRealKiCad(KiCadTestCase):
     SCRIPT = "zones"
     BOARD = "zones"
@@ -90,7 +95,7 @@ class AgainstRealKiCad(KiCadTestCase):
 
     def round_all(self, manager, radius=2):
         manager.enable_all(True)
-        manager.set_all_radii(radius)
+        set_all_radii(manager, radius)
         return self.apply(manager)
 
     def header(self, text, name):
@@ -113,7 +118,9 @@ class AgainstRealKiCad(KiCadTestCase):
 
     def test_written_points_read_back_identical(self):
         manager = self.manager_for("ZSIMPLE")
-        expected, _ = (manager.enable_all(True), manager.set_all_radii(2), manager.compute_modified_outline())[2]
+        manager.enable_all(True)
+        set_all_radii(manager, 2)
+        expected, _ = manager.compute_modified_outline()
         self.apply(manager)
         self.assertEqual(read_outer_outline(self.zone("ZSIMPLE")), expected)
 
@@ -197,7 +204,7 @@ class AgainstRealKiCad(KiCadTestCase):
     def test_locked_zone_is_refused_and_keeps_its_lock(self):
         manager = self.manager_for("ZLOCKED")
         manager.enable_all(True)
-        manager.set_all_radii(2)
+        set_all_radii(manager, 2)
         with self.assertRaises(ZoneLockedError):
             manager.apply()
         self.assertEqual(self.saved(), self.original)
@@ -206,7 +213,7 @@ class AgainstRealKiCad(KiCadTestCase):
     def test_hatch_smoothing_needs_to_be_accepted(self):
         manager = self.manager_for("ZHATCH")
         manager.enable_all(True)
-        manager.set_all_radii(2)
+        set_all_radii(manager, 2)
         with self.assertRaises(HatchSmoothingLossError):
             manager.apply()
         self.assertEqual(self.saved(), self.original)
@@ -239,7 +246,7 @@ class AgainstRealKiCad(KiCadTestCase):
         self.board.remove_items([self.zone("ZSIMPLE")])
         self.undo_steps += 1
         manager.enable_all(True)
-        manager.set_all_radii(2)
+        set_all_radii(manager, 2)
         with self.assertRaises(ZoneNotFoundError):
             manager.apply()
 

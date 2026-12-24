@@ -1,31 +1,43 @@
 from dataclasses import asdict
 from typing import List
 
-from host.errors import UserError
-from host.project_file import read_section
 from tools.project_exporter.managers.project_manager import ProjectManager
+from tools.project_exporter.managers.table_manager import TableManager
 from tools.project_exporter.models.components import MOUNTING_SMD, Component
 from tools.project_exporter.models.configs import (
-    CONFIG_VERSION, COORDINATE_UNITS, OUTPUT_FORMATS, PNP_SECTION, ROTATION_FORMATS,
-    OriginConfig, Output, Placement,
+    CONFIG_VERSION, COORDINATE_UNITS, PNP_SECTION, ROTATION_FORMATS,
+    OriginConfig, Placement,
 )
 from tools.project_exporter.models.field_item import FieldItem
 from tools.project_exporter.models.origin import Coordinates, ORIGIN_DRILL, ORIGIN_GRID, ORIGINS_VALUES
 from tools.project_exporter.models.table_data import TableData
 from tools.project_exporter.utils.config_io import ConfigValidator
 from tools.project_exporter.utils.errors import ExportError
-from tools.project_exporter.utils.output_path import build_output_file
-from tools.project_exporter.utils.table_data_exporter import export_table
 from tools.project_exporter.utils.text import format_number, natural_key
 
 MM_PER_INCH = 25.4
+# By their name in the UI: where each one is kept and, if its value is an index, the list it points to.
+OPTIONS = {
+    "include_top_components": ("_placement", "include_top", None),
+    "include_bottom_components": ("_placement", "include_bottom", None),
+    "smd_only": ("_placement", "smd_only", None),
+    "exclude_dnp": ("_placement", "exclude_dnp", None),
+    "coordinate_units": ("_placement", "coordinate_units", COORDINATE_UNITS),
+    "rotation_format": ("_placement", "rotation_format", ROTATION_FORMATS),
+    "selected_origin": ("_origin", "selected", ORIGINS_VALUES),
+    "invert_x": ("_origin", "invert_x", None),
+    "invert_y": ("_origin", "invert_y", None),
+}
 
 
-class PickAndPlaceManager:
+class PickAndPlaceManager(TableManager):
     """Manager for Pick & Place data processing"""
 
+    SECTION = PNP_SECTION
+    SUFFIX = "PNP"
+
     def __init__(self, project: ProjectManager):
-        self._project = project
+        super().__init__(project)
 
         self._parameters: List[FieldItem] = [
             FieldItem(index=0, parameter="Reference", show=True, rename=""),
@@ -38,22 +50,10 @@ class PickAndPlaceManager:
 
         self._placement = Placement()
         self._origin = OriginConfig()
-        self._output = Output(format=0, name=self.default_output_name(), path="")
 
         self._total_count = 0
 
-        self._table_data = TableData(headers=self._headers(), components=[])
-
-        # Errors when loading the configuration saved in the project (shown by the UI)
-        self.load_errors: list[str] = []
-
-        # Whether the project had something saved.
-        self.loaded = False
-        try:
-            self.loaded = bool(read_section(project.get_project_path(), PNP_SECTION, self.import_data))
-        except UserError as e:
-            self.load_errors.append(str(e))
-
+        self._load()
         self._update_table_data()
 
     def set_project(self, project: ProjectManager) -> None:
@@ -67,48 +67,15 @@ class PickAndPlaceManager:
     # ---------------------------------------------------------------------------- #
     #                                    Config                                    #
     # ---------------------------------------------------------------------------- #
-    def get_include_top_components(self) -> bool:
-        return self._placement.include_top
+    def get_options(self) -> dict[str, bool | int]:
+        return {name: getattr(getattr(self, group), field) for name, (group, field, _) in OPTIONS.items()}
 
-    def set_include_top_components(self, include: bool):
-        self._placement.include_top = include
-        self._update_table_data()
-
-    def get_include_bottom_components(self) -> bool:
-        return self._placement.include_bottom
-
-    def set_include_bottom_components(self, include: bool):
-        self._placement.include_bottom = include
-        self._update_table_data()
-
-    def get_smd_only(self) -> bool:
-        return self._placement.smd_only
-
-    def set_smd_only(self, smd_only: bool):
-        self._placement.smd_only = smd_only
-        self._update_table_data()
-
-    def get_exclude_dnp(self) -> bool:
-        return self._placement.exclude_dnp
-
-    def set_exclude_dnp(self, exclude: bool):
-        self._placement.exclude_dnp = exclude
-        self._update_table_data()
-
-    def get_coordinate_units(self) -> int:
-        return self._placement.coordinate_units
-
-    def set_coordinate_units(self, units: int):
-        if 0 <= units < len(COORDINATE_UNITS):
-            self._placement.coordinate_units = units
-            self._update_table_data()
-
-    def get_rotation_format(self) -> int:
-        return self._placement.rotation_format
-
-    def set_rotation_format(self, rotation_format: int):
-        if 0 <= rotation_format < len(ROTATION_FORMATS):
-            self._placement.rotation_format = rotation_format
+    def set_option(self, name: str, value: bool | int):
+        if name not in OPTIONS:
+            raise ValueError(f"Unknown option: {name}")
+        group, field, choices = OPTIONS[name]
+        if choices is None or 0 <= value < len(choices):
+            setattr(getattr(self, group), field, value)
             self._update_table_data()
 
     # ---------------------------------------------------------------------------- #
@@ -177,38 +144,12 @@ class PickAndPlaceManager:
 
         self._table_data = TableData(headers=self._headers(), components=rows)
 
-    def get_table_data(self) -> TableData:
-        """Gets the current preview table data"""
-        return self._table_data
-
     def modify_rename_from_preview_table(self, column: int, rename: str):
         """Rename the given column from the preview header"""
         if not 0 <= column < len(self._parameters):
             return
         self._parameters[column].rename = rename
         self._update_table_data()
-
-    # ---------------------------------------------------------------------------- #
-    #                                 Output format                                #
-    # ---------------------------------------------------------------------------- #
-    def set_output_format(self, file_format: int):
-        if 0 <= file_format < len(OUTPUT_FORMATS):
-            self._output.format = file_format
-
-    def get_output_format(self) -> int:
-        return self._output.format
-
-    def set_output_name(self, name: str):
-        self._output.name = name
-
-    def get_output_name(self) -> str:
-        return self._output.name
-
-    def set_output_path(self, path: str):
-        self._output.path = path
-
-    def get_output_path(self) -> str:
-        return self._output.path
 
     # ---------------------------------------------------------------------------- #
     #                                    Origins                                   #
@@ -229,28 +170,6 @@ class PickAndPlaceManager:
     def get_origins_list(self) -> List[str]:
         return ORIGINS_VALUES
 
-    def get_selected_origin(self) -> int:
-        return self._origin.selected
-
-    def set_selected_origin(self, index: int):
-        if 0 <= index < len(ORIGINS_VALUES):
-            self._origin.selected = index
-            self._update_table_data()
-
-    def get_invert_x(self) -> bool:
-        return self._origin.invert_x
-
-    def set_invert_x(self, invert: bool):
-        self._origin.invert_x = invert
-        self._update_table_data()
-
-    def get_invert_y(self) -> bool:
-        return self._origin.invert_y
-
-    def set_invert_y(self, invert: bool):
-        self._origin.invert_y = invert
-        self._update_table_data()
-
     # ---------------------------------------------------------------------------- #
     #                                   Counters                                   #
     # ---------------------------------------------------------------------------- #
@@ -261,10 +180,6 @@ class PickAndPlaceManager:
     # ---------------------------------------------------------------------------- #
     #                                Utility methods                               #
     # ---------------------------------------------------------------------------- #
-    def default_output_name(self) -> str:
-        name = self._project.get_project_name()
-        return f"{name}-PNP" if name else "PNP"
-
     def export_data(self) -> dict:
         """What is kept in the project. The format, the name and the folder are in the list of outputs."""
         return {
@@ -328,8 +243,4 @@ class PickAndPlaceManager:
         if not self._table_data.components:
             raise ExportError("No components match the current filters.")
 
-        file_format = OUTPUT_FORMATS[self._output.format]
-        file_path = build_output_file(
-            self._project, self._output.path, self._output.name, self.default_output_name(), file_format
-        )
-        return export_table(file_path, self._table_data, file_format)
+        return self._write_table()

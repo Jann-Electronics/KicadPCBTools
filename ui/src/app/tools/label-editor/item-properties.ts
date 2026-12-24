@@ -1,5 +1,6 @@
 import { Component, inject } from '@angular/core';
 
+import { checkedOf, valueOf } from '../../core/events';
 import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
 import { FINE_LINE_MM, FINE_TEXT_MM, isFine } from './checks';
@@ -18,6 +19,8 @@ import { kindOf } from './pieces';
   `,
 })
 export class ItemProperties {
+  protected readonly checkedOf = checkedOf;
+  protected readonly valueOf = valueOf;
   protected readonly editor = inject(Editor);
   protected readonly isFine = isFine;
   protected readonly hatchOf = hatchOf;
@@ -77,13 +80,5 @@ export class ItemProperties {
 
   protected isMissing(font: string): boolean {
     return !!font && !this.editor.fonts().some((f) => f.toLowerCase() === font.toLowerCase());
-  }
-
-  protected valueOf(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLSelectElement).value;
-  }
-
-  protected checkedOf(event: Event): boolean {
-    return (event.target as HTMLInputElement).checked;
   }
 }

@@ -3,6 +3,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { amongBoxes, BoardPicker } from '../../core/board-picker';
 import { Bridge } from '../../core/bridge';
 import { ComponentScope } from '../../core/component-scope';
+import { checkedOf } from '../../core/events';
 import { Job, Outcome } from '../../core/job';
 import { boardLoader } from '../../core/loader';
 import { Losses, lossWarnings } from '../../core/losses';
@@ -50,6 +51,7 @@ const CLOSE_UP_MM = 30;
   styleUrl: './pad-rounding.css',
 })
 export class PadRounding {
+  protected readonly checkedOf = checkedOf;
   protected readonly sides: Option<Side>[] = [
     { value: 'front', label: 'Front' },
     { value: 'back', label: 'Back' },
@@ -158,10 +160,6 @@ export class PadRounding {
       await this.draw();
       return null;
     });
-  }
-
-  protected checkedOf(event: Event): boolean {
-    return (event.target as HTMLInputElement).checked;
   }
 
   private refresh(): void {

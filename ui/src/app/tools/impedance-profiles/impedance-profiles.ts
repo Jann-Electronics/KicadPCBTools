@@ -1,6 +1,7 @@
 import { Component, computed, DestroyRef, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 
 import { Bridge, messageOf } from '../../core/bridge';
+import { checkedOf, valueOf } from '../../core/events';
 import { Job } from '../../core/job';
 import { boardLoader } from '../../core/loader';
 import { pollWhileVisible } from '../../core/poll';
@@ -76,6 +77,8 @@ const SAVE_DELAY_MS = 300;
   styleUrl: './impedance-profiles.css',
 })
 export class ImpedanceProfiles {
+  protected readonly checkedOf = checkedOf;
+  protected readonly valueOf = valueOf;
   private readonly bridge = inject(Bridge);
   private readonly solver = new FieldSolver();
   protected readonly job = new Job(this.bridge);
@@ -608,14 +611,6 @@ export class ImpedanceProfiles {
         tone: stuck ? 'warn' : 'ok',
       };
     });
-  }
-
-  protected valueOf(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLSelectElement).value;
-  }
-
-  protected checkedOf(event: Event): boolean {
-    return (event.target as HTMLInputElement).checked;
   }
 
   protected sectionLabel({ profile, layer, cut }: Case): string {

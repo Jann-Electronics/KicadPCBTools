@@ -16,7 +16,7 @@ from pcb.board_reader import TRACK_TYPES, BoardReader
 from pcb.commits import commit
 from pcb.custom_rules import CustomRules, read_custom_rules
 from pcb.geometry import mm_to_nm, nm_to_mm
-from pcb.items import create_items, delete_items
+from pcb.items import create_items, delete_items, new_command
 from pcb.pads import pads_in
 from pcb.refill import refill_after
 from pcb.snapshot import BoardSnapshot
@@ -127,8 +127,7 @@ def _read(board) -> tuple[BoardSnapshot, CustomRules]:
 
 def read_selected(board) -> set[str]:
     """The ids of the selected pads, vias and tracks. A component counts as all its pads."""
-    command = GetSelection()
-    command.header.document.CopyFrom(board.document)
+    command = new_command(board, GetSelection)
     command.types.extend(SELECTABLE)
     ids = set()
     for item in board.client.send(command, SelectionResponse).items:

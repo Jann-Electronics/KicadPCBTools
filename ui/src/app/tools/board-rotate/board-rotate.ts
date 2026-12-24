@@ -1,6 +1,7 @@
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 
 import { Bridge, messageOf } from '../../core/bridge';
+import { valueOf } from '../../core/events';
 import { Job } from '../../core/job';
 import { boardLoader } from '../../core/loader';
 import { ZoomView } from '../../core/zoom-view';
@@ -23,6 +24,7 @@ const ID = 'board-rotate';
   styleUrl: './board-rotate.css',
 })
 export class BoardRotate {
+  protected readonly valueOf = valueOf;
   protected readonly facings: Option<Facing>[] = [
     { value: 'top', label: 'Top' },
     { value: 'right', label: 'Right' },
@@ -121,10 +123,6 @@ export class BoardRotate {
     if (kind === 'component' || kind === 'pad') return this.picking.set(kind);
     this.picking.set('');
     this.turnAround(this.targets().find((t) => t.id === kind)!);
-  }
-
-  protected valueOf(event: Event): string {
-    return (event.target as HTMLSelectElement).value;
   }
 
   protected coordinate(value: number): number {

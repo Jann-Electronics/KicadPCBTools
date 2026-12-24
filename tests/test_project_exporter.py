@@ -110,18 +110,18 @@ class PickAndPlaceTests(ManagerTestCase):
     def test_origins_are_not_swapped(self):
         pnp = PickAndPlaceManager(self.project)
 
-        pnp.set_selected_origin(ORIGIN_GRID)          # (50, 50)
+        pnp.set_option("selected_origin", ORIGIN_GRID)          # (50, 50)
         r1 = self.pnp_rows(pnp)["R1"]                 # at (110, 90); Y up
         self.assertEqual((r1[2], r1[3]), ("60.00000", "-40.00000"))
 
-        pnp.set_selected_origin(ORIGIN_DRILL)         # (100, 100)
+        pnp.set_option("selected_origin", ORIGIN_DRILL)         # (100, 100)
         r1 = self.pnp_rows(pnp)["R1"]
         self.assertEqual((r1[2], r1[3]), ("10.00000", "10.00000"))
 
     def test_default_is_drill_origin_with_y_up(self):
         pnp = PickAndPlaceManager(self.project)
-        self.assertEqual(pnp.get_selected_origin(), ORIGIN_DRILL)
-        self.assertFalse(pnp.get_invert_y())
+        self.assertEqual(pnp.get_options()["selected_origin"], ORIGIN_DRILL)
+        self.assertFalse(pnp.get_options()["invert_y"])
 
     def test_uses_exclude_from_position_files_not_bom(self):
         rows = self.pnp_rows(PickAndPlaceManager(self.project))
@@ -132,26 +132,26 @@ class PickAndPlaceTests(ManagerTestCase):
     def test_smd_only_and_side(self):
         pnp = PickAndPlaceManager(self.project)
         self.assertEqual(self.pnp_rows(pnp)["C1"][5], "Bottom")
-        pnp.set_smd_only(True)
+        pnp.set_option("smd_only", True)
         self.assertNotIn("J1", self.pnp_rows(pnp))
 
     def test_warns_when_the_gerbers_have_another_origin(self):
         pnp = PickAndPlaceManager(self.project)
         self.assertEqual(pnp.get_notes(gerbers_from_drill=True), [])
         self.assertIn("page corner", pnp.get_notes(gerbers_from_drill=False)[0])
-        pnp.set_selected_origin(ORIGIN_GRID)
+        pnp.set_option("selected_origin", ORIGIN_GRID)
         self.assertIn("drill/place", pnp.get_notes(gerbers_from_drill=True)[0])
 
     def test_the_total_ignores_the_filters(self):
         pnp = PickAndPlaceManager(self.project)
-        pnp.set_include_top_components(False)
+        pnp.set_option("include_top_components", False)
         self.assertEqual(pnp.get_total_components_count(), 10)
         self.assertEqual(len(pnp.get_table_data().components), 1)
 
     def test_rows_in_natural_order_and_no_negative_zero(self):
         pnp = PickAndPlaceManager(self.project)
-        pnp.set_invert_x(True)
-        pnp.set_invert_y(True)
+        pnp.set_option("invert_x", True)
+        pnp.set_option("invert_y", True)
         rows = pnp.get_table_data().components
         refs = [r[0] for r in rows]
         self.assertLess(refs.index("R2"), refs.index("R10"))
@@ -171,8 +171,8 @@ class PickAndPlaceTests(ManagerTestCase):
 
         r1 = self.pnp_rows(pnp)["R1"]
         self.assertEqual((r1[2], r1[3]), ("10.00000", "-10.00000"))  # what the previous version gave
-        self.assertEqual(pnp.get_selected_origin(), ORIGIN_DRILL)
-        self.assertTrue(pnp.get_invert_y())
+        self.assertEqual(pnp.get_options()["selected_origin"], ORIGIN_DRILL)
+        self.assertTrue(pnp.get_options()["invert_y"])
         self.assertEqual(pnp.get_table_data().headers[0], "Designator")
 
     def test_invalid_config_is_rejected_without_changes(self):
@@ -192,8 +192,8 @@ class PickAndPlaceTests(ManagerTestCase):
 
     def test_roundtrip_and_autoload(self):
         pnp = PickAndPlaceManager(self.project)
-        pnp.set_selected_origin(ORIGIN_GRID)
-        pnp.set_coordinate_units(1)
+        pnp.set_option("selected_origin", ORIGIN_GRID)
+        pnp.set_option("coordinate_units", 1)
         pnp.modify_rename_from_preview_table(0, "Designator")
         write_sections(self.tmp, {PNP_SECTION: pnp.export_data()})
 
@@ -203,14 +203,14 @@ class PickAndPlaceTests(ManagerTestCase):
 
     def test_set_project_keeps_configuration(self):
         pnp = PickAndPlaceManager(self.project)
-        pnp.set_selected_origin(ORIGIN_GRID)
+        pnp.set_option("selected_origin", ORIGIN_GRID)
         pnp.modify_rename_from_preview_table(0, "Designator")
 
         moved = make_snapshot(self.tmp)
         moved.components["uuid-0"].position.x = 111.0
         pnp.set_project(ProjectManager(moved))
 
-        self.assertEqual(pnp.get_selected_origin(), ORIGIN_GRID)
+        self.assertEqual(pnp.get_options()["selected_origin"], ORIGIN_GRID)
         self.assertEqual(pnp.get_table_data().headers[0], "Designator")
         self.assertEqual(self.pnp_rows(pnp)["R1"][2], "61.00000")
 

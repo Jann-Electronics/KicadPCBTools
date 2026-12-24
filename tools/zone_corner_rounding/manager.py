@@ -162,10 +162,6 @@ class ZoneRoundingManager:
                 self.detected_rounded += 1
             self.corners.append(corner)
 
-    def set_all_radii(self, radius_mm: float) -> None:
-        for c in self.corners:
-            c.radius_mm = radius_mm
-
     def enable_all(self, enabled: bool) -> None:
         for c in self.corners:
             c.enabled = enabled

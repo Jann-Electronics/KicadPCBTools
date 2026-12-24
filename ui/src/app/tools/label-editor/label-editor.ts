@@ -5,6 +5,7 @@ import { filter } from 'rxjs';
 
 import { Board } from '../../core/board';
 import { Bridge, messageOf } from '../../core/bridge';
+import { valueOf } from '../../core/events';
 import { Point } from '../../core/geometry';
 import { Job } from '../../core/job';
 import { boardLoader } from '../../core/loader';
@@ -72,6 +73,7 @@ const IMPORTED_MM = 10;
   styleUrl: './label-editor.css',
 })
 export class LabelEditor {
+  protected readonly valueOf = valueOf;
   private readonly bridge = inject(Bridge);
   private readonly kicad = inject(Board);
   private readonly element: HTMLElement = inject(ElementRef).nativeElement;
@@ -458,10 +460,6 @@ export class LabelEditor {
 
   protected setSpace(clearance: number): void {
     if (clearance >= 0.05 && clearance <= 5) this.editor.setCut({ clearance });
-  }
-
-  protected valueOf(event: Event): string {
-    return (event.target as HTMLInputElement).value;
   }
 
   protected blur(event: Event): void {

@@ -24,10 +24,6 @@ from .utils.output_path import join_folder
 from .utils.variable_resolver import resolve_variables, variable_values
 
 TABLE_SECTIONS = {BOM: BOM_SECTION, PNP: PNP_SECTION}
-PNP_OPTIONS = (
-    "include_top_components", "include_bottom_components", "smd_only", "exclude_dnp",
-    "coordinate_units", "rotation_format", "selected_origin", "invert_x", "invert_y",
-)
 # The order of the KiCad layers panel: inner copper goes between these two.
 FIRST_LAYERS = ("F.Cu", "B.Cu", "F.Adhes", "B.Adhes", "F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "F.Mask", "B.Mask",
                 "Dwgs.User", "Cmts.User", "Eco1.User", "Eco2.User", "Edge.Cuts", "Margin", "F.CrtYd", "B.CrtYd",
@@ -143,7 +139,7 @@ class ProjectExporterTool(Tool):
             state["grouping"] = m.get_grouping()
             state["notes"] = m.get_notes()
         else:
-            state["options"] = {name: getattr(m, f"get_{name}")() for name in PNP_OPTIONS}
+            state["options"] = m.get_options()
             state["origins"] = m.get_origins_list()
             state["total"] = m.get_total_components_count()
         return state
@@ -160,9 +156,7 @@ class ProjectExporterTool(Tool):
 
     @command
     def set_pnp_option(self, name: str, value: bool | int) -> dict:
-        if name not in PNP_OPTIONS:
-            raise ValueError(f"Unknown option: {name}")
-        getattr(self._managers[PNP], f"set_{name}")(value)
+        self._managers[PNP].set_option(name, value)
         return self._state(PNP)
 
     @command

@@ -22,7 +22,6 @@ from tools.differential_pairs.manager import PairManager, PairRules, Values, set
 from tools.differential_pairs.router import Router
 from tools.differential_pairs.sketch import Leg, Sketch, Trace, with_sketch
 from tools.differential_pairs.surroundings import Surroundings
-from tools.differential_pairs.tool import DifferentialPairsTool
 
 F, B = 3, 34
 WIDTH, GAP, CLEARANCE = 0.2, 0.2, 0.15

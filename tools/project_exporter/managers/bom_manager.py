@@ -1,16 +1,13 @@
 from typing import List
 
-from host.errors import UserError
-from host.project_file import read_section
 from tools.project_exporter.managers.project_manager import ProjectManager
+from tools.project_exporter.managers.table_manager import TableManager
 from tools.project_exporter.models.components import Component
-from tools.project_exporter.models.configs import BOM_SECTION, CONFIG_VERSION, OUTPUT_FORMATS, Output
+from tools.project_exporter.models.configs import BOM_SECTION, CONFIG_VERSION
 from tools.project_exporter.models.field_item import FieldItem
 from tools.project_exporter.models.table_data import TableData
 from tools.project_exporter.utils.config_io import ConfigValidator
 from tools.project_exporter.utils.errors import ExportError
-from tools.project_exporter.utils.output_path import build_output_file
-from tools.project_exporter.utils.table_data_exporter import export_table
 from tools.project_exporter.utils.text import natural_key
 
 NO_GROUPING = -1
@@ -18,9 +15,12 @@ MAX_MIXED = 3
 DEFAULT_COLUMNS = ("Reference", "Value", "Footprint")
 
 
-class BOMManager:
+class BOMManager(TableManager):
+    SECTION = BOM_SECTION
+    SUFFIX = "BOM"
+
     def __init__(self, project: ProjectManager):
-        self._project = project
+        super().__init__(project)
 
         # Special quantity column (always visible, first column)
         self._quantity_column = FieldItem(index=-1, parameter="Qty", show=True, rename="")
@@ -30,19 +30,8 @@ class BOMManager:
         self._available_fields: list[FieldItem] = [
             FieldItem(i, param, False, "") for i, param in enumerate(project.get_all_unique_fields())
         ]
-        self._output = Output(format=0, name=self.default_output_name(), path="")
-        self._table_data = TableData(headers=[], components=[])
 
-        # Errors when loading the configuration saved in the project (shown by the UI)
-        self.load_errors: list[str] = []
-
-        # Whether the project had something saved.
-        self.loaded = False
-        try:
-            self.loaded = bool(read_section(project.get_project_path(), BOM_SECTION, self.import_data))
-        except UserError as e:
-            self.load_errors.append(str(e))
-
+        self._load()
         self._update_table_data()
 
     def use_default_columns(self) -> None:
@@ -191,10 +180,6 @@ class BOMManager:
                          "Check that they are the same part.")
         return notes
 
-    def get_table_data(self) -> TableData:
-        """Get the current preview table data"""
-        return self._table_data
-
     def modify_rename_from_preview_table(self, column: int, rename: str):
         """Rename from the preview header.
 
@@ -235,34 +220,8 @@ class BOMManager:
         return ["No grouping"] + [item.rename if item.rename else item.parameter for item in self.get_visible_fields()]
 
     # ---------------------------------------------------------------------------- #
-    #                                 Output format                                #
-    # ---------------------------------------------------------------------------- #
-    def set_output_format(self, file_format: int):
-        if 0 <= file_format < len(OUTPUT_FORMATS):
-            self._output.format = file_format
-
-    def get_output_format(self) -> int:
-        return self._output.format
-
-    def set_output_name(self, name: str):
-        self._output.name = name
-
-    def get_output_name(self) -> str:
-        return self._output.name
-
-    def set_output_path(self, path: str):
-        self._output.path = path
-
-    def get_output_path(self) -> str:
-        return self._output.path
-
-    # ---------------------------------------------------------------------------- #
     #                                Utility methods                               #
     # ---------------------------------------------------------------------------- #
-    def default_output_name(self) -> str:
-        name = self._project.get_project_name()
-        return f"{name}-BOM" if name else "BOM"
-
     def export_data(self) -> dict:
         """What is kept in the project. The format, the name and the folder are in the list of outputs."""
         grouping = self._available_fields[self._grouping_index].parameter if self._grouping_index != NO_GROUPING else ""
@@ -323,8 +282,4 @@ class BOMManager:
                 "DNP components and those marked 'Exclude from bill of materials' are left out."
             )
 
-        file_format = OUTPUT_FORMATS[self._output.format]
-        file_path = build_output_file(
-            self._project, self._output.path, self._output.name, self.default_output_name(), file_format
-        )
-        return export_table(file_path, self._table_data, file_format)
+        return self._write_table()

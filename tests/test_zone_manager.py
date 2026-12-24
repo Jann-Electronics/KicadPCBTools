@@ -36,6 +36,11 @@ def nm(points):
     return [(mm(x), mm(y)) for x, y in points]
 
 
+def set_all_radii(manager, radius_mm):
+    for corner in manager.corners:
+        corner.radius_mm = radius_mm
+
+
 def add_nodes(line, points):
     for x, y in points:
         node = line.nodes.add()
@@ -127,7 +132,7 @@ def loaded(points, radius=None):
     manager = ZoneRoundingManager(lambda: board)
     manager.load_selected_zone()
     if radius is not None:
-        manager.set_all_radii(radius)
+        set_all_radii(manager, radius)
         manager.enable_all(True)
         manager.apply()
     return board, manager
@@ -197,7 +202,7 @@ class EditableRounding(unittest.TestCase):
         manager = ZoneRoundingManager(lambda: board)
         manager.load_selected_zone()
         manager.enable_all(True)
-        manager.set_all_radii(2)
+        set_all_radii(manager, 2)
         manager.apply()
         manager.remove_rounding()
         holes = board.zones[ZONE_ID].proto.outline.polygons[0].holes
@@ -210,7 +215,7 @@ class EditableRounding(unittest.TestCase):
         manager = ZoneRoundingManager(lambda: board)
         manager.load_selected_zone()
         manager.enable_all(True)
-        manager.set_all_radii(2)
+        set_all_radii(manager, 2)
         manager.apply()
         polygons = board.zones[ZONE_ID].proto.outline.polygons
         self.assertEqual(len(polygons), 2)
@@ -219,7 +224,7 @@ class EditableRounding(unittest.TestCase):
     def test_warns_when_outline_cannot_be_recognized(self):
         _, manager = loaded(SQUARE)
         manager.enable_all(True)
-        manager.set_all_radii(10)
+        set_all_radii(manager, 10)
         self.assertTrue(manager.apply().not_recognizable)
 
     def test_radius_that_fits_exactly_is_accepted_and_removable(self):
@@ -300,7 +305,7 @@ class EditableRounding(unittest.TestCase):
         _, manager = loaded(SQUARE)
         manager.options.overlap_fit_percent = 50
         manager.enable_all(True)
-        manager.set_all_radii(3)
+        set_all_radii(manager, 3)
         result = manager.apply()
         self.assertEqual(result.corners_reduced, 0)
         self.assertEqual([c.radius_mm for c in manager.corners], [3.0] * 4)
@@ -315,7 +320,7 @@ class EditableRounding(unittest.TestCase):
     def test_reduced_rounding_can_be_removed(self):
         board, manager = loaded(SQUARE)
         manager.enable_all(True)
-        manager.set_all_radii(50)
+        set_all_radii(manager, 50)
         manager.apply()
         self.assertEqual(manager.detected_rounded, 4)
         manager.remove_rounding()
@@ -379,7 +384,7 @@ class WritingToKiCad(unittest.TestCase):
     def test_failed_update_changes_nothing(self):
         board, manager = loaded(SQUARE)
         manager.enable_all(True)
-        manager.set_all_radii(2)
+        set_all_radii(manager, 2)
         board.fail_update = OSError("busy")
         with self.assertRaises(OSError):
             manager.apply()
@@ -390,7 +395,7 @@ class WritingToKiCad(unittest.TestCase):
     def test_a_rejected_update_is_not_reported_as_done(self):
         board, manager = loaded(SQUARE)
         manager.enable_all(True)
-        manager.set_all_radii(2)
+        set_all_radii(manager, 2)
         board.reject_update = True
         with self.assertRaisesRegex(RuntimeError, "nothing was changed"):
             manager.apply()
@@ -428,7 +433,7 @@ class AttributesTheApiWouldLose(unittest.TestCase):
     def _ready(self):
         board, manager = loaded(SQUARE)
         manager.enable_all(True)
-        manager.set_all_radii(2)
+        set_all_radii(manager, 2)
         return board, manager
 
     def test_locked_zone_is_refused(self):
@@ -489,7 +494,7 @@ class SafetyWithTheDialogOpen(unittest.TestCase):
         board, manager = loaded(SQUARE)
         board.edit_move()
         manager.enable_all(True)
-        manager.set_all_radii(2)
+        set_all_radii(manager, 2)
         with self.assertRaises(ZoneChangedError):
             manager.apply()
         self.assertEqual(min(p[0] for p in outline(board)), mm(50))

@@ -12,7 +12,7 @@ from pcb.scene import track_line
 from pcb.snapshot import BoardSnapshot
 
 from .connection import TOUCHING_MM, Net, Place, name_places, nets_of_pairs, places_of
-from .surroundings import disc, in_mm
+from .surroundings import disc
 
 # Ends of N and P this close, or closer than half of the way, can be of the same section.
 CLOSE_MM = 3

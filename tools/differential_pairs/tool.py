@@ -89,7 +89,7 @@ class DifferentialPairsTool(Tool):
 
 
 def _describe(plan: Plan) -> dict:
-    connection, search = plan.connection, plan.search
+    search = plan.search
     return {
         "pair": _settings(plan.settings),
         "ways": [_way(name, search.ways[name]) for name in ORDER if name in search.ways],

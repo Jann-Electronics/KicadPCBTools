@@ -21,7 +21,7 @@ from kipy.proto.common.commands.editor_commands_pb2 import (
 from kipy.proto.common.types import KIID, KiCadObjectType
 
 from .geometry import nm_to_mm
-from .items import update_items
+from .items import new_command, update_items
 
 # At one tab, a footprint or any other item of the board; at two, what belongs to it.
 _FOOTPRINT_PARTS = re.compile(
@@ -29,12 +29,6 @@ _FOOTPRINT_PARTS = re.compile(
 
 # Losses that damage a drawing. Without a group, everything still looks the same.
 _FRAGILE = {"dimension", "hatch"}
-
-
-def _command(board, command_type):
-    command = command_type()
-    command.header.document.CopyFrom(board.document)
-    return command
 
 
 def _unpack(items, message_type) -> list:
@@ -47,20 +41,20 @@ def _unpack(items, message_type) -> list:
 
 
 def read_footprints(board) -> list[FootprintInstance]:
-    command = _command(board, GetItems)
+    command = new_command(board, GetItems)
     command.types.append(KiCadObjectType.KOT_PCB_FOOTPRINT)
     return _unpack(board.client.send(command, GetItemsResponse).items, FootprintInstance)
 
 
 def read_selected_footprints(board) -> list[FootprintInstance]:
-    command = _command(board, GetSelection)
+    command = new_command(board, GetSelection)
     command.types.append(KiCadObjectType.KOT_PCB_FOOTPRINT)
     return _unpack(board.client.send(command, SelectionResponse).items, FootprintInstance)
 
 
 def read_boxes(board, footprints: list[FootprintInstance]) -> dict[str, list[float]]:
     """x, y, width and height in mm, by footprint id. One that is empty may have none."""
-    command = _command(board, GetBoundingBox)
+    command = new_command(board, GetBoundingBox)
     command.mode = BoundingBoxMode.BBM_ITEM_ONLY
     command.items.extend(fp.id for fp in footprints)
     response = board.client.send(command, GetBoundingBoxResponse)
@@ -69,7 +63,7 @@ def read_boxes(board, footprints: list[FootprintInstance]) -> dict[str, list[flo
 
 
 def read_groups(board) -> list[Group]:
-    command = _command(board, GetItems)
+    command = new_command(board, GetItems)
     command.types.append(KiCadObjectType.KOT_PCB_GROUP)
     return _unpack(board.client.send(command, GetItemsResponse).items, Group)
 
@@ -109,13 +103,13 @@ def select_footprints(board, footprints: list[FootprintInstance]) -> None:
 
 def replace_selection(board, ids: list[str]) -> None:
     """Only these footprints or pads stay selected in KiCad."""
-    board.client.send(_command(board, ClearSelection), Empty)
+    board.client.send(new_command(board, ClearSelection), Empty)
     if ids:
         add_to_selection(board, [KIID(value=uid) for uid in ids])
 
 
 def add_to_selection(board, ids: list) -> None:
     """Updating a footprint removes it and its pads from the selection."""
-    command = _command(board, AddToSelection)
+    command = new_command(board, AddToSelection)
     command.items.extend(ids)
     board.client.send(command, SelectionResponse)

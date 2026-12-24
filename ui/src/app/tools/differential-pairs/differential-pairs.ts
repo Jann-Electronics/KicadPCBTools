@@ -1,6 +1,7 @@
 import { Component, computed, DestroyRef, effect, ElementRef, inject, signal, untracked } from '@angular/core';
 
 import { Bridge, messageOf } from '../../core/bridge';
+import { checkedOf } from '../../core/events';
 import { distance, distanceToPath, Point, toPath } from '../../core/geometry';
 import { Job } from '../../core/job';
 import { boardLoader } from '../../core/loader';
@@ -178,6 +179,7 @@ let nextId = 0;
   `],
 })
 export class DifferentialPairs {
+  protected readonly checkedOf = checkedOf;
   private readonly bridge = inject(Bridge);
   private readonly element: HTMLElement = inject(ElementRef).nativeElement;
   protected readonly job = new Job(this.bridge);
@@ -953,10 +955,6 @@ export class DifferentialPairs {
   protected pick(way: Way['id']): void {
     this.job.dismiss();
     this.picked.set(way);
-  }
-
-  protected checkedOf(event: Event): boolean {
-    return (event.target as HTMLInputElement).checked;
   }
 
   protected reload(): void {

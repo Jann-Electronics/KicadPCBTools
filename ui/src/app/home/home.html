@@ -14,7 +14,7 @@
 </header>
 
 @if (importing.isOpen()) {
-  <app-import-project (closed)="importing.isOpen.set(false)" />
+  <app-import-project (closed)="importing.close()" />
 }
 
 @if (warnings.fileProblem(); as problem) {

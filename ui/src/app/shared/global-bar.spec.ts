@@ -35,6 +35,14 @@ describe('GlobalBar', () => {
     expect(sent).toEqual([['set_refill', { mode: 'none' }], ['set_theme', { theme: 'dark' }]]);
   });
 
+  it('opens the import from the home page too', async () => {
+    const { bar } = await open();
+    await TestBed.inject(Router).navigateByUrl('/tool');
+    await TestBed.inject(Router).navigateByUrl('/');
+    bar.querySelector<HTMLButtonElement>('[aria-label^="Import"]')!.click();
+    await vi.waitFor(() => expect(TestBed.inject(ImportPanel).isOpen()).toBe(true));
+  });
+
   it('goes home to import, so no tool is in use', async () => {
     const { bar } = await open();
     const router = TestBed.inject(Router);

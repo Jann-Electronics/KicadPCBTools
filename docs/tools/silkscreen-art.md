@@ -46,7 +46,15 @@ Front and Back choose the side you look at. F moves what is selected to the othe
 
 ## Cut around pads, silkscreen and the edge
 
-The drawing is cut around pads and exposed copper (vias without solder mask and other openings in the mask), and around the silkscreen of the components with its references. It is also cut at the edge of the board, cutouts included: what is outside looks faint in the editor and does not reach KiCad. Each one can be turned off, and you choose the space left around all of them. So is the silkscreen drawn on the board, outside the components. The other drawings made with this tool are only cut around if you turn on Other drawings made here, which is off at first: without it, the editor only warns. Turn it on in the drawing that gives way, such as a background, and the other one stays whole. If both have it on, the one you are editing gives way. The inside of the letters of the other drawing is left free too, so they can still be read. You see the cut while you draw. It is on for new drawings, 0.2 mm; your last choice is used for the next ones, and each drawing keeps its own.
+The drawing gives way to what you choose, and you see the cut while you draw:
+
+- **Pads and exposed copper:** also vias without solder mask and other openings in the mask.
+- **Silkscreen of components:** with their references.
+- **Silkscreen drawn on the board:** what is outside the components.
+- **Other drawings made here:** the ones made with this tool. It is off at first. Turn it on in the drawing that gives way, such as a background, and the other one stays whole. If both have it on, the one you are editing gives way. The inside of the letters of the other drawing is left free too, so they can still be read.
+- **Edge of the board:** cutouts included. What is outside looks faint in the editor and does not reach KiCad.
+
+Space around is the distance left around all of them, 0.2 mm at first. Your last choices are used for the next drawings, and each drawing keeps its own.
 
 If you move a component, another drawing it is cut around, or the drawing in KiCad, the cut stays where it was. The editor looks for this each time it reads the board: the list marks those drawings with Old cut, and Cut again cuts them all around what is there now, as one Ctrl+Z in KiCad. The home page and Project Exporter say it too, without opening Silkscreen Art.
 
@@ -55,7 +63,7 @@ If you move a component, another drawing it is cut around, or the drawing in KiC
 The editor checks the drawing while you draw. It only stops you if nothing would be printed, and says why.
 
 - **Pads and exposed copper:** only if the cut is off. Silkscreen there is not printed. The components are named and the overlap is marked in red.
-- **Other drawings:** two that overlap are a warning in the DRC of KiCad. The list marks them, and Group them joins them with a click: as a group there is no warning.
+- **Other drawings:** two that overlap are a warning in the DRC of KiCad. The list marks them, and Group them joins them with a click: as a group there is no warning. You can also turn on Other drawings made here in one of them.
 - **Other silkscreen:** that of the components and of the board if their cut is off.
 - **Edge:** the part that is outside the board, if it is not cut there, or if the lines on Edge.Cuts do not close.
 - **Small details:** lines and parts of an imported drawing under 0.15 mm, and texts under 0.8 mm. These are common limits; your manufacturer may have others.

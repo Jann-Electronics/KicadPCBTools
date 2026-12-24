@@ -118,7 +118,9 @@ You can also download the ZIP from [Releases](https://github.com/Jann-Electronic
 
 ## Status
 
-Version 1.2.0. Tested with KiCad 10.0.9 on Windows 11. It has not been tested on Linux or macOS yet.
+Version 1.2.1. Tested with KiCad 10.0.9 on Windows 11. It has not been tested on Linux or macOS yet.
+
+New in 1.2.1: Silkscreen Art selects several drawings as KiCad does, reaches a small one under a larger one, and can cut a drawing around the others.
 
 New since 1.1.0:
 

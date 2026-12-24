@@ -129,6 +129,55 @@ describe('LabelEditor', () => {
     expect(page.querySelector('.shape')).toBeNull();
   });
 
+  it('selects several as KiCad does, and keeps them with a right click on one', async () => {
+    vi.stubGlobal('DOMPoint', class { constructor(readonly x: number, readonly y: number) {} matrixTransform() { return this; } });
+    SVGElement.prototype.setPointerCapture = () => undefined;
+    const items = [0, 20, 40].map((x) => rect({ id: `r${x}`, x, y: 0, width: 5, height: 5 }));
+    answers['open'].draft = { drawings: items.map((item) => ({ ...DRAWING, origin: [0, 0], items: [item] })), removed: [] };
+    await vi.waitFor(() => expect(button('Restore it')).toBeTruthy());
+    button('Restore it').click();
+    await vi.waitFor(() => expect(page.querySelectorAll('.shape').length).toBe(3));
+    const svg = page.querySelector<SVGSVGElement>('app-label-canvas svg.canvas')!;
+    Object.assign(svg, { getScreenCTM: () => ({ inverse: () => ({}) }) });
+    const send = (type: string, target: Element, x: number, y: number, keys: object) =>
+      target.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, bubbles: true, ...keys }));
+    const shape = (id: string) => page.querySelector(`[data-item="${id}"]`)!;
+    const drag = (target: Element, from: [number, number], to: [number, number], keys = {}) => {
+      send('pointerdown', target, ...from, keys);
+      if (from !== to) send('pointermove', svg, ...to, keys);
+      send('pointerup', svg, ...to, keys);
+    };
+    const click = (x: number, keys = {}) => {
+      const place: [number, number] = [x, 0];
+      drag(shape(`r${x}`), place, place, keys);
+    };
+    const expectSelected = (...ids: string[]) =>
+      vi.waitFor(() => expect([...page.querySelectorAll('.shape.selected')].map((s) => s.getAttribute('data-item')).sort()).toEqual(ids));
+
+    click(0);
+    await expectSelected('r0');
+    click(20, { shiftKey: true });
+    await expectSelected('r0', 'r20');
+    click(20, { shiftKey: true });
+    await expectSelected('r0', 'r20');
+    click(20, { ctrlKey: true });
+    await expectSelected('r0');
+    click(20, { ctrlKey: true });
+    await expectSelected('r0', 'r20');
+    drag(svg, [10, -10], [50, 10], { ctrlKey: true });
+    await expectSelected('r0', 'r40');
+    drag(svg, [10, -10], [50, 10], { shiftKey: true });
+    await expectSelected('r0', 'r20', 'r40');
+    drag(svg, [70, 70], [70, 70], { ctrlKey: true });
+    await expectSelected('r0', 'r20', 'r40');
+
+    // On a corner, which alone would be chosen.
+    const corner: [number, number] = [2.5, 2.5];
+    drag(shape('r0'), corner, corner, { button: 2 });
+    await vi.waitFor(() => expect(page.querySelector('app-context-menu')?.textContent).toContain('Group'));
+    await expectSelected('r0', 'r20', 'r40');
+  });
+
   it('says which drawings overlap, and groups them with a click', async () => {
     const other = { ...LABEL, id: 'y', label: { ...LABEL.label, x: 5, items: [rect({ width: 5 })] } };
     answers['drawing'] = { ...answers['drawing'], parts: [LABEL, other], overlaps: [['x', 'y']] };

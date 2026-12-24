@@ -1,5 +1,6 @@
 import { afterNextRender, Component, computed, ElementRef, inject, Injector, input, linkedSignal, output, signal } from '@angular/core';
 
+import { Adding, addingOf, combined } from '../../core/board-picker';
 import { distance, distanceToPath, Point, toPath } from '../../core/geometry';
 import { toDrawing, ZoomView } from '../../core/zoom-view';
 import { elementSize } from '../../shared/element-size';
@@ -452,13 +453,15 @@ export class LabelCanvas {
     const target = event.target as Element;
     const handle = target.getAttribute('data-handle');
     const id = target.getAttribute('data-item');
-    this.pressed = id ?? '';
+    const adding = addingOf(event);
+    // Two quick clicks that add are not a double click.
+    this.pressed = (!adding && id) || '';
     if (handle === 'turn') this.grabTurner(at);
     else if (handle === 'curve') this.grabCurve(at);
     else if (handle?.startsWith('r')) this.grabRound(Number(handle.slice(1)), at);
     else if (handle) this.grabHandle(handle, at);
-    else if (id) this.grabItem(id, at, event.shiftKey);
-    else this.startMarquee(at, event.shiftKey);
+    else if (id && !adding) this.grabItem(id, at);
+    else this.startMarquee(at, adding, id);
     if (this.drag) this.editor.hold();
     svg.setPointerCapture(event.pointerId);
   }
@@ -756,9 +759,11 @@ export class LabelCanvas {
     this.drag = { from: [event.clientX, event.clientY], moved: false, to: () => undefined, click };
   }
 
-  private startMarquee(from: Point, add: boolean): void {
+  /** From an item only while adding: a click is then for that item. */
+  private startMarquee(from: Point, adding: Adding, id: string | null): void {
     const { editor } = this;
-    const kept = add ? editor.selected().map((item) => item.id) : [];
+    const kept = new Set(editor.selected().map((item) => item.id));
+    const wholes = new Map(editor.items().map((item) => [item.id, adding ? editor.wholeOf(item.id) : groupOf(item.id, editor.items())]));
     this.drag = {
       from,
       moved: false,
@@ -767,9 +772,12 @@ export class LabelCanvas {
         const box = boxOf([from, point]);
         this.marquee.set({ path: toPath([from, [point[0], from[1]], point, [from[0], point[1]]], true), touching });
         const found = editor.items().filter((item) => this.isWithin(item, box, touching));
-        editor.select(...kept, ...found.flatMap((item) => groupOf(item.id, editor.items())));
+        editor.select(...combined(kept, found.map((item) => wholes.get(item.id)!), adding));
       },
-      click: () => !add && editor.select(),
+      click: () => {
+        if (id) editor.select(...combined(kept, [wholes.get(id)!], adding));
+        else if (!adding) editor.select();
+      },
     };
   }
 
@@ -778,12 +786,8 @@ export class LabelCanvas {
     return touching ? touches(points, item.kind !== 'line', box) : isInside(points, box);
   }
 
-  private grabItem(id: string, from: Point, add: boolean): void {
+  private grabItem(id: string, from: Point): void {
     const { editor } = this;
-    if (add) {
-      editor.toggle(id);
-      return;
-    }
     const whole = editor.wholeOf(id);
     const wasSelected = whole.every((other) => editor.isSelected(other));
     if (!wasSelected) editor.select(...whole);
@@ -994,11 +998,12 @@ export class LabelCanvas {
     else show('Options', this.itemMenu());
   }
 
-  /** Chooses what is under the right click: a corner or a side if it lands on them, even inside a group. */
+  /** Chooses what is under the right click: a corner or a side if it lands on them, even inside a group. Several selected stay so. */
   private pointAtItem(id: string, at: Point): void {
     const { editor } = this;
     const item = editor.items().find((i) => i.id === id)!;
-    if (isOutline(item)) {
+    const isOneOfSeveral = editor.isSelected(id) && editor.selected().length > editor.wholeOf(id).length;
+    if (isOutline(item) && !isOneOfSeveral) {
       const points = pointsOf(item);
       const index = points.indexOf(nearest(at, points));
       const isCorner = distance(points[index], at) < 2 * CLOSE_PX * this.scale();

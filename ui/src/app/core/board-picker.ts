@@ -75,8 +75,9 @@ export class BoardPicker {
     const under = isClick && this.finder.at(toDrawing(event));
     const found = isClick ? (under ? [under] : []) : this.finder.inside(box);
     const groups = found.map((item) => item.ids ?? [item.id]);
-    if (event.shiftKey || event.ctrlKey || event.metaKey) {
-      if (groups.length) this.selection.select(combined(this.selection.selectedIds(), groups, !event.shiftKey));
+    const adding = addingOf(event);
+    if (adding) {
+      if (groups.length) this.selection.select(combined(this.selection.selectedIds(), groups, adding));
     } else this.selection.select(groups.flat());
   }
 
@@ -86,13 +87,21 @@ export class BoardPicker {
   }
 }
 
-/** With 'toggles', the groups that were already whole are taken away. */
-function combined(selected: ReadonlySet<string>, groups: readonly (readonly string[])[], toggles: boolean): string[] {
+/** How it joins what was selected: with Shift it is added, with Ctrl it is added or taken away. '' starts again. */
+export type Adding = '' | 'add' | 'toggle';
+
+export function addingOf(event: MouseEvent): Adding {
+  return event.shiftKey ? 'add' : event.ctrlKey || event.metaKey ? 'toggle' : '';
+}
+
+/** With 'toggle', the groups that were already whole are taken away. */
+export function combined(selected: ReadonlySet<string>, groups: readonly (readonly string[])[], adding: Adding): string[] {
+  if (!adding) return [...new Set(groups.flat())];
   const result = new Set(selected);
   for (const ids of groups) {
     const isWhole = ids.every((id) => selected.has(id));
     for (const id of ids) {
-      if (toggles && isWhole) result.delete(id);
+      if (adding === 'toggle' && isWhole) result.delete(id);
       else result.add(id);
     }
   }

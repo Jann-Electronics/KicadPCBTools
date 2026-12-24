@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from host.app_tool import AppTool
 from host.session import Settings
@@ -34,6 +35,20 @@ class CarriedRefill(unittest.TestCase):
             with self.subTest(saved), tempfile.TemporaryDirectory() as folder:
                 app = self.open(folder, saved)
                 self.assertEqual((app.refill(), app.refill_notice()), ("all", False))
+
+
+class Saving(unittest.TestCase):
+    def test_a_write_cut_half_way_keeps_what_was_saved(self):
+        def cut(_data, file, **_options):
+            file.write('{"theme":')
+            raise OSError("cut")
+
+        with tempfile.TemporaryDirectory() as folder:
+            host = SimpleNamespace(kicad=SimpleNamespace(get_plugin_settings_path=lambda _id: folder))
+            Settings(host).update(theme="dark")
+            with mock.patch("host.project_file.json.dump", cut):
+                Settings(host).update(theme="light")
+            self.assertEqual(Settings(host)["theme"], "dark")
 
 
 if __name__ == "__main__":

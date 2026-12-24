@@ -66,13 +66,18 @@ def write_sections(folder: str, sections: dict[str, object]) -> None:
     path = os.path.join(folder, FILENAME)
     data = {"version": VERSION, "tools": {
         name: content for name, content in {**_read_sections(folder), **sections}.items() if content is not None}}
-    partial = path + ".tmp"
     try:
-        with open(partial, "w", encoding="utf-8") as file:
-            json.dump(data, file, indent=2, ensure_ascii=False)
-        os.replace(partial, path)
+        write_json(path, data)
     except OSError as e:
         raise UserError(f"The changes could not be saved in {path}: {e.strerror or e}") from None
+
+
+def write_json(path: str, data) -> None:
+    """The file changes only once everything is written: cut half way, the one from before stays."""
+    partial = path + ".tmp"
+    with open(partial, "w", encoding="utf-8") as file:
+        json.dump(data, file, indent=2, ensure_ascii=False)
+    os.replace(partial, path)
 
 
 def _read_sections(folder: str) -> dict:

@@ -7,6 +7,7 @@ from kipy import KiCad
 from kipy.errors import ApiError, ConnectionError
 
 from .errors import UserError
+from .project_file import write_json
 
 IDENTIFIER = "com.jannelectronics.pcb-tools"
 # Reading or updating a large board takes longer than the default 2 s.
@@ -92,7 +93,6 @@ class Settings:
             return
         try:
             os.makedirs(os.path.dirname(self._path), exist_ok=True)
-            with open(self._path, "w", encoding="utf-8") as file:
-                json.dump(self._values, file, indent=2)
+            write_json(self._path, self._values)
         except OSError:
             pass  # Losing a preference does not justify interrupting the work.

@@ -11,7 +11,7 @@ const BODY = 'M5 11h14v9H5ZM12 14.5v2';
   template: `
     <button
       type="button"
-      class="btn"
+      class="btn small"
       aria-label="Keep the window on top"
       [attr.aria-pressed]="onTop.on()"
       [title]="onTop.on() ? 'The window stays on top. Click to let others cover it.' : 'Keep the window on top'"
@@ -22,9 +22,9 @@ const BODY = 'M5 11h14v9H5ZM12 14.5v2';
   `,
   styles: `
     :host { display: block; }
-    .btn { width: 34px; padding: 0; }
+    .btn { width: 28px; padding: 0; }
     .btn[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-    app-glyph { zoom: 0.8; }
+    app-glyph { zoom: 0.75; }
   `,
 })
 export class OnTopButton {

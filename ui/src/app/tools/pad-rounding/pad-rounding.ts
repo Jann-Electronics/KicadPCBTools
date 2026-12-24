@@ -9,7 +9,6 @@ import { boardLoader } from '../../core/loader';
 import { Losses, lossWarnings } from '../../core/losses';
 import { Refill } from '../../core/refill';
 import { ZoomView } from '../../core/zoom-view';
-import { RefillChoice } from '../../shared/refill-choice';
 import { JobStatus } from '../../shared/job-status';
 import { NumberField } from '../../shared/number-field';
 import { ScopePicker } from '../../shared/scope-picker';
@@ -46,7 +45,7 @@ const CLOSE_UP_MM = 30;
 
 @Component({
   selector: 'app-pad-rounding',
-  imports: [JobStatus, NumberField, RefillChoice, ScopePicker, Segmented, Split, ToolPage, ZoomControls],
+  imports: [JobStatus, NumberField, ScopePicker, Segmented, Split, ToolPage, ZoomControls],
   templateUrl: './pad-rounding.html',
   styleUrl: './pad-rounding.css',
 })

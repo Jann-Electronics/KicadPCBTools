@@ -1,0 +1,69 @@
+name: Bug report
+description: Something in PCB Tools fails or does not do what it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Before you attach a screenshot or a board, check that it shows nothing private.
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool
+      options:
+        - Via Stitching
+        - Route Shielding
+        - Differential Pairs
+        - Board Rotate
+        - Zone Corner Rounding
+        - Pad Rounding
+        - Impedance Profiles
+        - Toggle References
+        - Silkscreen Art
+        - Detach Silkscreen
+        - Project Exporter
+        - The window, or all of them
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+      description: What you saw and what you expected. Copy the text of the error, if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to repeat it
+      placeholder: |
+        1. Select a zone in KiCad
+        2. Open Via Stitching
+        3. Press Place vias
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Screenshots or a board that shows it
+      description: Paste an image with Ctrl+V, or drag a file here. A board has to go inside a ZIP.
+  - type: input
+    id: version
+    attributes:
+      label: PCB Tools version
+      description: It is in About.
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: kicad
+    attributes:
+      label: KiCad version
+      placeholder: 10.0.9
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      placeholder: Windows 11

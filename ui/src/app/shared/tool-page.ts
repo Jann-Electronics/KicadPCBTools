@@ -6,13 +6,12 @@ import { Loader } from '../core/loader';
 import { Warnings } from '../core/warnings';
 import { toolById, TOOLS } from '../core/tools';
 import { Glyph } from './glyph';
-import { OnTopButton } from './on-top-button';
 import { Problem } from './problem';
 
 /** Common frame of the tools: sidebar, title, content and actions. */
 @Component({
   selector: 'app-tool-page',
-  imports: [Glyph, OnTopButton, Problem, RouterLink, RouterLinkActive],
+  imports: [Glyph, Problem, RouterLink, RouterLinkActive],
   templateUrl: './tool-page.html',
   styleUrl: './tool-page.css',
 })

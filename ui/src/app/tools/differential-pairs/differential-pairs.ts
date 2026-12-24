@@ -11,7 +11,6 @@ import { toDrawing, ZoomView } from '../../core/zoom-view';
 import { BOARD_STYLES, BoardCopper, BoardDrawing, Side } from '../../shared/board-copper';
 import { ContextMenu, MenuEntry } from '../../shared/context-menu';
 import { Glyph } from '../../shared/glyph';
-import { RefillChoice } from '../../shared/refill-choice';
 import { JobStatus } from '../../shared/job-status';
 import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
@@ -112,7 +111,7 @@ let nextId = 0;
 
 @Component({
   selector: 'app-differential-pairs',
-  imports: [BoardCopper, ContextMenu, Glyph, JobStatus, NumberField, RefillChoice, Segmented, Split, ToolPage, ZoomControls],
+  imports: [BoardCopper, ContextMenu, Glyph, JobStatus, NumberField, Segmented, Split, ToolPage, ZoomControls],
   templateUrl: './differential-pairs.html',
   host: { '(document:keydown)': 'pressKey($event)' },
   styles: [BOARD_STYLES, `

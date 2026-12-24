@@ -1,0 +1,1 @@
+import{I as e,T as s,da as c}from"./chunk-KCG2C7FX.js";var m=300,f=5;function p(r,a){let t=e(c).nativeElement,n=!1,o=!0;e(s).onDestroy(()=>n=!0);let i=async()=>{if(n)return;let l=performance.now();t.isConnected&&(o||a?.(),await r().catch(()=>{})),o=t.isConnected,setTimeout(i,Math.max(m,(performance.now()-l)*f))};setTimeout(i)}export{p as a};

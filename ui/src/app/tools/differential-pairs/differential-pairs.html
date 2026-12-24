@@ -134,14 +134,9 @@
             <p class="hint">{{ board() ? 'The board has no pairs. Their nets end in + and -, or in P and N.' : 'Reading the board...' }}</p>
           }
         </section>
-        @if (total()) {
+        @if (total() > 1) {
           <section class="group">
-            @if (board()?.zones) {
-              <app-refill-choice />
-            }
-            @if (total() > 1) {
-              <button class="btn small" type="button" (click)="sketch.clear()">{{ sketch.removed().length ? 'Discard all the changes' : 'Delete everything drawn' }}</button>
-            }
+            <button class="btn small" type="button" (click)="sketch.clear()">{{ sketch.removed().length ? 'Discard all the changes' : 'Delete everything drawn' }}</button>
           </section>
         }
       }

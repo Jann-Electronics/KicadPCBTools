@@ -3,7 +3,7 @@
   align-content: start;
   gap: 18px;
   max-width: 1240px;
-  min-height: 100dvh;
+  min-height: 100%;
   margin: 0 auto;
   padding: 22px 24px;
 }
@@ -11,10 +11,6 @@
 header, footer { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 24px; }
 h1 { font-size: 1.9rem; }
 footer { align-items: center; max-width: none; }
-footer app-about { margin-left: auto; }
-.side { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
-.theme { display: flex; align-items: center; gap: 10px; color: var(--muted); }
-.theme .select { width: auto; color: var(--text); }
 
 /* Manufacturing panel: rails with tooling holes and boards joined by perforated tabs. */
 .panel { position: relative; padding: 26px; border-radius: 12px; background: var(--mask); }

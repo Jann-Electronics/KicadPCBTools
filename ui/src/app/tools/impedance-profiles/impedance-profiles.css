@@ -83,7 +83,7 @@ app-cross-section, .side .blank { height: 200px; border-radius: var(--radius); }
   .design { grid-template-columns: minmax(0, 1fr); }
 }
 /* With little height the whole column scrolls, instead of leaving a sliver of each part. */
-@media (max-height: 679px), (max-width: 859px) {
+@media (max-height: 699px), (max-width: 859px) {
   .work { display: block; overflow-y: auto; }
   .editor { overflow: visible; }
 }

@@ -119,7 +119,7 @@ def run() -> None:
         js_api=bridge,
         width=host.settings["width"],
         height=host.settings["height"],
-        min_size=(720, 520),
+        min_size=(720, 560),
         # Stands in for having KiCad as the parent window, which another process cannot do.
         on_top=host.settings["onTop"],
         text_select=True,

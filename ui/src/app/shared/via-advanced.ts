@@ -2,13 +2,12 @@ import { Component, computed, inject, input, OnInit, signal } from '@angular/cor
 
 import { Bridge } from '../core/bridge';
 import { NumberField } from './number-field';
-import { RefillChoice } from './refill-choice';
 import { ViaSession } from './via-session';
 
 /** The options few people need. While closed, it says what is wrong and how many are not the usual ones. */
 @Component({
   selector: 'app-via-advanced',
-  imports: [NumberField, RefillChoice],
+  imports: [NumberField],
   template: `
     @let s = session();
     <button class="toggle" type="button" [attr.aria-expanded]="open()" (click)="setOpen(!open())">
@@ -32,7 +31,6 @@ import { ViaSession } from './via-session';
           This is added to it, to keep the vias farther from other nets.
           <ng-content select="[clearanceHint]" />
         </p>
-        <app-refill-choice />
       </section>
       @if (s.plan().skips?.length) {
         <details>

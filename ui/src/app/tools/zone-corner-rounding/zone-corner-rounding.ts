@@ -7,7 +7,6 @@ import { boardLoader } from '../../core/loader';
 import { pollWhileVisible } from '../../core/poll';
 import { Refill } from '../../core/refill';
 import { toDrawing, ZoomView } from '../../core/zoom-view';
-import { RefillChoice } from '../../shared/refill-choice';
 import { JobStatus } from '../../shared/job-status';
 import { NumberField } from '../../shared/number-field';
 import { ToolPage } from '../../shared/tool-page';
@@ -80,7 +79,7 @@ const COLORS = { front: 'var(--kc-front)', back: 'var(--kc-back)', inner: '#7f93
 
 @Component({
   selector: 'app-zone-corner-rounding',
-  imports: [JobStatus, NumberField, RefillChoice, ToolPage, ZoomControls],
+  imports: [JobStatus, NumberField, ToolPage, ZoomControls],
   templateUrl: './zone-corner-rounding.html',
   styleUrl: './zone-corner-rounding.css',
 })

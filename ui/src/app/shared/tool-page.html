@@ -19,12 +19,8 @@
 
 <main>
   <header>
-    <div>
-      <h1>{{ tool().name }}</h1>
-      <p class="hint">{{ board.info() && (board.info()!.file || board.name()) }}</p>
-    </div>
+    <h1>{{ tool().name }}</h1>
     <ng-content select="[views]" />
-    <app-on-top-button />
   </header>
   @if (problem(); as message) {
     <div class="body"><app-problem [message]="message" (retry)="retry()" /></div>

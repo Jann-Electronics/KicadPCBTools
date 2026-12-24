@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  height: 100dvh;
+  height: 100%;
 }
 
 nav {
@@ -47,12 +47,9 @@ header {
   align-items: center;
   justify-content: space-between;
   gap: 10px 20px;
-  position: relative;
-  padding: 14px 70px 14px 20px;
+  padding: 14px 20px;
   border-bottom: 1px solid var(--line);
 }
-/* Out of the flow, so it is in the same place in every tool. */
-header app-on-top-button { position: absolute; top: 14px; right: 20px; }
 
 .body { display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; }
 .reading { place-self: center; }
@@ -76,7 +73,7 @@ footer {
   nav span { display: block; font-size: 13.5px; font-weight: 560; white-space: nowrap; }
 }
 /* All the tools have to fit in the lowest window. */
-@media (max-height: 599px) {
+@media (max-height: 639px) {
   nav { gap: 2px; padding-block: 6px; }
   nav a { height: 36px; }
   nav .home { margin-bottom: 4px; }
@@ -85,7 +82,6 @@ footer {
   :host { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   nav { flex-direction: row; justify-content: center; padding: 4px 8px; }
   nav .home { margin: 0 auto 0 0; }
-  header { padding: 12px 66px 12px 16px; }
-  header app-on-top-button { top: 12px; right: 16px; }
+  header { padding: 12px 16px; }
   footer { justify-content: flex-end; padding: 10px 16px; }
 }

@@ -353,7 +353,7 @@ const blockedOf = ({ obstacles }: End, tracks: Link['tracks'], heading: Point) =
   BLOCKED * tracks.reduce((sum, track, net) => sum + blockedBy(goingOn(track, heading), net, obstacles), 0);
 
 /** In mm of track, without what it goes forward: that is track that the rest saves. 'coupled' is how much of it both go together: far from each other they are not a pair. */
-function costOf(tracks: Link['tracks'], on: Point, heading: Point, coupled = 0): number {
+export function costOf(tracks: Link['tracks'], on: Point, heading: Point, coupled = 0): number {
   const ends = tracks.map((track) => dot(minus(track[track.length - 1], on), heading));
   const together = Math.max(...ends);
   const wholes = tracks.map((track, net) => joined([...track, along(track[track.length - 1], heading, together - ends[net] + AHEAD_MM)]));

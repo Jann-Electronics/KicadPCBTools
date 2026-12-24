@@ -21,7 +21,7 @@ import { Checker } from './checker';
 import { placeAt } from './draw';
 import { Drawn, keyOf, Target } from './frame';
 import { Obstacle } from './grip';
-import { lengthOf } from './lines';
+import { lengthOf, minus } from './lines';
 import { BoardPair, isOnRoute, linkAt, nameOf, orderOf } from './pairs';
 import { allLinksOf, Row, rowsOf } from './rows';
 import { BoardSection, TAKEN } from './sections';
@@ -77,6 +77,8 @@ interface Drag {
   corner?: number;
   /** The straight piece that moves. */
   held?: Held;
+  /** From the pointer to the middle of the vias, if they were taken by one of them. */
+  aside?: Point;
   moved: boolean;
 }
 
@@ -96,6 +98,8 @@ const REACH_PX = 9;
 const DRAG_PX = 4;
 /** The size of a corner, in marks. */
 const HANDLE = 0.6;
+/** How much wider than the vias their mark is. */
+const VIA_MARK = 1.35;
 const KEY_STEP_MM = 0.1;
 const KEYS: Record<string, Point> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const FRAME_MARGIN_MM = 2;
@@ -203,13 +207,13 @@ export class DifferentialPairs {
   /** The corner or vias chosen in the selected trace. */
   protected readonly stop = signal<number | null>(null);
   protected readonly hovered = signal('');
-  /** The straight piece that a drag would move, in N and P. */
-  private readonly piece = signal<{ lines: [Point[], Point[]]; state: State; section: BoardSection | null } | null>(null);
+  /** The straight piece or the vias that a drag would move, in N and P. */
+  private readonly piece = signal<{ lines: [Point[], Point[]]; width: number; state: State; section: BoardSection | null } | null>(null);
   protected readonly pieceLines = computed(() => {
     const piece = this.piece();
     // What it was part of can change without the pointer moving.
     const isThere = piece && !this.ends() && !this.isDrawing() && piece.state === this.sketch.state() && piece.section === this.section();
-    return isThere ? piece.lines.map((line) => toPath(line)) : [];
+    return isThere ? piece.lines.map((line) => ({ d: toPath(line), width: piece.width })) : [];
   });
   /** The link chosen in the list. */
   protected readonly focused = signal('');
@@ -672,7 +676,7 @@ export class DifferentialPairs {
   private partUnder(at: Point, reach: number): Omit<Drag, 'from' | 'at' | 'moved'> | null {
     const current = this.current();
     const index = this.stopUnder(at, reach);
-    const stop = current && index >= 0 ? { kind: 'stop' as const, id: current.trace.id, leg: 0, index } : null;
+    const stop = current && index >= 0 ? { kind: 'stop' as const, id: current.trace.id, leg: 0, index, aside: asideOf(current, index, at) } : null;
     if (stop && this.isHandle(index)) return stop;
     const corner = stop ? index : undefined;
     const found = this.traceUnder(at, reach);
@@ -693,7 +697,9 @@ export class DifferentialPairs {
   }
 
   private stopUnder(at: Point, reach: number): number {
-    return nearest(this.stops().map((stop) => stop.at), at, Math.max(reach, this.mark() * HANDLE));
+    const current = this.current();
+    const via = current ? viaStopAt(current, at) : -1;
+    return via >= 0 ? via : nearest(this.stops().map((stop) => stop.at), at, Math.max(reach, this.mark() * HANDLE));
   }
 
   /** The pads to draw from. Over a track, only inside their marks. */
@@ -708,11 +714,21 @@ export class DifferentialPairs {
     const index = this.stopUnder(at, reach);
     if (index >= 0 && this.isHandle(index)) return null;
     const found = this.traceUnder(at, reach);
+    if (found && viaStopAt(found.drawn, at) >= 0) return null;
     if (found) return this.sketch.pieceAt(found.drawn, found.leg, at, isSingle);
     const section = this.section();
     const current = this.current();
     if (!section || !current || this.sectionUnder(at, reach) !== section.id) return null;
     return this.sketch.pieceAt(current, this.legOf(section.id, at), at, isSingle);
+  }
+
+  /** The vias that a drag from there would move, as lines without length. */
+  private viasUnder(at: Point, reach: number): { lines: [Point[], Point[]]; width: number } | null {
+    const index = this.stopUnder(at, reach);
+    const drawn = index >= 0 ? this.current()! : this.traceUnder(at, reach)?.drawn;
+    const via = drawn && viaNumberOf(drawn, index >= 0 ? index : viaStopAt(drawn, at));
+    const vias = via === undefined ? undefined : drawn!.shape.vias[via];
+    return vias ? { lines: vias.points.map((point) => [point, point]) as [Point[], Point[]], width: drawn!.measures.via * VIA_MARK } : null;
   }
 
   private sectionUnder(at: Point, reach: number): string | null {
@@ -738,6 +754,8 @@ export class DifferentialPairs {
     for (const drawn of [...this.sketch.drawn()].sort((a, b) => +(b === current) - +(a === current))) {
       const leg = drawn.paths.findIndex((paths, i) => paths?.some((path) => distanceToPath(at, path) <= reach / 2 + drawn.shape.legs[i].width / 2));
       if (leg >= 0) return { drawn, leg };
+      const via = viaUnder(drawn, at);
+      if (via >= 0) return { drawn, leg: via };
     }
     return null;
   }
@@ -751,7 +769,8 @@ export class DifferentialPairs {
       this.sketch.move(at, reachOf(event));
       if (!this.sketch.drawing()) {
         this.sketch.over.set(this.placeUnder(at, reachOf(event)));
-        this.showPiece(this.sketch.over() ? null : this.pieceUnder(at, reachOf(event), event.shiftKey));
+        const vias = this.sketch.over() ? null : this.viasUnder(at, reachOf(event));
+        this.showPiece(vias?.lines ?? (this.sketch.over() ? null : this.pieceUnder(at, reachOf(event), event.shiftKey)), vias?.width);
         this.hovered.set(this.sketch.over() ? '' : (this.sectionUnder(at, reachOf(event)) ?? linkAt(this.openLinks(), at, reachOf(event))?.keys.join() ?? ''));
       }
       return;
@@ -772,21 +791,26 @@ export class DifferentialPairs {
       const drawn = drag.section ? this.sketch.selected() : this.sketch.drawn().find(({ trace }) => trace.id === drag.id);
       if (!drawn || drawn.trace.fixed) return;
       if (!drag.section) this.sketch.select(drag.id);
+      const via = viaStopAt(drawn, drag.at);
+      if (via >= 0) return this.moveStop({ ...drag, index: via, aside: asideOf(drawn, via, drag.at) }, at);
       const held = this.sketch.grab(drawn, leg, drag.at, event.shiftKey);
       if (held) return this.movePiece({ ...drag, kind: 'piece', held }, at, event);
       // Where N and P go on their own there is no piece to move, only a corner.
-      if (drag.corner !== undefined) {
-        this.sketch.moveStop(drag.id, drag.corner, at);
-        return this.drag.set({ ...drag, kind: 'stop', id: this.sketch.selectedId()!, index: drag.corner, section: undefined, moved: true });
-      }
+      if (drag.corner !== undefined) return this.moveStop({ ...drag, index: drag.corner }, at);
       const order = orderOf(drawn.paths[leg]![0], this.sketch.cornersOf(drag.id, leg), at);
       const index = this.sketch.addStop(drag.id, leg, order, at);
       this.drag.set({ ...drag, kind: 'stop', id: this.sketch.selectedId()!, index, section: undefined, moved: true });
       return;
     }
     if (drag.kind === 'piece') return this.movePiece(drag, at, event);
-    this.sketch.moveStop(drag.id, drag.index, at);
-    this.drag.set({ ...drag, id: this.sketch.selectedId() ?? drag.id, moved: true });
+    this.moveStop(drag, at);
+  }
+
+  private moveStop(drag: Drag, [x, y]: Point): void {
+    const [dx, dy] = drag.aside ?? [0, 0];
+    this.sketch.moveStop(drag.id, drag.index, [x + dx, y + dy]);
+    // A routed pair gets its number with its first change.
+    this.drag.set({ ...drag, kind: 'stop', id: this.sketch.selectedId() ?? drag.id, section: undefined, moved: true });
   }
 
   /** From where it was taken, so that it does not jump. */
@@ -799,8 +823,8 @@ export class DifferentialPairs {
     this.showPiece(found.piece);
   }
 
-  private showPiece(lines: [Point[], Point[]] | null): void {
-    this.piece.set(lines && { lines, state: this.sketch.state(), section: this.section() });
+  private showPiece(lines: [Point[], Point[]] | null, width = this.mark() * 1.2): void {
+    this.piece.set(lines && { lines, width, state: this.sketch.state(), section: this.section() });
   }
 
   protected release(event: PointerEvent): void {
@@ -1092,6 +1116,27 @@ function copperOf({ pads, vias }: BoardDrawing, side: Side): Obstacle[] {
     ...pads.filter((pad) => pad.side === side || pad.side === 'through').flatMap(({ d }) => shapesOf(d)).map((points) => ({ points: [...points, points[0]], keep: 0 })),
     ...vias.flatMap(({ d, width }) => shapesOf(d).map(([at]) => ({ points: [at, at], keep: width / 2 }))),
   ];
+}
+
+/** The couple of vias with one of them there, or -1. */
+function viaUnder({ shape, measures }: Drawn, at: Point): number {
+  return shape.vias.findIndex(({ points }) => points.some((point) => distance(point, at) <= measures.via / 2));
+}
+
+/** The number among the stops of the vias there, or -1. */
+function viaStopAt(drawn: Drawn, at: Point): number {
+  const via = viaUnder(drawn, at);
+  return via < 0 ? -1 : drawn.trace.stops.findIndex((_, i) => viaNumberOf(drawn, i) === via);
+}
+
+/** From there to the middle of the vias of a stop, if one of them is there. */
+function asideOf(drawn: Drawn, index: number, at: Point): Point | undefined {
+  return viaStopAt(drawn, at) === index ? minus(drawn.trace.stops[index].at, at) : undefined;
+}
+
+/** Which couple of vias a stop is, if it is one. */
+function viaNumberOf({ trace: { stops } }: Drawn, index: number): number | undefined {
+  return stops[index]?.layer === undefined ? undefined : stops.slice(0, index).filter(({ layer }) => layer !== undefined).length;
 }
 
 /** The closest of the points within reach, or -1. */

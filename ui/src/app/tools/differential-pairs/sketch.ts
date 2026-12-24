@@ -9,7 +9,7 @@ import { cutAt, cutsOn, Grip, heldBy, Moved, Obstacle, obstaclesOf } from './gri
 import { aligned } from './lines';
 import { BoardPair, Ends, Link, linksOf, middleOf, nameOf, orderOf } from './pairs';
 import { BoardSection, isRough, Taken, TAKEN, takenOf } from './sections';
-import { apartOf, besideOf, Exit, exitAt, exitMoved, exitsMoved, heldAlone, heldWith, isFacing, movedAlone, Single, singleAt, togetherAt } from './separate';
+import { apartOf, besideOf, Exit, exitAt, exitMoved, exitsMoved, heldAlone, heldWith, isFacing, movedAlone, Single, singleAt, togetherAt, turnAt } from './separate';
 import { STYLES, cornersOf, couplesOf, layerOf, Leg, Measures, measuresOf, orderIn, Shape, shapeOf, Sizes, sourceOf, Stop, tipOf, Trace, turnOf, withoutStop } from './trace';
 
 /** What undo goes through. */
@@ -610,14 +610,14 @@ export class Sketch {
     const isLoose = !end && isLooseLeg({ end: null }, shape, leg);
     const pitch = isRedrawn ? measures.width(layer) + measures.gap(layer) : drawn.measures.width(layer) + drawn.measures.gap(layer);
     const splits = isRedrawn ? [] : this.splitsIn(drawn, leg);
-    const exit = path && !isAlone(trace, shape) ? exitAt(path, pitch, at, isLoose) : null;
+    const vias = asked.source ? shape.vias.flatMap(({ points }) => points.map((point): Obstacle => ({ points: [point, point], keep: measures.via / 2 }))) : [];
+    const obstacles = path ? obstaclesOf({ paths: path }, [...this.copperOf(layer), ...vias], measures.width(layer) / 2 + pair.rules.clearance) : [];
+    const exit = path && !isAlone(trace, shape) ? exitAt(path, pitch, at, isLoose) ?? (isSingle || splits.length ? null : turnAt(path, pitch, at, isLoose, obstacles)) : null;
     const beside = exit && !isSingle && !isFacing(exit) ? besideOf(exit) : null;
     const grip = exit?.pair ?? ((path && !isAlone(trace, shape) && gripOf(path, pitch, at, isLoose, splits.map((split) => split.at))) || null);
     if (!path || (!grip && isLoose)) return null;
     const corners = cornersOf(trace, leg);
     const [before, after] = [grip?.isBefore ? orderOf(path[0], corners, grip.middle[0]) : 0, grip?.isAfter ? orderOf(path[0], corners, grip.middle.at(-1)!) : corners.length];
-    const vias = asked.source ? shape.vias.flatMap(({ points }) => points.map((point): Obstacle => ({ points: [point, point], keep: measures.via / 2 }))) : [];
-    const obstacles = obstaclesOf({ paths: path }, [...this.copperOf(layer), ...vias], measures.width(layer) / 2 + pair.rules.clearance);
     const arranged = endsOf(path).map((end) => !!trace.arranged?.some((at) => isSame(at, end))) as [boolean, boolean];
     return {
       id: own.id, grip: grip && { ...(beside ?? grip), obstacles, arranged }, single: singleAt(path, pitch, at), exit: beside ? null : exit, isSingle, obstacles, isLoose, trace, leg: asked,
@@ -632,7 +632,7 @@ export class Sketch {
   }
 
   private shift({ exit, grip, single, isSingle, obstacles, ways }: Held, from: Point, to: Point, reach: number): Moved | null {
-    if (exit) return isSingle ? exitMoved(exit, from, to, reach) : exitsMoved(exit, from, to, reach, obstacles);
+    if (exit) return isSingle ? exitMoved(exit, from, to, reach) : exitsMoved(exit, from, to, reach, obstacles, ways);
     return grip ? moved(grip, from, to, reach, ways) : movedAlone(single, from, to, reach);
   }
 

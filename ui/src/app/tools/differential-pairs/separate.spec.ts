@@ -1,8 +1,8 @@
 import { distance, distanceToPath, Point } from '../../core/geometry';
 import { gripOf, moved } from './drag';
-import { obstaclesOf } from './grip';
+import { Obstacle, obstaclesOf } from './grip';
 import { distanceBetween, sharpest } from './lines';
-import { apartOf, besideOf, exitAt, exitMoved, exitsMoved, heldWith, isFacing, movedAlone, singleAt, togetherAt } from './separate';
+import { apartOf, besideOf, exitAt, exitMoved, exitsMoved, heldWith, isFacing, movedAlone, singleAt, togetherAt, turnAt } from './separate';
 
 const PITCH = 0.5;
 type Paths = [Point[], Point[]];
@@ -15,6 +15,16 @@ function drag(paths: Paths, from: Point, to: Point) {
   const single = singleAt(paths, PITCH, from);
   const steps = Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) / 0.01);
   return Array.from({ length: steps }, (_, i) => movedAlone(single, from, [from[0] + ((to[0] - from[0]) * (i + 1)) / steps, from[1] + ((to[1] - from[1]) * (i + 1)) / steps], 0)!);
+}
+
+/** How much of a path is farther than the gap from the other one. */
+function pathLengthAway(path: Point[], other: Point[]): number {
+  return path.slice(1).reduce((sum, [x, y], i) => {
+    const [ax, ay] = path[i];
+    const length = Math.hypot(x - ax, y - ay);
+    const count = Math.ceil(length / 0.01);
+    return sum + (length / count) * Array.from({ length: count }, (_, k) => (k + 0.5) / count).filter((part) => distanceToPath([ax + (x - ax) * part, ay + (y - ay) * part], other) > 0.42).length;
+  }, 0);
 }
 
 function check(found: readonly Point[][], before: Paths) {
@@ -188,6 +198,67 @@ describe('a pair that is dragged', () => {
     const { paths, far } = exitsMoved(exit, [0.25, 0.25], [0.25, 0.65], 0, [block])!;
     expect(far).toBeLessThan(0.39);
     expect(distanceBetween(paths[0], block.points)).toBeGreaterThan(0.2 - 1e-6);
+  });
+
+  /** As in the recording: down to two big pads side by side, with the pair almost over the one on the right. */
+  const side: Paths = [[[1.5, -4], [1.5, -0.75], [0.75, 0], [0, 0]], [[1.885, -4], [1.885, -0.35], [2.235, 0]]];
+  const pads = [0, 2.235].map((x): Obstacle => ({ points: [[x - 0.7, -0.47], [x + 0.7, -0.47], [x + 0.7, 0.47], [x - 0.7, 0.47], [x - 0.7, -0.47]], keep: 0 }));
+  const backwards = (paths: Paths) => paths.map((path) => [...path].reverse()) as Paths;
+
+  for (const isBack of [false, true]) {
+    for (const from of [[2.06, -0.175], [1.125, -0.375]] as Point[]) {
+      const [net, name] = from[0] > 2 ? [1, 'P'] : [0, 'N'];
+      it(`takes the other track beside ${name} when that one is held, far from the pads at ${isBack ? 'the start' : 'the end'}`, () => {
+        const paths = isBack ? backwards(side) : side;
+        const around = obstaclesOf({ paths }, pads, 0.217);
+        const exit = exitAt(paths, pitch, from, false)!;
+        const at = (up: number): Point => [from[0], from[1] - up];
+        const levels = Array.from({ length: 51 }, (_, i) => i * 0.04);
+        let seen: [string, string] | undefined;
+        const found = [...levels, ...[...levels].reverse()].map((up) => {
+          const one = exitsMoved(exit, from, at(up), 0, around, seen)!;
+          seen = one.ways;
+          expect(distanceBetween(...one.paths)).toBeGreaterThan(pitch - 1e-4);
+          // What is held stays under the pointer.
+          expect(distanceToPath(at(up), one.paths[net])).toBeLessThan(1e-4);
+          for (const [own, pad] of [[0, 1], [1, 0]]) expect(distanceBetween(one.paths[own], pads[pad].points)).toBeGreaterThan(0.217 - 1e-6);
+          return { up, one, isBeside: one.ways!.some(Boolean) };
+        });
+        // Once on the way up, and back once.
+        expect(found.filter(({ isBeside }, i) => i && isBeside !== found[i - 1].isBeside).length).toBe(2);
+        expect([found[0], found[50], found[101]].map(({ isBeside }) => isBeside)).toEqual([false, true, false]);
+        // Beside each other for the whole diagonal of P, or for most of that of N.
+        const [n, p] = found[50].one.paths;
+        const apart = [n, p].map((path, i) => pathLengthAway(path, [p, n][i]));
+        expect(Math.max(...apart)).toBeLessThan(net ? 2.3 : 2.9);
+        // Beside P, the part of N on its own does not grow anymore.
+        const reached = found.filter(({ isBeside }) => isBeside).map(({ one }) => Math.max(...(isBack ? one.paths[0].slice(0, 3) : one.paths[0].slice(-3)).map(([, y]) => -y)));
+        if (net) expect(Math.max(...reached) - Math.min(...reached)).toBeLessThan(1e-6);
+
+        // It stops at what is in its way, without opening.
+        const block: Point[] = net ? [[2.2, -2], [2.6, -2]] : [[1, -2], [1.2, -2]];
+        const wall = [...around, { points: block, keep: 0.217 }];
+        const stopped = exitsMoved(exit, from, at(2), 0, wall, found[50].one.ways);
+        expect(stopped!.ways!.some(Boolean)).toBe(true);
+        for (const path of stopped!.paths) expect(distanceBetween(path, block)).toBeGreaterThan(0.217 - 1e-6);
+
+        // Released there, its turn slides, and opens again near the pads.
+        const top = found[50].one.paths;
+        const track = isBack ? top[net].slice(1, 3) : top[net].slice(-3, -1);
+        const mid: Point = [(track[0][0] + track[1][0]) / 2, (track[0][1] + track[1][1]) / 2];
+        const turn = turnAt(top, pitch, mid, false, around)!;
+        expect(exitsMoved(turn, mid, mid, 0, around)!.paths).toEqual(top.map((path) => path.map(([x, y]) => [expect.closeTo(x), expect.closeTo(y)])));
+        expect(exitsMoved(turn, mid, [mid[0], mid[1] - 0.3], 0, around)!.ways!.some(Boolean)).toBe(true);
+        const low = exitsMoved(turn, mid, [mid[0], mid[1] + 1.9], 0, around)!;
+        expect(low.ways!.some(Boolean)).toBe(false);
+        expect(distanceBetween(low.paths[0], pads[1].points)).toBeGreaterThan(0.217 - 1e-6);
+      });
+    }
+  }
+
+  it('does not take for that turn any other piece of a pair', () => {
+    for (const at of [[1.5, -2], [2.06, -0.175]] as Point[]) expect(turnAt(side, pitch, at, false, [])).toBeNull();
+    expect(turnAt(facing, pitch, [1.2, 1.7], false, [])).toBeNull();
   });
 
   it('takes the other track along when only one has that piece', () => {

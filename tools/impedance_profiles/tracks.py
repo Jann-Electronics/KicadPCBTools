@@ -2,12 +2,15 @@
 import re
 from collections import defaultdict
 
+import shapely
 from kipy.board_types import ArcTrack, Track
 from kipy.geometry import Vector2
 from kipy.proto.board.board_types_pb2 import BoardLayer
 from kipy.proto.common.types import KIID
+from shapely.geometry import LineString, Point
 
 from host.errors import UserError
+from pcb.board_reader import pad_shapes
 from pcb.commits import commit
 from pcb.footprints import add_to_selection
 from pcb.geometry import mm_to_nm
@@ -21,18 +24,21 @@ MAX_GAP_WIDTHS = 3
 # The API does not show the length tuning patterns, so they come from the board text.
 _PATTERN = re.compile(r"^\t\(generated\b.*?^\t\)", re.MULTILINE | re.DOTALL)
 _MEMBERS = re.compile(r"\(members([^)]*)\)")
+# Part of a track inside the pads and vias of its net that makes it only a way out of them.
+WITHIN = 0.5
 REFUSED = "KiCad did not accept the new tracks, so no track was changed."
 
 
 class LayerTracks:
     """The tracks of the class on a layer, with their partner if they run as a pair."""
 
-    def __init__(self, tracks: list, pair: bool, class_gap: int, tuned: set[str]):
+    def __init__(self, tracks: list, pair: bool, class_gap: int, tuned: set[str], copper: dict):
         self.tracks = tracks
         self.paths = [Path(t.net.name, xy(t.start), xy(t.end), t.width, xy(t.mid) if isinstance(t, ArcTrack) else None)
                       for t in tracks]
         self.couplings: dict[int, Coupling] = (
-            couple(self.paths, lambda width: max(MAX_GAP_WIDTHS * width, 2 * class_gap)) if pair else {})
+            couple(self.paths, lambda width: max(MAX_GAP_WIDTHS * width, 2 * class_gap),
+                   {i for i, path in enumerate(self.paths) if _is_within(path, copper.get(path.net))}) if pair else {})
         self.locked = self._with_partners(i for i, t in enumerate(tracks) if t.locked)
         self.tuned = self._with_partners(i for i, t in enumerate(tracks) if t.id.value in tuned) - self.locked
 
@@ -144,6 +150,27 @@ def _joint(beside: Track, start, end) -> Track:
     return joint
 
 
+def _is_within(path: Path, copper) -> bool:
+    if copper is None or path.start == path.end:
+        return False
+    line = LineString([p for p in (path.start, path.mid, path.end) if p])
+    return line.intersection(copper).length > WITHIN * line.length
+
+
+def _copper_of(board, nets: set[str], layers) -> dict[int, dict[str, object]]:
+    """The pads and vias of some nets, by layer and net."""
+    vias = [(v.net.name, Point(xy(v.position)).buffer(v.diameter / 2)) for v in board.get_vias() if v.net.name in nets]
+    pads = {p.id.value: p for p in board.get_pads() if p.net.name in nets}
+    found = {}
+    for layer in layers:
+        parts = defaultdict(list)
+        ids = [p.id for p in pads.values() if layer in p.proto.pad_stack.layers]
+        for net, area in [*vias, *((pads[uid].net.name, area) for uid, area in pad_shapes(board, ids, layer).items())]:
+            parts[net].append(area)
+        found[layer] = {net: shapely.union_all(areas) for net, areas in parts.items()}
+    return found
+
+
 def _fixed_points(board) -> set:
     return {(item.net.name, xy(item.position)) for item in (*board.get_pads(), *board.get_vias())}
 
@@ -176,7 +203,9 @@ def _layers_of(board, name: str, field: str) -> dict[int, LayerTracks]:
              for members in _MEMBERS.findall(pattern) for uid in re.findall(r'"([^"]+)"', members)}
     gaps = [c["pairGap"] for c in classes if c["name"] in (name, "Default") and c["pairGap"] is not None]
     class_gap = mm_to_nm(gaps[0]) if gaps else 0
-    return {layer: LayerTracks(here, field == "pairWidth", class_gap, tuned) for layer, here in layers.items()}
+    is_pair = field == "pairWidth"
+    copper = _copper_of(board, {t.net.name for here in layers.values() for t in here}, layers) if is_pair else {}
+    return {layer: LayerTracks(here, is_pair, class_gap, tuned, copper.get(layer, {})) for layer, here in layers.items()}
 
 
 def _owner(found, classes: list[dict], name: str, field: str) -> str | None:

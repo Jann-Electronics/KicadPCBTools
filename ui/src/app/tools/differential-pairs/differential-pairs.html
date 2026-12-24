@@ -244,7 +244,7 @@
               }
             }
             @for (line of pieceLines(); track $index) {
-              <path class="line piece" [class.n]="!$index" [class.p]="$index" [attr.d]="line" [attr.stroke-width]="mark() * 1.2" />
+              <path class="line piece" [class.n]="!$index" [class.p]="$index" [attr.d]="line.d" [attr.stroke-width]="line.width" />
             }
             @for (line of splits(); track $index) {
               <path class="split" [attr.d]="line" />

@@ -1,7 +1,7 @@
 import { distance, distanceToPath, Point } from '../../core/geometry';
-import { farthest, fits, moved, snapped } from './drag';
+import { costOf, farthest, fits, moved, snapped } from './drag';
 import { blockedBy, Grip, Moved, Obstacle, optionsOf } from './grip';
-import { along, cross, crossingOf, distanceBetween, dot, headingOf, joined, leftOf, leg, lengthOf, minus, opposite, rounded } from './lines';
+import { along, cross, crossingOf, distanceBetween, dot, headingOf, joined, leftOf, leg, lengthOf, minus, opposite, parallel, rounded } from './lines';
 
 /** One straight piece of only one track, where N and P go on their own. */
 export interface Single {
@@ -16,6 +16,8 @@ export interface Exit extends Single {
   pair: Grip;
   isEnd: boolean;
   far: number;
+  /** If one track already goes beside the other one: how far from its pad it gets there, and both as they are. Then 'paths' is without that. */
+  beside?: { reached: number; now: readonly [Point[], Point[]] };
 }
 
 const BEND = 0.2;
@@ -28,6 +30,17 @@ const [HELD_MM, AWAY] = [1, 2];
 const SHORTEST_MM = 0.1;
 /** A track closer than this to being in line with its pad, in pitches, has no side to come from. */
 const ALMOST = 0.5;
+/** The way out of a track that goes to the other one, to turn beside it. */
+const BESIDE = 'beside';
+/** It has to be better than sliding both, or at most this much worse to stay: they would take turns. */
+const TAKEN_OVER = 0.75;
+/** How long they go together before turning, in pitches, for it to start and to stay. */
+const [TOGETHER, STILL_TOGETHER] = [0.3, 0.15];
+/** How much farther from its pad it gets there each time, until it fits. */
+const LATER_MM = 0.05;
+/** How much of only the diagonal they have to share, in pitches. */
+const ALONG = 1.5;
+const HALVINGS = 5;
 const CUT_MM = 0.15;
 /** What is lost by rounding a path. */
 const ROUNDED_MM = 1e-5;
@@ -93,8 +106,75 @@ export function heldWith({ paths, net, piece, pair, isEnd }: Exit): Moved['held'
   return (net ? [beside, own] : [own, beside]) as Moved['held'];
 }
 
-/** The pair closing farther from the pads or closer to them, in both tracks: straight out of the pad or across, and then at 45 degrees. It stops before touching something. */
-export function exitsMoved(exit: Exit, from: Point, to: Point, reach: number, obstacles: readonly Obstacle[] = []): Moved | null {
+/** Both tracks from their pads to the line of the pair. With one beside the other, also the line in the middle until there. */
+interface Heads {
+  heads: [Point[], Point[]];
+  line: Point[];
+  cost: number;
+  way: string;
+}
+
+/** A track out of its pad, straight or across and then at 45 degrees, to a line that is 'aside' to the left. It gets there 'reached' farther on. */
+function headOf(pad: Point, lane: Point, aside: number, reached: number): Point[] {
+  const [size, across] = [Math.abs(aside), aside < 0 ? opposite(leftOf(lane)) : leftOf(lane)];
+  const diagonal = Math.min(size, reached);
+  const turn = along(along(pad, across, size - diagonal), lane, reached - diagonal);
+  return joined([pad, turn, along(along(turn, across, diagonal), lane, diagonal)]);
+}
+
+/** The same, with the other track going beside the one that is held as soon as it fits: along its first piece, or only along its diagonal. Null if it does not fit before that turn. */
+function besideHeads(heads: Heads['heads'], net: number, pitch: number, lane: Point, obstacles: readonly Obstacle[], wasBeside: boolean, least = SHORTEST_MM): Heads | null {
+  const [track, own] = [heads[net], heads[1 - net]];
+  const [pad, joint] = [track[0], track[track.length - 1]];
+  const left = leftOf(lane);
+  // Only if it goes straight out of its pad, or at 45 degrees.
+  if (track.length < 2 || (track.length > 2 && Math.abs(dot(minus(track[1], pad), left)) > TINY)) return null;
+  const rise = headingOf(track[track.length - 2], joint);
+  if (dot(rise, lane) < TINY || Math.abs(dot(rise, left)) < TINY) return null;
+  const apart = Math.sign(dot(minus(own[own.length - 1], joint), left)) * pitch;
+  const whole = [...track, along(joint, lane, 1)];
+  const [beside, middle] = [apart, apart / 2].map((away) => parallel(whole, away).slice(0, -1));
+  const last = beside[beside.length - 1];
+  const longest = distance(beside[beside.length - 2], last);
+  // With other places to go beside it, it does not have to hold on to this one.
+  const together = (wasBeside && longest < ALONG * pitch ? STILL_TOGETHER : TOGETHER) * pitch;
+  const wayTo = (shared: number): Heads | null => {
+    const meet = along(last, rise, -shared);
+    const aside = dot(minus(meet, own[0]), left);
+    const room = dot(minus(meet, own[0]), lane) - together;
+    for (let reached = Math.max(least, SHORTEST_MM); reached < room; reached += LATER_MM) {
+      const way = headOf(own[0], lane, aside, reached);
+      if (blockedBy(way, 1 - net, obstacles) || distanceBetween([...way, meet], track) < pitch - ROUNDED_MM) continue;
+      const other = joined([...way, meet, last]);
+      const line = shared === longest && track.length > 2
+        ? [along(middle[0], lane, Math.max(0, dot(minus(way[way.length - 1], pad), lane))), ...middle.slice(1)]
+        : [along(meet, leftOf(rise), -apart / 2), middle[middle.length - 1]];
+      const found: Heads['heads'] = net ? [other, track] : [track, other];
+      return { heads: found, line, cost: costOf(found, pad, lane, lengthOf(line)), way: BESIDE };
+    }
+    return null;
+  };
+  const first = track.length > 2 ? wayTo(longest) : null;
+  if (first) return first;
+  const step = LATER_MM * Math.SQRT2;
+  for (let shared = longest - step; shared > ALONG * pitch; shared -= step) {
+    let best = wayTo(shared);
+    if (!best) continue;
+    // Up to where it fits, for it not to go in steps.
+    for (let i = 0, [free, blocked] = [shared, shared + step]; i < HALVINGS; i++) {
+      const far = (free + blocked) / 2;
+      const found = wayTo(far);
+      if (found) [best, free] = [found, far];
+      else blocked = far;
+    }
+    return best;
+  }
+  return null;
+}
+
+/** The pair closing farther from the pads or closer to them, in both tracks: straight out of the pad or across, and then at 45 degrees. It stops before touching something.
+ * Far from the pads, the other track goes beside the one that is held. 'seen' has the ways out on screen. */
+export function exitsMoved(exit: Exit, from: Point, to: Point, reach: number, obstacles: readonly Obstacle[] = [], seen?: Moved['ways']): Moved | null {
   const { paths, pitch, net, piece, pair, isEnd } = exit;
   const turned = <T>(path: readonly T[]) => (isEnd ? [...path].reverse() : [...path]);
   const [middle, stays] = [turned(pair.middle), (isEnd ? pair.tails : pair.heads).map(turned)];
@@ -103,29 +183,83 @@ export function exitsMoved(exit: Exit, from: Point, to: Point, reach: number, ob
     const [pad, joint] = [stay[0], stay[stay.length - 1]];
     const aside = dot(minus(joint, pad), leftOf(lane));
     // A tiny step stays where it is, unless it is the one that is held.
-    return { stay, isStill: one !== net && Math.abs(aside) < ALMOST * pitch, pad, size: Math.abs(aside), across: aside < 0 ? opposite(leftOf(lane)) : leftOf(lane), ahead: dot(minus(joint, pad), lane) };
+    return { stay, isStill: one !== net && Math.abs(aside) < ALMOST * pitch, pad, aside, size: Math.abs(aside), across: aside < 0 ? opposite(leftOf(lane)) : leftOf(lane), ahead: dot(minus(joint, pad), lane) };
   });
   const [heading, by] = [headingOf(paths[net][piece], paths[net][piece + 1]), minus(to, from)];
   const { across } = ways[net];
   // A piece only moves to its sides.
   const asked = (Math.abs(dot(heading, across)) > TINY ? dot(by, lane) : 0) - (Math.abs(dot(heading, lane)) > TINY ? dot(by, across) : 0);
   const places = [...ways.filter(({ isStill }) => !isStill).map(({ size, ahead }) => ({ line: size - ahead, near: reach })), { line: 0, near: reach / 3 }];
-  const [room, touched] = [least(paths, pitch), allBlocked(paths, obstacles)];
-  return farthest(snapped(asked, places), (far) => {
-    const heads = ways.map(({ stay, isStill, pad, size, across: aside, ahead }) => {
-      if (isStill) return stay;
-      // The one that gets to its end waits there for the other one.
-      const reached = Math.max(Math.min(size, SHORTEST_MM), ahead + far);
-      const diagonal = Math.min(size, reached);
-      const turn = along(along(pad, aside, size - diagonal), lane, reached - diagonal);
-      return joined([pad, turn, along(along(turn, aside, diagonal), lane, diagonal)]);
-    });
+  const [room, touched] = [least(paths, pitch), allBlocked(exit.beside?.now ?? paths, obstacles)];
+  const wasBeside = seen ? seen[isEnd ? 1 : 0] === BESIDE : !!exit.beside;
+  const withHeads = ({ heads, line, way }: Heads, far: number): Moved | null => {
     const next = paths.map((path, one) => turned(joined([...heads[one], ...turned(path).slice(stays[one].length)].map(rounded)))) as [Point[], Point[]];
     const start = Math.max(...heads.map((head) => dot(minus(head[head.length - 1], middle[0]), lane)));
     if (start > distance(middle[0], middle[1]) - pitch / 4 || distanceBetween(...next) < room || allBlocked(next, obstacles) > touched) return null;
-    const line = turned([along(middle[0], lane, start), ...middle.slice(1, pair.isLoose ? undefined : -1)]).map(rounded);
-    return { paths: next, corners: line, held: heads.map((head) => (head.length > 1 ? head.slice(-2) : [head[0], head[0]])) as Moved['held'], far };
+    const corners = turned([...(line.length ? line : [along(middle[0], lane, start)]), ...middle.slice(1, pair.isLoose ? undefined : -1)]).map(rounded);
+    return { paths: next, corners, held: heads.map((head) => (head.length > 1 ? head.slice(-2) : [head[0], head[0]])) as Moved['held'], far, ways: isEnd ? ['', way] : [way, ''] };
+  };
+  return farthest(snapped(asked, places), (far) => {
+    // The one that gets to its end waits there for the other one.
+    const heads = ways.map(({ stay, isStill, pad, aside, size, ahead }, one) => {
+      const reached = Math.max(Math.min(size, SHORTEST_MM), ahead + far);
+      const headAt = (later: number) => headOf(pad, lane, aside, reached + later);
+      if (isStill) return stay;
+      // The one that was beside it opens again where it fits, even if the held one goes on.
+      const later = exit.beside && one !== net ? Array.from({ length: Math.ceil(size / LATER_MM) }, (_, i) => i * LATER_MM).find((more) => !blockedBy(headAt(more), one, obstacles)) : 0;
+      return headAt(later ?? 0);
+    }) as Heads['heads'];
+    const slid: Heads = { heads, line: [], cost: costOf(heads, middle[0], lane), way: '' };
+    const beside = ways[1 - net].isStill ? null : besideHeads(heads, net, pitch, lane, obstacles, wasBeside, exit.beside?.reached);
+    if (beside && beside.cost < slid.cost + (wasBeside ? TAKEN_OVER : 0)) {
+      const found = withHeads(beside, far);
+      // Already beside each other, they stop at what is in their way, and do not open to go past it.
+      if (found || wasBeside) return found;
+    }
+    return withHeads(slid, far) ?? (beside && withHeads(beside, far));
   });
+}
+
+/** The turn of a pair next to its pads, if one track went beside the other one for it: as a way out, to slide or to open again. Null if it is any other piece. */
+export function turnAt(paths: readonly [Point[], Point[]], pitch: number, at: Point, isLoose: boolean, obstacles: readonly Obstacle[]): Exit | null {
+  const [closest] = optionsOf(paths, pitch, at, isLoose, []);
+  if (!closest) return null;
+  const { one: { piece }, whole: pair } = closest;
+  for (const isEnd of [false, true]) {
+    if (isEnd ? pair.isAfter || pair.isLoose : pair.isBefore) continue;
+    const turned = <T>(path: readonly T[]) => (isEnd ? [...path].reverse() : [...path]);
+    const middle = turned(pair.middle);
+    const next = (isEnd ? middle.length - 2 - piece : piece) + 1;
+    if (next > middle.length - 2) continue;
+    const lane = headingOf(middle[next], middle[next + 1]);
+    for (const net of [0, 1]) {
+      const [track, other] = [turned(paths[net]), turned(paths[1 - net])];
+      const side = (net ? 1 : -1) * (isEnd ? -pair.side : pair.side) * pitch;
+      // The piece out of the pad, if there is one, goes like the one after the turn.
+      const turn = track.findIndex((point, i) => i > 0 && i < track.length - 1 && dot(headingOf(point, track[i + 1]), lane) > 1 - TINY && dot(headingOf(track[i - 1], point), lane) < 1 - TINY);
+      if (turn < 1 || turn > 2) continue;
+      const joint = parallel(track.slice(0, turn + 2), side)[turn];
+      const last = other.findIndex((point) => distance(point, joint) < SAME_MM);
+      // Where the pads are already at the gap, there is nothing to open.
+      if (last < 3) continue;
+      const pad = other[0];
+      const head = headOf(pad, lane, dot(minus(joint, pad), leftOf(lane)), dot(minus(joint, pad), lane));
+      const opened = [track.slice(0, turn + 1), head];
+      const wholes = [track, joined([...head, ...other.slice(last + 1)])];
+      const inOrder = (both: Point[][]) => (net ? [...both].reverse() : both).map(turned) as [Point[], Point[]];
+      const exit: Exit = {
+        paths: inOrder(wholes), pitch, net, piece: isEnd ? track.length - 1 - turn : turn - 1, isEnd, far: 0,
+        pair: { ...pair, middle: turned(middle.slice(next)), ...(isEnd ? { tails: inOrder(opened) } : { heads: inOrder(opened) }) },
+      };
+      // Only if that is how it is now: as soon as it fits, or later if the user arranged it.
+      const found = [0, dot(minus(other[last - 2], pad), lane)].map((reached): Exit => ({ ...exit, beside: { reached, now: paths } })).find((one) => {
+        const now = exitsMoved(one, at, at, 0, obstacles)?.paths;
+        return now?.every((path, i) => path.length === paths[i].length && path.every((point, k) => distance(point, paths[i][k]) < SAME_MM));
+      });
+      if (found) return found;
+    }
+  }
+  return null;
 }
 
 /** Moves only that piece, and its track joins the pair closer to the pads or farther from them. What goes together stays in its line. */

@@ -369,6 +369,34 @@ describe('Sketch', () => {
     }
   });
 
+  it('takes one track beside the other far from the pads, and it slides and opens again in another drag', () => {
+    const { sketch, measure } = open();
+    const pads = [{ ...place('J', 0, [F]), points: [[1.7, -4], [2.1, -4]] as [Point, Point] }, { ...place('D', 10, [F]), points: [[0, 0], [2.6, 0]] as [Point, Point] }];
+    sketch.pairs.set([{ ...PAIR, places: pads, missing: [] }]);
+    sketch.copperOf = () => [0, 2.6].map((x) => ({ points: [[x - 0.6, -0.4], [x + 0.6, -0.4], [x + 0.6, 0.4], [x - 0.6, 0.4], [x - 0.6, -0.4]] as Point[], keep: 0 }));
+    const paths: [Point[], Point[]] = [[[1.7, -4], [1.7, -0.8], [0.9, 0], [0, 0]], [[2.1, -4], [2.1, -0.5], [2.6, 0]]];
+    sketch.sections.set([{ ...half(), tip: '', ends: ['n0,p0', 'n10,p10'], route: { ...half().route!, legs: [{ layer: F, width: 0.2, gap: 0.2, corners: [], first: [1.9, -4], last: [1.9, -0.8], paths }] } }]);
+    sketch.select(null, 'r');
+    const dragged = (from: Point, up: number) => {
+      let held = sketch.grab(sketch.selected()!, 0, from)!;
+      for (let i = 1; i <= 10; i++) {
+        held = sketch.drag(held, from, [from[0], from[1] - (up * i) / 10], 0)!.held;
+        measure();
+      }
+      return sketch.drawn()[0].paths[0]!;
+    };
+    const isBeside = ([n]: [Point[], Point[]]) => n.some(([x]) => Math.abs(x - 2.2) < 1e-6);
+    const first = dragged([2.35, -0.25], 1.8);
+    expect(isBeside(first)).toBe(true);
+    expect(first[1]).toEqual([[2.1, -4], [2.1, -2.3], [2.6, -1.8], [2.6, 0]].map((at) => at.map((value) => expect.closeTo(value))));
+    expect(isBeside(dragged([2.35, -2.05], 0.3))).toBe(true);
+    expect(isBeside(dragged([2.35, -2.35], -1.6))).toBe(false);
+    sketch.undo();
+    expect(isBeside(sketch.drawn()[0].paths[0]!)).toBe(true);
+    for (let i = 0; i < 2; i++) sketch.undo();
+    expect(sketch.drawn()).toEqual([]);
+  });
+
   it('moves a loose end with its piece, and it can go on from there', () => {
     const { sketch, click, measure } = open();
     sketch.sections.set([half()]);

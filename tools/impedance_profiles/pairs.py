@@ -64,11 +64,11 @@ class Coupling:
     partners: list[int]
 
 
-def couple(paths: list[Path], max_gap) -> dict[int, Coupling]:
-    """Segments of a layer that run next to those of the other net of the pair. 'max_gap' takes the width."""
+def couple(paths: list[Path], max_gap, alone=frozenset()) -> dict[int, Coupling]:
+    """Segments of a layer that run next to those of the other net of the pair, without those in 'alone'. 'max_gap' takes the width."""
     nets = defaultdict(list)
     for index, path in enumerate(paths):
-        if path.start != path.end:
+        if path.start != path.end and index not in alone:
             nets[path.net].append(index)
     edges = defaultdict(dict)
     for net, own in nets.items():

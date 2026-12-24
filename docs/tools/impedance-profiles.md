@@ -22,7 +22,7 @@ The solver gives the impedance (differential and common for pairs), the delay, t
 
 - KiCad keeps one width and one gap per net class, for every layer. The class gets the values of the first layer in use. If the layers need different values, you choose which one.
 - Applying can also resize the routed tracks of the class, each with the width of its layer. You can leave out a width, for thin stretches that reach a pad.
-- In a pair, both tracks move to leave the gap of the profile. Pads, vias and crossings do not move, and what does not fit stays as it was. The same goes for a pair that would leave a via or a branch behind.
+- In a pair, both tracks move to leave the gap of the profile. Pads, vias and crossings do not move, and what does not fit stays as it was. The same goes for a pair that would leave a via or a branch behind. The short tracks inside a pad or a via are not measured as a pair.
 - Locked tracks do not change. The ones in length tuning patterns only change if you ask for it, and then they have to be tuned again.
 - The distance to ground of a coplanar line is the clearance of the class, unless you type another.
 

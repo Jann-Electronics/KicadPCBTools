@@ -355,6 +355,31 @@ describe('DifferentialPairs', () => {
     expect(page.querySelectorAll('.handle').length).toBe(0);
   });
 
+  for (const isSelected of [true, false]) {
+    it(`moves both vias when one of them is taken without a jump, ${isSelected ? 'selected' : 'not selected yet'}`, async () => {
+      const leg = (layer: number, from: number, to: number) => ({
+        layer, width: 0.2, gap: 0.2, corners: [], first: [from, 10], last: [to, 10], paths: [[[from, from < 6 ? 9.8 : 9.65], [to, to > 6 ? 9.8 : 9.65]], [[from, from < 6 ? 10.2 : 10.35], [to, to > 6 ? 10.2 : 10.35]]],
+      });
+      const vias = [0, 1].map((net) => ({ net, at: [6, net ? 10.35 : 9.65], diameter: 0.45, drill: 0.2 }));
+      const route = { ...ROUTED.route, legs: [leg(3, 1, 6), leg(34, 6, 11)], vias: [vias.map(({ at }) => at)], via: 0.45, drill: 0.2 };
+      const { page, button, send, last } = open({ routed: { ...ROUTED, vias, route } });
+      await see(() => expect(button('J1 to U1')).toBeTruthy());
+      if (isSelected) {
+        button('J1 to U1').click();
+        send('pointermove', [6, 9.5]);
+        await see(() => expect(page.querySelectorAll('.piece').length).toBe(2));
+        expect(+page.querySelector('.piece')!.getAttribute('stroke-width')!).toBeGreaterThan(0.45);
+      }
+      // By its ring, outside the circle between both.
+      drag(send, [6, 9.5], [7, 12.5]);
+      await see(() => expect(button('Apply to KiCad').disabled).toBe(false));
+      button('Apply to KiCad').click();
+      await see(() => expect(last('draw')).toBeTruthy());
+      const [[n, p]] = last('draw').traces[0].vias;
+      expect([(n[0] + p[0]) / 2, (n[1] + p[1]) / 2]).toEqual([expect.closeTo(7), expect.closeTo(13)]);
+    });
+  }
+
   it('splits a piece from the menu of the right button, and moves only one half', async () => {
     const { page, button, right, send, press, last } = open({ routed: ROUTED });
     await see(() => expect(button('J1 to U1')).toBeTruthy());

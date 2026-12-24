@@ -6,10 +6,10 @@ import unittest
 from types import SimpleNamespace
 
 from kipy.board import BoardStackup
-from kipy.board_types import ArcTrack, Track, Zone
+from kipy.board_types import ArcTrack, Pad, Track, Via, Zone
 from kipy.geometry import Vector2
 from kipy.project_types import NetClass
-from kipy.proto.board import board_pb2
+from kipy.proto.board import board_commands_pb2, board_pb2
 from kipy.proto.board.board_types_pb2 import BoardLayer, ZoneType
 from kipy.proto.common.commands.editor_commands_pb2 import AddToSelection, CreateItems, ItemStatusCode, UpdateItems
 from kipy.proto.common.types import DocumentSpecifier
@@ -79,10 +79,12 @@ class FakeKiCad:
         self.selected = []
         self.text = ""
         self.zones = []
+        self.vias = []
+        self.pads = []
         self.nets = {}  # Net to its net classes, as KiCad returns them.
         self.board = SimpleNamespace(
             get_project=lambda: project, get_stackup=stackup, get_tracks=lambda: self.tracks, document=DocumentSpecifier(),
-            get_as_string=lambda: self.text, get_zones=lambda: self.zones, get_pads=lambda: [], get_vias=lambda: [], clear_selection=lambda: self.selected.clear(),
+            get_as_string=lambda: self.text, get_zones=lambda: self.zones, get_pads=lambda: self.pads, get_vias=lambda: self.vias, clear_selection=lambda: self.selected.clear(),
             get_netclass_for_nets=lambda nets: {n.name: self._effective(self.nets.get(n.name, ["Default"])) for n in nets},
             client=SimpleNamespace(send=self._send_to_board))
 
@@ -101,6 +103,14 @@ class FakeKiCad:
                 packed.Unpack(new.proto)
                 changed[new.id.value] = new
             self.tracks = [changed.get(t.id.value, t) for t in self.tracks]
+        if isinstance(command, board_commands_pb2.GetPadShapeAsPolygon):
+            for pad in (p for p in self.pads if p.id in command.pads):
+                reply.pads.append(pad.id)
+                outline = reply.polygons.add().outline
+                outline.closed = True
+                for dx, dy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                    point = outline.nodes.add().point
+                    point.x_nm, point.y_nm = pad.position.x + dx * 150000, pad.position.y + dy * 150000
         if isinstance(command, AddToSelection):
             self.selected += [i.value for i in command.items]
         if isinstance(command, CreateItems):
@@ -223,6 +233,36 @@ class ImpedanceProfiles(unittest.TestCase):
         self.assertEqual([(g["width"], g["gap"], g["count"]) for g in self.tool.tracks("USB", "pairWidth")],
                          [(0.224, 0.15, 2), (0.2, None, 1), (0.224, None, 4)])
         self.assertEqual([t.start.y for t in self.kicad.tracks[:3]], [-22000, 352000, 3000000])
+
+    def test_the_short_ways_out_of_vias_and_pads_are_not_a_pair(self):
+        self.kicad.nets = {"D+": ["USB"], "D-": ["USB"]}
+
+        def via(net, y):
+            item = Via()
+            item.proto.net.name, item.position, item.diameter = net, Vector2.from_xy_mm(0, y), 450000
+            return item
+
+        def pad(net, y):
+            item = Pad()
+            item.proto.net.name, item.proto.id.value, item.position = net, net, Vector2.from_xy_mm(0, y)
+            item.proto.pad_stack.layers.append(BoardLayer.BL_F_Cu)
+            return item
+
+        # Across the centers of two vias 0.577 mm apart, and the pair itself farther on.
+        self.route(*(track(net, 0.224, length=length, y=y) for length, ys in ((0.1, (0, 0.577)), (10, (5, 5.375))) for net, y in zip(("D+", "D-"), ys)))
+        gaps = lambda: [(g["gap"], g["count"]) for g in self.tool.tracks("USB", "pairWidth")]
+        self.assertEqual(gaps(), [(0.151, 2), (0.353, 2)])
+        for name, make in (("vias", via), ("pads", pad)):
+            with self.subTest(name):
+                self.kicad.vias, self.kicad.pads = [], []
+                setattr(self.kicad, name, [make("D+", 0), make("D-", 0.577)])
+                self.assertEqual(gaps(), [(0.151, 2), (None, 2)])
+                # Those of another net do not count.
+                setattr(self.kicad, name, [make("GND", 0), make("GND", 0.577)])
+                self.assertEqual(gaps(), [(0.151, 2), (0.353, 2)])
+        # A long track that only starts in a via is still a pair.
+        self.kicad.pads, self.kicad.vias = [], [via("D+", 5), via("D-", 5.375)]
+        self.assertEqual(gaps(), [(0.151, 2), (0.353, 2)])
 
     def route_two_pairs(self):
         self.kicad.nets = {"D+": ["USB"], "D-": ["USB"]}

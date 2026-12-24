@@ -23,7 +23,7 @@ Draws both tracks of a pair at once, from pad to pad, with the width and the gap
 | Ctrl+Z, Ctrl+Y | Undo and redo what is drawn. |
 | Click a drawn pair | Selects it, also beside its pads, to change its sizes or delete it. |
 | Drag one of the tracks | Moves that straight piece of both tracks, or only of that one if N and P go on their own. It keeps its angle, and the pieces beside it follow. |
-| Drag the vias | Moves them. |
+| Drag one of the vias, or the circle between them | Moves both. The tracks beside them follow, on the two layers. |
 | Right-click one of the tracks | Opens a menu to split that piece in two, take a split away, separate N and P or bring them together, or delete the pair. |
 | Click a corner | Chooses it. Then the arrows move it and Delete takes it away. |
 | Delete | Takes away the chosen corner or vias, or the whole pair. |
@@ -37,7 +37,7 @@ A drag never separates them or brings them together: that is your choice, in the
 
 Split a piece to move only one half: a small gap marks the split, in N and P. Drag one half and the other stays, joined to it at 45 degrees. Until then the pair does not change. Take the half back in line and they are one piece again. Splits are not sent to KiCad.
 
-The piece that will move is marked when the pointer is over it. Pads and vias stay in their place. The tracks only go apart next to them, and the plugin chooses that way out while you drag, for the pair to be together as long as it can. It keeps the one on screen unless it does not fit or another one is clearly better. Drag one of those ways out to arrange them: both tracks move, and the pair closes closer to the pads or farther from them. It stays like that when you move the piece after it, unless it does not fit anymore or touches something. Once the pair is on the board, the plugin chooses again. If only one track has the piece you hold, the other one goes beside it. Hold Shift to move only one way out. A piece stops where it does not fit anymore. Close to being in line with another one, it snaps to it and both become one. The small steps left in the rest of that part join by themselves while you drag. What you drag does not go around what is in the middle: it stays where you leave it, and turns red if it is too close.
+The piece that will move is marked when the pointer is over it. Pads and vias stay in their place. The tracks only go apart next to them, and the plugin chooses that way out while you drag, for the pair to be together as long as it can. It keeps the one on screen unless it does not fit or another one is clearly better. Drag one of those ways out to arrange them: both tracks move, and the pair closes closer to the pads or farther from them. Far from them, the track you hold leads, and the other one goes beside it where it fits, to be at the gap sooner. It stays like that when you move the piece after it, unless it does not fit anymore or touches something. Once the pair is on the board, the plugin chooses again. If only one track has the piece you hold, the other one goes beside it. Hold Shift to move only one way out. A piece stops where it does not fit anymore. Close to being in line with another one, it snaps to it and both become one. The small steps left in the rest of that part join by themselves while you drag. What you drag does not go around what is in the middle: it stays where you leave it, and turns red if it is too close.
 
 What is drawn and not placed is kept in the project, in `pcb_tools.json`. It is there after closing the window.
 

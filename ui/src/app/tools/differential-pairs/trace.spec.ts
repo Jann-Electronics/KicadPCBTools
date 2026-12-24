@@ -1,6 +1,6 @@
 import { distance, distanceToPath, Point } from '../../core/geometry';
 import { Ends, PairRules } from './pairs';
-import { cornersOf, couplesOf, layersOf, measuresOf, orderIn, shapeOf, tipOf, Trace, withoutStop } from './trace';
+import { cornersOf, couplesOf, layersOf, measuresOf, orderIn, roomFor, shapeOf, tipOf, Trace, withoutStop } from './trace';
 
 const [F, B] = [3, 34];
 const RULES: PairRules = {
@@ -46,6 +46,20 @@ describe('trace', () => {
     const sizes = { layers: { [B]: { width: 0.3 } } };
     const { legs } = shapeOf(trace([{ at: [10, 0], layer: B }]), J, U, measuresOf(RULES, sizes), RULES);
     expect(legs.map(({ width }) => width)).toEqual([0.2, 0.3]);
+  });
+
+  it('leaves room for the pair to open to the vias after what is placed', () => {
+    const tip: Ends = { points: [[5, -0.2], [5, 0.2]], heading: [1, 0] };
+    const room = (x: number, y = 0) => roomFor(tip, [x, y], [F, B], measuresOf(RULES), RULES);
+    // They wait still while the pointer is too close, and then they are at it.
+    const waits = [5.05, 5.2, 5.4].map((x) => room(x).at);
+    expect(waits[0][0]).toBeGreaterThan(5.4);
+    expect(waits[0][0]).toBeLessThan(6.2);
+    expect(waits).toEqual([waits[0], waits[0], waits[0]]);
+    expect(room(8).at).toEqual([8, 0]);
+    // Across the pair, with N on its side, also when the pointer shakes.
+    for (const [x, y] of [[5.1, 0.05], [5.5, -0.1], [6.5, 0.1], [8, 0.3]]) expect(room(x, y).across![0]).toBeCloseTo(0);
+    expect(room(8).across![1]).toBeGreaterThan(0);
   });
 
   it('takes vias away with those they need', () => {

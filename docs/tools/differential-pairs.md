@@ -15,7 +15,7 @@ Draws both tracks of a pair at once, from pad to pad, with the width and the gap
 
 | | |
 |---|---|
-| V | Vias to the other layer. Again, to the next one. The layer buttons and the keys 1, 2, 3... choose one. |
+| V | Vias to the other layer. Again, to the next one, also if you just placed them. After the last layer, they go away. The layer buttons and the keys 1, 2, 3... choose one. |
 | Enter, or a click on the last corner | Leaves the pair there. Click its last corner to go on, or end another one at its tips. It can be placed half way. |
 | / | Changes how the pair leaves the pads. |
 | Backspace | Goes one step back. |
@@ -58,6 +58,8 @@ A pair whose tracks branch, or whose N and P do not go together in a long way, c
 If you change or delete those tracks in KiCad meanwhile, what you did with them here is discarded, and the plugin tells you.
 
 ## Vias
+
+What you placed stays as it is. If the pointer is too close to it for the pair to open, the vias wait a bit ahead, where they fit. They stay across the pair and only turn if it changes direction or they do not fit.
 
 The size comes from the net class. They are through vias, measured against the copper of every layer. The pair opens only what they need: the clearance, the distance between holes, or the via gap of the net class.
 

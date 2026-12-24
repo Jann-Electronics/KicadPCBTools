@@ -1,6 +1,6 @@
 import { distance, Point } from '../../core/geometry';
 import { BLOCKED, Drawing, drawPair } from './draw';
-import { headingOf, minus } from './lines';
+import { along, cross, dot, headingOf, leftOf, minus, opposite } from './lines';
 import { Ends, middleOf, PairRules } from './pairs';
 
 /** A corner or, with a layer, a couple of vias to go on there. */
@@ -82,6 +82,15 @@ const TURNS: Point[] = [[1, 0], [Math.SQRT1_2, Math.SQRT1_2], [0, 1], [-Math.SQR
 const NO_WAY = 1000;
 /** In mm of track: what another way has to save to take the place of the one on screen. */
 const STAY = 0.5;
+/** In mm of track: what the bends to get to a couple of vias can cost. With more, the pair goes back or around itself. */
+const MAX_BENDS = 2.5;
+/** How far ahead a couple of vias waits for the pair to have room to open, and the steps to find it. */
+const AHEAD_MM = 3;
+const STEP_MM = 0.05;
+/** How far from the pointer they can go to stay across the pair. */
+const ACROSS_MM = 0.8;
+/** The cosine of how far the pointer has to turn for them to turn too: more than half a step, for them not to go back and forth. */
+const SAME_WAY = Math.cos(Math.PI / 6);
 const MAX_KNOWN = 4000;
 
 /** The first of the sizes that has each value wins. */
@@ -108,6 +117,8 @@ export function layersOf({ layer, stops }: Pick<Trace, 'layer' | 'stops'>): numb
 export interface Seen {
   forms: (string | undefined)[];
   turns: Point[];
+  /** For the last couple, to stay across the pair as long as it can be drawn. */
+  across?: Point;
 }
 
 /** The couples of vias that each change of layer can be, turned every 45 degrees unless it is as it was on the board. */
@@ -115,11 +126,51 @@ export function couplesOf(trace: Trace, measures: Measures, rules: PairRules): E
   let now = trace.layer;
   return trace.stops.flatMap(({ at, layer, across }) => {
     if (layer === undefined) return [];
-    const apart = viaPitch(measures, rules, [now, layer]);
-    const keep = (measures.via + Math.max(measures.width(now), measures.width(layer))) / 2 + rules.clearance;
+    const [apart, keep] = [viaPitch(measures, rules, [now, layer]), keepOf(measures, rules, [now, layer])];
     now = layer;
     return [(across && Math.hypot(...across) > apart - 1e-3 ? [coupleAt(at, across)] : couplesAt(at, apart)).map((couple) => ({ ...couple, keep }))];
   });
+}
+
+/** From N to P for a pair that goes that way, if it was 'turn' when it went the other one. */
+function acrossOf(heading: Point, other: Point, turn: Point): Point {
+  const left = leftOf(heading);
+  return cross(other, turn) < 0 ? left : opposite(left);
+}
+
+/** The way a pair goes to a pointer over there, in steps of 45 degrees. */
+function wayOf(heading: Point, turn: Point, goes: Point, before?: Point): Point {
+  const ways = [...TURNS, ...TURNS.map(opposite)];
+  const same = before && ways.find((way) => isAlong(acrossOf(way, heading, turn), before));
+  return same && dot(same, goes) >= SAME_WAY ? same : ways.reduce((best, way) => (dot(way, goes) > dot(best, goes) ? way : best));
+}
+
+/**
+ * Where a couple of vias goes for a pointer there: right at it, or as soon after what is already placed as the pair can open to it.
+ * Across the way it goes if that is not far from the pointer, and then 'across' is from N to P. 'before' is how they were.
+ */
+export function roomFor(from: Ends, at: Point, [now, next]: [number, number], measures: Measures, rules: PairRules, before?: Point): { at: Point; across?: Point } {
+  const middle = middleOf(from.points);
+  const [pitch, apart, keep] = [measures.width(now) + measures.gap(now), viaPitch(measures, rules, [now, next]), keepOf(measures, rules, [now, next])];
+  const fits = (place: Point, turn?: Point) => couplesAt(place, apart).some((couple) => (!turn || isTurned(couple, turn)) && costOf(from, [], { ...couple, keep }, pitch) <= distance(middle, place) + MAX_BENDS
+    && (!from.keep || couple.points.every((one) => from.points.every((other) => distance(one, other) >= apart - 1e-4))));
+  if (!(pitch > 0)) return { at };
+  const goes: Point = distance(middle, at) > 1e-6 ? headingOf(middle, at) : [1, 0];
+  const heading = from.heading ? wayOf(from.heading, turnOf(from), distance(middle, at) < 2 * pitch ? from.heading : goes, before) : goes;
+  const ahead = dot(minus(at, middle), heading);
+  const beside = along(at, heading, -ahead);
+  // Always in the same places, for the vias to stay still while they wait.
+  const placeFor = (most: number, turn?: Point): Point | null => {
+    if (fits(at, turn)) return at;
+    for (let step = Math.max(0, Math.ceil(ahead / STEP_MM)); step * STEP_MM <= most; step++) {
+      const place = along(beside, heading, step * STEP_MM);
+      if (fits(place, turn)) return place;
+    }
+    return null;
+  };
+  const across = from.heading ? acrossOf(heading, from.heading, turnOf(from)) : undefined;
+  const best = across && placeFor(Math.max(0, ahead) + ACROSS_MM, across);
+  return best ? { at: best, across } : { at: placeFor(AHEAD_MM) ?? at };
 }
 
 /**
@@ -136,11 +187,31 @@ export function shapeOf(trace: Trace, start: Ends, end: Ends | null, measures: M
   }
   const pitches = parts.map(({ layer }) => measures.width(layer) + measures.gap(layer));
   const nodes: (Ends | null)[][] = [[start], ...couples, [end]];
+  const sourceTo = (i: number, from: Ends, count: number, points?: Point[]) => {
+    const { layer, corners } = parts[i];
+    return JSON.stringify([from.points, corners.slice(0, count), points, layer, measures.width(layer), measures.gap(layer)], rounded);
+  };
+  /** What is already placed of a leg, up to one of its corners, and what is left. */
+  const headOf = (i: number, from: Ends) => {
+    const { corners } = parts[i];
+    const count = corners.reduce((found, _, at) => (trace.held?.[sourceTo(i, from, at + 1)] ? at + 1 : found), 0);
+    if (!count) return null;
+    const head = trace.held![sourceTo(i, from, count)];
+    return { head, tip: tipOf({ legs: [], vias: [] }, [head])!, rest: corners.slice(count) };
+  };
+  const costTo = (i: number, from: Ends, to: Ends | null) => {
+    const placed = to && headOf(i, from);
+    return placed ? costOf(placed.tip, placed.rest, to, pitches[i]) : costOf(from, parts[i].corners, to, pitches[i]);
+  };
   // The cheapest way to get to each couple, with the one it comes from.
   let reached = [{ cost: 0, path: [0] }];
-  parts.forEach(({ corners }, i) => {
+  const stayOf = (to: Ends | null, i: number) => {
+    if (to && i === couples.length - 1 && isTurned(to, seen?.across)) return MAX_BENDS;
+    return to && isTurned(to, seen?.turns[i]) ? STAY : 0;
+  };
+  parts.forEach((_, i) => {
     reached = nodes[i + 1].map((to, at) => reached
-      .map(({ cost, path }, from) => ({ cost: cost + costOf(nodes[i][from]!, corners, to, pitches[i]) - (to && isTurned(to, seen?.turns[i]) ? STAY : 0) + (free[i]?.[at] === false ? BLOCKED : 0), path: [...path, at] }))
+      .map(({ cost, path }, from) => ({ cost: cost + costTo(i, nodes[i][from]!, to) - stayOf(to, i) + (free[i]?.[at] === false ? BLOCKED : 0), path: [...path, at] }))
       .reduce((best, one) => (one.cost < best.cost ? one : best)));
   });
   const path = reached[0].path;
@@ -148,8 +219,7 @@ export function shapeOf(trace: Trace, start: Ends, end: Ends | null, measures: M
   return {
     legs: parts.map(({ layer, corners }, i) => {
       const [from, to] = [nodes[i][path[i]]!, nodes[i + 1][path[i + 1]]];
-      const sourceTo = (count: number, points?: Point[]) => JSON.stringify([from.points, corners.slice(0, count), points, layer, measures.width(layer), measures.gap(layer)], rounded);
-      const source = sourceTo(corners.length, to?.points);
+      const source = sourceTo(i, from, corners.length, to?.points);
       const kept = trace.kept?.[source];
       const leg = { layer, width: measures.width(layer), source };
       // Moving only one track leaves no corner to tell it from what is on the board.
@@ -157,12 +227,10 @@ export function shapeOf(trace: Trace, start: Ends, end: Ends | null, measures: M
       const around = { first: endOf(from), second: to && endOf(to), stops: corners, gap: measures.gap(layer), style: trace.style ?? '' };
       const whole = trace.held?.[source];
       if (whole) return { ...leg, options: [{ paths: whole, cost: 0 }], around, isHeld: true };
-      const count = corners.reduce((found, _, at) => (trace.held?.[sourceTo(at + 1)] ? at + 1 : found), 0);
-      if (!count) return { ...leg, options: withFirst(draw(from, corners, to, pitches[i]), forms[i]), around };
-      const head = trace.held![sourceTo(count)];
-      const tip = tipOf({ legs: [], vias: [] }, [head])!;
+      const placed = headOf(i, from);
+      if (!placed) return { ...leg, options: withFirst(draw(from, corners, to, pitches[i]), forms[i]), around };
+      const { head, tip, rest } = placed;
       const middle = middleOf(tip.points);
-      const rest = corners.slice(count);
       // The pointer is still where it clicked.
       if (!to && rest.every((at) => distance(at, middle) < pitches[i] / 2)) return { ...leg, options: [{ paths: head, cost: 0 }], around, isHeld: true };
       const options = draw(tip, rest, to, pitches[i]).map((one): Drawing => ({ ...one, paths: [0, 1].map((net) => [...head[net], ...one.paths[net].slice(1)]) as [Point[], Point[]] }));
@@ -189,7 +257,17 @@ function withFirst(options: Drawing[], form?: string): Drawing[] {
 }
 
 export const turnOf = ({ points: [n, p] }: Ends): Point => minus(p, n);
-const isTurned = (couple: Ends, turn?: Point) => !!turn && distance(turnOf(couple), turn) < 1e-6;
+/** Whether it goes that way, however far its vias are. */
+function isTurned(couple: Ends, turn?: Point): boolean {
+  return !!turn && isAlong(turnOf(couple), turn);
+}
+
+const isAlong = (one: Point, other: Point) => distance(headingOf([0, 0], one), headingOf([0, 0], other)) < 1e-3;
+
+/** From the center of a via to a track of the other net. */
+function keepOf({ width, via }: Measures, { clearance }: PairRules, layers: number[]): number {
+  return (via + Math.max(...layers.map(width))) / 2 + clearance;
+}
 
 /** From the center of a via to the other one. Never less than the pair, which then goes straight through. */
 function viaPitch({ width, gap, via, drill }: Measures, { via_gap, clearance, hole_to_hole }: PairRules, layers: number[]): number {

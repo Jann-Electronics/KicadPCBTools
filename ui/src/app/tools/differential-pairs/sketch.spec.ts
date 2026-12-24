@@ -172,6 +172,46 @@ describe('Sketch', () => {
     expect(states()).toEqual(['done', '']);
   });
 
+  it('does not move what is placed when the pointer carries vias beside it', () => {
+    const { sketch, click, measure, begin } = open();
+    begin(0);
+    click([5, 0]);
+    const [before] = sketch.drawn()[0].paths;
+    sketch.toggleVia();
+    for (const x of [5.05, 5.3, 5.6, 6, 7]) {
+      sketch.move([x, 0], 0.01);
+      measure();
+      const [{ paths: [path], shape: { vias } }] = sketch.drawn();
+      expect(vias.length).toBe(1);
+      path!.forEach((track, net) => expect(track.slice(0, before![net].length - 1)).toEqual(before![net].slice(0, -1)));
+      expect(vias[0].points[0][0]).toBeCloseTo(vias[0].points[1][0]);
+    }
+  });
+
+  it('changes the vias that were just placed with another V, and never adds others over them', () => {
+    const { sketch, click, measure, begin } = open();
+    const layers = () => sketch.state().traces[0].stops.flatMap(({ layer }) => layer ?? []);
+    const couples = () => sketch.drawn()[0].shape.vias.length;
+    sketch.layers.set([F, 4, B]);
+    begin(0);
+    click([5, 0]);
+    sketch.toggleVia();
+    click([8, 0]);
+    expect([layers(), sketch.viaTo()]).toEqual([[B], null]);
+    sketch.toggleVia();
+    expect([layers(), sketch.viaTo(), couples()]).toEqual([[], 4, 1]);
+    measure();
+    // Back in its own layer, they go away at once.
+    sketch.toggleVia();
+    expect([layers(), sketch.viaTo(), couples()]).toEqual([[], null, 0]);
+    // Far from the last ones, they are new.
+    sketch.toggleVia();
+    click([8, 0]);
+    sketch.move([12, 0], 0.01);
+    sketch.toggleVia();
+    expect([layers().length, sketch.viaTo() !== null, couples()]).toEqual([1, true, 2]);
+  });
+
   it('moves a piece between vias, and the rest stays as it was', () => {
     const { sketch, click, measure, begin } = open();
     sketch.pairs.set([{ ...PAIR, missing: [[0, 2]] }]);

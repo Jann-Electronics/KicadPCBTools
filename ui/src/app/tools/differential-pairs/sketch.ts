@@ -10,7 +10,7 @@ import { aligned } from './lines';
 import { BoardPair, Ends, Link, linksOf, middleOf, nameOf, orderOf } from './pairs';
 import { BoardSection, isRough, Taken, TAKEN, takenOf } from './sections';
 import { apartOf, besideOf, Exit, exitAt, exitMoved, exitsMoved, heldAlone, heldWith, isFacing, movedAlone, Single, singleAt, togetherAt, turnAt } from './separate';
-import { STYLES, cornersOf, couplesOf, layerOf, Leg, Measures, measuresOf, orderIn, Shape, shapeOf, Sizes, sourceOf, Stop, tipOf, Trace, turnOf, withoutStop } from './trace';
+import { STYLES, cornersOf, couplesOf, layerOf, Leg, Measures, measuresOf, orderIn, roomFor, Seen, Shape, shapeOf, Sizes, sourceOf, Stop, tipOf, Trace, turnOf, withoutStop } from './trace';
 
 /** What undo goes through. */
 export interface State {
@@ -102,6 +102,8 @@ const SAME_MM = 1e-3;
 /** The end of a trace that is left half way. */
 const TIP = '~';
 const MANY_AHEAD = 4;
+/** With the pointer this close to the last vias, in diameters, V is for them. */
+const AT_VIAS = 1.5;
 
 /** Everything the user has drawn and is not on the board yet. */
 export class Sketch {
@@ -158,10 +160,33 @@ export class Sketch {
     return start && (end || !section.ends[1]) ? takenOf(section, start.pair, start, end ?? null) : null;
   });
 
+  /** Where what is placed of the one being drawn ends, if something is. */
+  private readonly placedEnd = computed((): { tip: Ends; measures: Measures; pair: BoardPair } | null => {
+    const trace = this.stateTrace();
+    const place = trace?.stops.length ? this.places().get(trace.start) : undefined;
+    if (!trace || !place) return null;
+    const { pair } = place;
+    const measures = measuresOf(pair.rules, trace.base, this.state().sizes[pair.nets.join()]);
+    const shape = shapeOf(trace, this.opened(place, trace.layer, measures), null, measures, pair.rules);
+    const last = shape.legs.at(-1)!;
+    const isVia = trace.stops.at(-1)!.layer !== undefined;
+    const tip = isVia || last.isHeld ? tipOf(shape, [isVia ? null : last.options[0].paths]) : null;
+    return tip && { tip, measures, pair };
+  });
+  /** Where the pointer takes the pair: its vias need room to open after what is placed, which stays as it is. */
+  private readonly aim = computed((): { at: Point; across?: Point } | null => {
+    const [at, viaTo, end, trace] = [this.pointer(), this.viaTo(), this.placedEnd(), this.stateTrace()];
+    if (!at) return null;
+    if (!end || !trace || viaTo === null) return { at };
+    const seen = this.seen().get(trace.id);
+    const before = seen?.from === trace && seen.carried?.viaTo !== null ? seen.shape.vias.at(-1) : undefined;
+    return roomFor(end.tip, at, [layerOf(trace), viaTo], end.measures, end.pair.rules, before && turnOf(before));
+  });
+
   /** With what the pointer adds to the one being drawn. */
   private readonly live = computed(() => {
     const { traces, drawing } = this.state();
-    const [pointer, over, viaTo] = [this.pointer(), this.over(), this.viaTo()];
+    const [pointer, over, viaTo] = [this.aim()?.at, this.over(), this.viaTo()];
     return traces.map((trace): Trace => {
       if (trace.id !== drawing || !pointer) return trace;
       if (over && viaTo === null) return { ...trace, end: over.key };
@@ -188,7 +213,7 @@ export class Sketch {
       const seen = this.seen().get(trace.id);
       let known = this.shapes.get(trace.id);
       if (!known || known.given.length !== given.length || known.given.some((one, i) => one !== given[i])) {
-        known = { given, shape: shapeOf(trace, start, end, measures, pair.rules, seen && { forms: formsOf(seen), turns: seen.shape.vias.map(turnOf) }, free) };
+        known = { given, shape: shapeOf(trace, start, end, measures, pair.rules, this.seenOf(trace, seen), free) };
         this.shapes.set(trace.id, known);
       }
       const { shape: asked } = known;
@@ -196,13 +221,19 @@ export class Sketch {
       const stays = asked.legs.map(({ around, isHeld, options }) => (!around || isHeld ? (options.at(0)?.paths ?? null) : (around.head ?? null)));
       const isSettled = asked.legs.every(({ around, isHeld }) => !around || isHeld);
       // One from before the last click would take back what it placed.
-      const shown = !measured && !isSettled && seen && (trace.id !== this.state().drawing || seen.from === this.stateTrace()) ? seen : null;
+      const isOfNow = trace.id !== this.state().drawing || (seen?.from === this.stateTrace() && (seen?.carried?.viaTo ?? null) === this.viaTo());
+      const shown = !measured && !isSettled && seen && isOfNow ? seen : null;
       const shape = shown?.shape ?? asked;
       const paths = measured ? pathsOf(asked, measured) : (shown?.paths ?? stays);
       found.set(trace.id, { trace: end ? trace : { ...trace, end: null }, pair, measures, shape, paths, asked, measured, seen: measured ?? seen?.measured ?? null });
     }
     return live.map(({ id }) => found.get(id)).filter((one) => !!one);
   });
+  private seenOf({ id }: Trace, seen?: Frame): Seen {
+    const across = id === this.state().drawing ? this.aim()?.across : undefined;
+    return { forms: seen ? formsOf(seen) : [], turns: seen?.shape.vias.map(turnOf) ?? [], across };
+  }
+
   /** What is not known of the board for what is drawn. With 'ahead', also for where the pair can end. */
   asks(version: string, ahead = false): Ask[] {
     const drawing = this.drawing();
@@ -363,8 +394,9 @@ export class Sketch {
   }
 
   private readonly carried = computed((): Carried | null => {
-    const at = this.pointer();
-    return at && { at, over: this.viaTo() === null ? (this.over()?.key ?? null) : null, viaTo: this.viaTo() };
+    const at = this.aim()?.at;
+    if (!at) return null;
+    return { at, over: this.viaTo() === null ? (this.over()?.key ?? null) : null, viaTo: this.viaTo() };
   });
 
   /** What a click would place: what is on screen, if it is for where the pointer is. */
@@ -473,7 +505,7 @@ export class Sketch {
     if (!trace) return;
     const isDrawing = !!this.drawing();
     const current = this.stateTrace() ?? trace;
-    if (isDrawing && current.stops.length) return this.viaTo.set(layer === layerOf(current) ? null : layer);
+    if (isDrawing && current.stops.length) return layer === layerOf(current) ? this.viaTo.set(null) : this.carry(this.takeVias() ?? current, layer);
     if (this.places().get(trace.start)!.layers.includes(layer)) {
       this.viaTo.set(null);
       this.lastLayer = layer;
@@ -492,11 +524,31 @@ export class Sketch {
     return start.filter((layer) => end.includes(layer));
   });
 
-  /** The vias of the V key: to the layer of the pads at the other end, or the one it comes from. Again, to the next one. */
+  /** Vias to this layer at the pointer, or none if it is the one the trace is in. */
+  private carry(trace: Trace, layer: number | null): void {
+    this.viaTo.set(layer === layerOf(trace) ? null : layer);
+  }
+
+  /** Takes back the vias that were just placed, for the pointer to carry them again. Null if it is not at them. */
+  private takeVias(): Trace | null {
+    const [trace, at] = [this.stateTrace(), this.pointer()];
+    const last = trace?.stops.at(-1);
+    if (!trace || last?.layer === undefined || this.viaTo() !== null) return null;
+    const { via } = measuresOf(this.places().get(trace.start)!.pair.rules, trace.base, this.state().sizes[trace.nets.join()]);
+    if (at && distance(at, last.at) > via * AT_VIAS) return null;
+    const next = { ...trace, stops: trace.stops.slice(0, -1) };
+    this.change(this.with(next), trace.id);
+    this.pointer.set(at ?? last.at);
+    return next;
+  }
+
+  /** The vias of the V key: to the layer of the pads at the other end, or the one it comes from. Again, or at vias just placed, to the next one. */
   toggleVia(): void {
-    const trace = this.stateTrace();
+    const placed = this.stateTrace()?.stops.at(-1)?.layer;
+    const taken = this.takeVias();
+    const trace = taken ?? this.stateTrace();
     if (!trace) return;
-    const [now, layers, pending] = [layerOf(trace), this.layers(), this.viaTo()];
+    const [now, layers, pending] = [layerOf(trace), this.layers(), taken ? placed! : this.viaTo()];
     const others = layers.filter((layer) => layer !== now);
     if (!others.length) return;
     const needed = this.elsewhere().find((end) => !end.layers.includes(now))?.layers[0];

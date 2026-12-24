@@ -208,6 +208,8 @@ class Sketch:
             paths = second and walker.apart(first, second, others, own, is_short)
             return (_rounded(paths), True) if paths else None
         stops = asked["rest"] if head else asked["stops"]
+        # For the vias of the pointer, what is placed stays exactly as it is.
+        is_fixed = bool(head) and _is_for_vias(asked)
         if is_near:
             second, stops = None, [*stops, [sum(axis) / 2 for axis in zip(*asked["second"]["points"])]]
 
@@ -224,14 +226,14 @@ class Sketch:
                 paths = walker.even(paths, JOG)
             if head and (paths is not None or not second):
                 paths = [joined_path([*line, *path]) for line, path in zip(head, paths or ([], []))]
-            paths = paths and walker.even(paths)
+            paths = paths and (paths if is_fixed else walker.even(paths))
             if paths and not stops and second and asked["second"]["is_pad"]:
                 # With what was placed: the step can be right after it.
                 paths = walker.arrived(paths)
             return paths
 
         paths = through(head)
-        if head and second and not stops:
+        if head and second and not stops and not is_fixed:
             # Its last piece may end where the pair cannot open to those pads anymore: then it turns before.
             ways = [way for way in map(through, shortened(*head, walker.pitch)) if way]
             costs = [walker.looks(way, asked["stops"]) for way in ways]
@@ -267,7 +269,7 @@ class Sketch:
         """Draws a leg that has no way by drawing it whole again, and the others of the same pair after it."""
         # While it does not get anywhere yet, nothing moves for it.
         asked = traces[i].legs[at].around or traces[i].legs[at].redo
-        if not asked or not asked["second"]:
+        if not asked or not asked["second"] or (asked.get("head") and _is_for_vias(asked)):
             return False
         others = [(j, leg) for j, trace in enumerate(traces) for leg, data in enumerate(trace.legs)
                   if (j, leg) != (i, at) and trace.nets == traces[i].nets and data.options and (data.redo or (data.around and j < i))]
@@ -423,6 +425,12 @@ def with_sketch(snapshot: BoardSnapshot, traces: list[Trace]) -> BoardSnapshot:
 
 def _nm(at) -> tuple[int, int]:
     return mm_to_nm(at[0]), mm_to_nm(at[1])
+
+
+def _is_for_vias(asked: dict) -> bool:
+    """Whether that leg goes to the vias that the pointer carries."""
+    second = asked["second"]
+    return bool(asked.get("is_short") and second and not second["is_pad"] and not second["heading"])
 
 
 def _heading(a, b) -> tuple[float, float]:

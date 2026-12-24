@@ -211,6 +211,17 @@ class Drawing(unittest.TestCase):
             for path in self.goes_on(first, second, [], head):
                 self.assertLessEqual(len(path), 6)
 
+    def test_what_is_placed_stays_when_the_pointer_brings_vias_beside_it(self):
+        head = [[[0, y], [3, y]] for y in (-0.2, 0.2)]
+        first = {"points": [[0, -0.2], [0, 0.2]], "heading": None, "is_pad": True}
+        for x in (3.1, 3.4, 4, 6):
+            second = {"points": [[x, -0.45], [x, 0.45]], "heading": None, "is_pad": False}
+            around = {"first": first, "second": second, "stops": [[3, 0]], "head": head, "rest": [], "gap": 0.2, "style": "", "is_short": True}
+            found, = Sketch(board([]), CustomRules()).measure([Trace(("D_N", "D_P"), [Leg(F, WIDTH, [], around)])])
+            for placed, path in zip(head, found.ways[0] or head):
+                self.assertLess(max(LineString(path).distance(Point(at)) for at in placed), 1e-3)
+        self.assertTrue(found.ways[0])
+
     def goes_on(self, first, second, stops, head=None):
         """The paths of a pair up to its last corner, or from what is placed to the last pads."""
         pads = [pad(f"{net}{i}", net, *at, owner, 0.25) for i, (owner, ends) in enumerate((("D", first), ("J", second or ()))) for net, at in zip(("D_N", "D_P"), ends)]

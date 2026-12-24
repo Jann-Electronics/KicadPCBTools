@@ -20,6 +20,8 @@ interface Fan {
 const HEADINGS: Point[] = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]]
   .map(([x, y]) => [x / Math.hypot(x, y), y / Math.hypot(x, y)]);
 const FAN_STEP_MM = 0.05;
+/** How much of what is placed counts, from where a pair goes on. */
+const BEHIND_MM = 1;
 /** The tracks go straight this much after closing. */
 const STRAIGHT_MM = 0.3;
 /** In mm of track, to compare drawings: bends of 45, 90, 135 and 180 degrees, and what cannot open. */
@@ -292,7 +294,7 @@ function findFans(place: Ends, away: Point, pitch: number, side: number): Fan[] 
     const ahead = tips.map((tip) => [tip, along(tip, away, STRAIGHT_MM)]);
     const options = tips.map((tip, net) => [0, 1].map((order) => leg(place.points[net], tip, order)).filter((path) => {
       const arrives = path.length < 2 || bend(headingOf(path[path.length - 2], path[path.length - 1]), away) <= BENDS[1];
-      return arrives && (!place.heading || path.length < 2 || bend(place.heading, headingOf(path[0], path[1])) <= BENDS[2]);
+      return arrives && (!place.heading || bend(place.heading, path.length < 2 ? away : headingOf(path[0], path[1])) <= BENDS[2]);
     }));
     for (const n of options[0]) {
       for (const p of options[1]) {
@@ -307,9 +309,10 @@ function findFans(place: Ends, away: Point, pitch: number, side: number): Fan[] 
   return found;
 }
 
-/** Whether a track is too close to the via of the other one. */
-function hits({ points, keep }: Ends, paths: readonly (readonly Point[])[]): boolean {
-  return !!keep && paths.some((path, net) => distanceToPath(points[1 - net], path) < keep - 1e-4);
+/** Whether a track is too close to the via of the other one, or crosses what is already placed of it. */
+function hits({ points, keep, heading }: Ends, paths: readonly (readonly Point[])[]): boolean {
+  if (keep) return paths.some((path, net) => distanceToPath(points[1 - net], path) < keep - 1e-4);
+  return !!heading && paths.some((path, net) => distanceBetween(path, [points[1 - net], along(points[1 - net], heading, -BEHIND_MM)]) < 1e-4);
 }
 
 /** The one whose pads are under the pointer. */

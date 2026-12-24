@@ -20,7 +20,7 @@ import { ToolPage } from '../../shared/tool-page';
 import { stepsOf } from './artwork';
 import { Clash, clashWarnings, fineWarning } from './checks';
 import { labelFor, pinTextSize, rowOf, Side as RowSide, titleOf } from './connector';
-import { Around, art, boundsOfAll, Box, boxOf, Item, newId, round, Text, text } from './design';
+import { Around, art, boundsOfAll, Box, boxOf, isCut, Item, newId, round, Text, text } from './design';
 import { Part } from './drawing';
 import { Editor } from './editor';
 import { ItemProperties } from './item-properties';
@@ -74,6 +74,7 @@ const IMPORTED_MM = 10;
 })
 export class LabelEditor {
   protected readonly valueOf = valueOf;
+  protected readonly hasCuts = isCut;
   private readonly bridge = inject(Bridge);
   private readonly kicad = inject(Board);
   private readonly element: HTMLElement = inject(ElementRef).nativeElement;

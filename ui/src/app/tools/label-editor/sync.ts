@@ -3,7 +3,7 @@ import { computed, inject, Injectable, signal } from '@angular/core';
 import { Bridge, messageOf } from '../../core/bridge';
 import { boardChange } from '../../core/job';
 import { stepsOf } from './artwork';
-import { follow as placeOf, Pose, resolve, Text } from './design';
+import { follow as placeOf, isCut, Pose, resolve, Text } from './design';
 import { Drawing, Part } from './drawing';
 import { Editor } from './editor';
 import { contentOf, follow, has, keyFor, nameOf, Piece, put, Scene, Stored, toStored, withFreshIds, without } from './pieces';
@@ -33,7 +33,7 @@ export interface Draft {
 }
 
 const ID = 'label-editor';
-const NOTHING: Drawing = { parts: [], loose: { front: [], back: [] }, exposed: { front: [], back: [] }, componentSilk: { front: [], back: [] }, looseSilk: { front: [], back: [] }, overlaps: [], outline: '', area: '', bounds: null };
+const NOTHING: Drawing = { parts: [], loose: { front: [], back: [] }, exposed: { front: [], back: [] }, componentSilk: { front: [], back: [] }, looseSilk: { front: [], back: [] }, labelSilk: { front: [], back: [] }, overlaps: [], outline: '', area: '', bounds: null };
 
 /** Keeps the board and the editor equal: it writes what changed here and follows what changed in KiCad. */
 @Injectable()
@@ -143,7 +143,7 @@ export class Sync {
   async review(): Promise<void> {
     const board = this.board();
     const shown = this.shown();
-    const pieces = this.editor.pieces().filter(({ key, cut }) => shown.has(key) && (cut.pads || cut.silk || cut.loose || cut.edge));
+    const pieces = this.editor.pieces().filter(({ key, cut }) => shown.has(key) && isCut(cut));
     await this.loadLetters(pieces);
     const ids = pieces.length ? await this.bridge.call<string[]>(ID, 'outdated', { drawings: pieces.map((piece) => this.toWrite(piece)) }) : [];
     if (board === this.board()) this.outdatedIds.set(ids);

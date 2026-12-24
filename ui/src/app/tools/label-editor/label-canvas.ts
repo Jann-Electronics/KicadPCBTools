@@ -1,10 +1,11 @@
 import { afterNextRender, Component, computed, ElementRef, inject, Injector, input, linkedSignal, output, signal } from '@angular/core';
 
-import { distance, distanceToPath, Point, toPath } from '../../core/geometry';
+import { Adding, addingOf, combined } from '../../core/board-picker';
+import { areaOf, distance, distanceToPath, Point, toPath } from '../../core/geometry';
 import { toDrawing, ZoomView } from '../../core/zoom-view';
 import { elementSize } from '../../shared/element-size';
 import { ZoomControls } from '../../shared/zoom-controls';
-import { stepsOf } from './artwork';
+import { CutPath, inkOf, stepsOf } from './artwork';
 import { BoardDrawing } from './board-drawing';
 import { ContextMenu, MenuEntry } from '../../shared/context-menu';
 import {
@@ -15,7 +16,7 @@ import {
 } from './design';
 import { Editor, Spot, ToolName } from './editor';
 import { Cut, Inside, LabelArt } from './label-art';
-import { toStored } from './pieces';
+import { Piece, toStored } from './pieces';
 import { align, Snap, snap } from './snap';
 import { SpotCard } from './spot-card';
 import { SpotEdit } from './spot-edit';
@@ -195,20 +196,25 @@ export class LabelCanvas {
   /** What is drawn here because KiCad does not have it like this yet, or because it is selected. */
   protected readonly live = computed(() => {
     const [keys, shown] = [this.editor.selectedKeys(), this.sync.shown()];
-    return this.onThisSide()
-      .filter(({ key }) => keys.has(key) || !shown.has(key))
-      .map((piece) => {
-        const { items, origin, back, cut } = toStored(piece, this.metricOf);
-        const bounds = boundsOfAll(items, this.metricOf)!;
-        return {
-          key: piece.key,
-          transform: `translate(${piece.zero[0]} ${piece.zero[1]})`,
-          steps: stepsOf(items, this.metricOf),
-          bounds,
-          cut: this.cutAround(bounds, origin, back, cut),
-          inside: this.insideOf(origin, back, cut),
-        };
-      });
+    const isLive = ({ key }: Piece) => keys.has(key) || !shown.has(key);
+    const still = new Set(this.onThisSide().filter((piece) => !isLive(piece)).map(({ key }) => shown.get(key)!));
+    const drawn = this.onThisSide().filter(isLive).map((piece) => {
+      const { items, origin, back, cut } = toStored(piece, this.metricOf);
+      return { piece, origin, back, cut, steps: stepsOf(items, this.metricOf), bounds: boundsOfAll(items, this.metricOf)! };
+    });
+    return drawn.map(({ piece, origin, back, cut, steps, bounds }, i) => {
+      // The same order as in Python: collisions.py.
+      const first = cut.drawings ? drawn.filter((other, j) => j !== i && (!other.cut.drawings || j < i)) : [];
+      const beside = first.flatMap((other) => inkOf(other.steps, this.metricOf, other.origin));
+      return {
+        key: piece.key,
+        transform: `translate(${piece.zero[0]} ${piece.zero[1]})`,
+        steps,
+        bounds,
+        cut: this.cutAround(bounds, origin, back, cut, still, beside),
+        inside: this.insideOf(origin, back, cut),
+      };
+    });
   });
   /** The drawings of the board that are already drawn here, or that are no longer there. */
   protected readonly hidden = computed((): ReadonlySet<string> => {
@@ -216,20 +222,24 @@ export class LabelCanvas {
     const seen = new Set([...this.sync.shown()].filter(([key]) => !live.has(key)).map(([, id]) => id));
     return new Set(this.board().parts.filter(({ id, label }) => label && !seen.has(id)).map(({ id }) => id));
   });
+  /** What a click takes. The smallest goes on top: under a larger one it could not be reached. */
   protected readonly shapes = computed(() =>
-    this.onThisSide().map(({ key, items }) => ({
-      key,
-      isEntered: this.editor.isEntered(key),
-      shapes: resolve(items, this.metricOf).map((item) => ({
+    this.onThisSide()
+      .flatMap(({ items }) => resolve(items, this.metricOf))
+      .map((item) => ({
         id: item.id,
         d: this.shapeOf(item),
+        area: item.kind === 'line' ? 0 : areaOf(this.pathOf(item)),
         isLine: item.kind === 'line',
         isHollow: 'fill' in item && item.fill === 'outline',
         selected: this.editor.isSelected(item.id),
         crowded: this.editor.crowded().has(item.id),
-      })),
-    })),
+      }))
+      .sort((a, b) => b.area - a.area),
   );
+  private readonly over = signal('');
+  /** What a click here would select: the whole piece, except in a group that was entered. */
+  protected readonly reached = computed(() => new Set(this.over() ? this.editor.wholeOf(this.over()) : []));
   protected readonly groupBoxes = computed(() =>
     this.editor.groups().map((members) => {
       const [x0, y0, x1, y1] = boundsOfAll(members, this.metricOf)!;
@@ -412,13 +422,16 @@ export class LabelCanvas {
   });
 
   /** What a piece is cut around. Only what is near: there can be thousands of pads. */
-  private cutAround(bounds: Box, [x, y]: Point, back: boolean, { pads, silk, loose, clearance }: Around): Cut | null {
+  private cutAround(
+    bounds: Box, [x, y]: Point, back: boolean, { pads, silk, loose, drawings, clearance }: Around, still: ReadonlySet<string>, beside: readonly CutPath[],
+  ): Cut | null {
     const box: Box = [bounds[0] + x - clearance, bounds[1] + y - clearance, bounds[2] + x + clearance, bounds[3] + y + clearance];
     const side = back ? 'back' : 'front';
-    const { exposed, componentSilk, looseSilk } = this.board();
-    const around = [...(pads ? exposed[side] : []), ...(silk ? componentSilk[side] : []), ...(loose ? looseSilk[side] : [])];
+    const { exposed, componentSilk, looseSilk, labelSilk } = this.board();
+    const around = [...(pads ? exposed[side] : []), ...(silk ? componentSilk[side] : []), ...(loose ? looseSilk[side] : []), ...(drawings ? labelSilk[side].filter(({ id }) => still.has(id)) : [])];
     const near = around.filter((opening) => overlap(box, opening.box));
-    return near.length ? { paths: near.map(({ d }) => d), transform: `translate(${-x} ${-y})`, clearance } : null;
+    const paths = [...near.map(({ d }) => ({ d })), ...beside];
+    return paths.length ? { paths, transform: `translate(${-x} ${-y})`, clearance } : null;
   }
 
   /** Where it is printed, if it is cut at the edge of the board. */
@@ -452,13 +465,15 @@ export class LabelCanvas {
     const target = event.target as Element;
     const handle = target.getAttribute('data-handle');
     const id = target.getAttribute('data-item');
-    this.pressed = id ?? '';
+    const adding = addingOf(event);
+    // Two quick clicks that add are not a double click.
+    this.pressed = (!adding && id) || '';
     if (handle === 'turn') this.grabTurner(at);
     else if (handle === 'curve') this.grabCurve(at);
     else if (handle?.startsWith('r')) this.grabRound(Number(handle.slice(1)), at);
     else if (handle) this.grabHandle(handle, at);
-    else if (id) this.grabItem(id, at, event.shiftKey);
-    else this.startMarquee(at, event.shiftKey);
+    else if (id && !adding) this.grabItem(id, at);
+    else this.startMarquee(at, adding, id);
     if (this.drag) this.editor.hold();
     svg.setPointerCapture(event.pointerId);
   }
@@ -510,12 +525,18 @@ export class LabelCanvas {
       return;
     }
     const at = this.at(event);
+    this.over.set((event.target as Element).getAttribute('data-item') ?? '');
     this.isShifted.set(event.shiftKey);
     this.cursor.set(this.snap(at));
     const { drag } = this;
     if (!drag) return;
     drag.moved ||= distance(drag.from, at) > CLICK_PX * this.scale();
     if (drag.moved) drag.to(at, event);
+  }
+
+  protected leave(): void {
+    this.cursor.set(null);
+    this.over.set('');
   }
 
   protected up(event: PointerEvent): void {
@@ -756,9 +777,11 @@ export class LabelCanvas {
     this.drag = { from: [event.clientX, event.clientY], moved: false, to: () => undefined, click };
   }
 
-  private startMarquee(from: Point, add: boolean): void {
+  /** From an item only while adding: a click is then for that item. */
+  private startMarquee(from: Point, adding: Adding, id: string | null): void {
     const { editor } = this;
-    const kept = add ? editor.selected().map((item) => item.id) : [];
+    const kept = new Set(editor.selected().map((item) => item.id));
+    const wholes = new Map(editor.items().map((item) => [item.id, adding ? editor.wholeOf(item.id) : groupOf(item.id, editor.items())]));
     this.drag = {
       from,
       moved: false,
@@ -767,9 +790,12 @@ export class LabelCanvas {
         const box = boxOf([from, point]);
         this.marquee.set({ path: toPath([from, [point[0], from[1]], point, [from[0], point[1]]], true), touching });
         const found = editor.items().filter((item) => this.isWithin(item, box, touching));
-        editor.select(...kept, ...found.flatMap((item) => groupOf(item.id, editor.items())));
+        editor.select(...combined(kept, found.map((item) => wholes.get(item.id)!), adding));
       },
-      click: () => !add && editor.select(),
+      click: () => {
+        if (id) editor.select(...combined(kept, [wholes.get(id)!], adding));
+        else if (!adding) editor.select();
+      },
     };
   }
 
@@ -778,12 +804,8 @@ export class LabelCanvas {
     return touching ? touches(points, item.kind !== 'line', box) : isInside(points, box);
   }
 
-  private grabItem(id: string, from: Point, add: boolean): void {
+  private grabItem(id: string, from: Point): void {
     const { editor } = this;
-    if (add) {
-      editor.toggle(id);
-      return;
-    }
     const whole = editor.wholeOf(id);
     const wasSelected = whole.every((other) => editor.isSelected(other));
     if (!wasSelected) editor.select(...whole);
@@ -994,11 +1016,12 @@ export class LabelCanvas {
     else show('Options', this.itemMenu());
   }
 
-  /** Chooses what is under the right click: a corner or a side if it lands on them, even inside a group. */
+  /** Chooses what is under the right click: a corner or a side if it lands on them, even inside a group. Several selected stay so. */
   private pointAtItem(id: string, at: Point): void {
     const { editor } = this;
     const item = editor.items().find((i) => i.id === id)!;
-    if (isOutline(item)) {
+    const isOneOfSeveral = editor.isSelected(id) && editor.selected().length > editor.wholeOf(id).length;
+    if (isOutline(item) && !isOneOfSeveral) {
       const points = pointsOf(item);
       const index = points.indexOf(nearest(at, points));
       const isCorner = distance(points[index], at) < 2 * CLOSE_PX * this.scale();

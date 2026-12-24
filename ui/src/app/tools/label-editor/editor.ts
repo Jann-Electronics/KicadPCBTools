@@ -29,7 +29,7 @@ export interface Clip {
 const FAVORITE_FONTS = ['Rajdhani', 'Bahnschrift', 'Arial'];
 const RETRY_MS = 1000;
 const EMPTY: Scene = { back: false, origin: [0, 0], reference: '', items: [], other: [], about: {} };
-const NEW_CUT: Around = { pads: true, silk: true, loose: true, edge: true, clearance: 0.2 };
+const NEW_CUT: Around = { pads: true, silk: true, loose: true, drawings: false, edge: true, clearance: 0.2 };
 
 /** Editor state, shared by the canvas and the panel. */
 @Injectable()
@@ -538,19 +538,8 @@ export class Editor {
     this.select(...this.items().filter((item) => keys.includes(keyOf(item))).map((item) => item.id));
   }
 
-  toggle(id: string): void {
-    const ids = new Set(this.selectedIds());
-    const isOn = ids.has(id);
-    for (const other of this.wholeOf(id)) isOn ? ids.delete(other) : ids.add(other);
-    this.select(...ids);
-  }
-
   selectAll(): void {
     this.select(...this.items().map((item) => item.id));
-  }
-
-  isEntered(key: string): boolean {
-    return this.entered() === key;
   }
 
   isSelected(id: string): boolean {

@@ -33,6 +33,8 @@ export interface Drawing {
   /** That of the components, with its letters. */
   componentSilk: Record<Side, Opening[]>;
   looseSilk: Record<Side, Opening[]>;
+  /** That of the drawings made with this tool, without the holes of their letters. */
+  labelSilk: Record<Side, (Opening & { id: string })[]>;
   /** The ids of each two drawings that print one over the other. */
   overlaps: [string, string][];
   outline: string;

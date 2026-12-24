@@ -11,6 +11,7 @@ from unittest import mock
 import shapely
 from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, Field, FootprintInstance, Pad, Via
 from kipy.proto.common.types import GraphicFillType
+from shapely.affinity import rotate
 from shapely.geometry import LineString, box
 
 from host.errors import UserError
@@ -18,7 +19,7 @@ from host.session import Settings
 from tools.label_editor import collisions, exposed, label
 from tools.label_editor.artwork import compose
 from host.project_file import FILENAME, OLD_FILES
-from tools.label_editor.design import NO_CUT, check_draft, check_items, read_templates, write_templates
+from tools.label_editor.design import NO_CUT, check_cut, check_draft, check_items, read_templates, write_templates
 from tools.label_editor.manager import _join, _silk_of
 from tools.label_editor.tool import LabelEditorTool
 
@@ -29,7 +30,7 @@ RECT = {"id": "a", "kind": "rect", "x": 5, "y": 2, "width": 10, "height": 4, "co
 TEXT = {"id": "b", "kind": "text", "x": 5, "y": 2, "text": "${REFERENCE} ~{Ω}", "font": "", "size": 1.5, "bold": True,
         "angle": 0, "look": "cut", "margin": 0.25}
 
-CUT = {"pads": True, "silk": False, "loose": False, "edge": False, "clearance": 0.3}
+CUT = {"pads": True, "silk": False, "loose": False, "drawings": False, "edge": False, "clearance": 0.3}
 
 
 HATCH = {"angle": 45, "gap": 0.4, "crossed": False, "outline": True}
@@ -144,7 +145,7 @@ class Collisions(unittest.TestCase):
     def test_it_is_cut_around_the_silkscreen_of_components_only(self):
         """Lines 0.2 mm wide: one of J1 from 9 to 13 at 14, and a loose one from 20 to 24 at 25."""
         obstacles = collisions.Obstacles(self.footprints, self.silk, self.loose, self.edges, self.openings())
-        cut = {"pads": False, "silk": True, "loose": False, "edge": False, "clearance": 0.3}
+        cut = {**NO_CUT, "silk": True, "clearance": 0.3}
         art, was_cut = obstacles.cut([box(0, 0, 1, 2)], [10.5, 13], False, cut)
         self.assertTrue(was_cut)
         self.assertAlmostEqual(total(art), 2 - 0.8, places=3)
@@ -256,6 +257,63 @@ class Collisions(unittest.TestCase):
         self.assertTrue(is_outdated(pad, away, art=[]))
         self.assertFalse(is_outdated(pad, away, cut={**cut, "pads": False}))
 
+    def board_with(self, **labels):
+        """Labels by id: what they print, their items and where they are."""
+        footprints, silk = [], []
+        for uid, (art, items, origin, *angle) in labels.items():
+            made = label.build(art, items, origin, False)
+            made.id.value = uid
+            made.orientation.value_degrees = angle[0] if angle else 0
+            shapes = [shape for item in made.definition.items if item.Unpack(shape := BoardGraphicShape())]
+            footprints.append(made)
+            silk.append([(shape, [shape.shape]) for shape in shapes])
+        return collisions.Obstacles(footprints, silk, [], self.edges, {False: [], True: []})
+
+    def test_it_is_cut_around_the_other_drawings_only_if_asked(self):
+        obstacles = self.board_with(one=([box(0, 0, 2, 2)], [RECT], [4, 4]))
+        whole, cut = [box(0, 0, 10, 10)], {**NO_CUT, "drawings": True, "clearance": 0}
+        self.assertEqual(total(obstacles.cut(whole, [0, 0], False, NO_CUT)[0]), 100)
+        self.assertAlmostEqual(total(obstacles.cut(whole, [0, 0], False, cut)[0]), 96, places=3)
+        self.assertEqual(total(obstacles.cut(whole, [0, 0], False, cut, ["one"])[0]), 100)
+        self.assertEqual(total(obstacles.cut(whole, [0, 0], True, cut)[0]), 100)
+
+    def test_letters_and_hatches_are_kept_clear_but_not_frames_nor_cuts(self):
+        cut = {**NO_CUT, "drawings": True, "clearance": 0}
+        letter, frame = box(0, 0, 10, 4) - box(4, 1.5, 5, 2.5), box(0, 0, 10, 4) - box(4, 1.5, 5, 2.5)
+        hatched = {**RECT, "fill": "hatch", "hatch": {**HATCH, "gap": 1}}
+        for items, left in (([RECT, TEXT], 60), ([RECT], 61), ([hatched], 60), ([{**hatched, "hatch": HATCH}], 61)):
+            obstacles = self.board_with(one=([letter if TEXT in items else frame], items, [0, 0]))
+            self.assertAlmostEqual(total(obstacles.cut([box(0, 0, 10, 10)], [0, 0], False, cut)[0]), left, places=3)
+
+    def test_the_letters_of_a_turned_drawing_are_found(self):
+        text = {**TEXT, "text": "ABCDEFGH", "x": 5, "y": 2}
+        art = [rotate(box(0, 0, 10, 4) - box(8.5, 1.5, 9.5, 2.5), -90, origin=(5, 2))]
+        for angle, holes in ((90, 0), (0, 1)):
+            [silk] = self.board_with(one=(art, [RECT, text], [0, 0], angle)).label_silk(False)
+            self.assertEqual(len(silk.shape.interiors), holes)
+
+    def test_of_two_placed_together_only_one_gives_way(self):
+        obstacles = self.board_with(old=([box(0, 0, 10, 10)], [RECT], [0, 0]))
+        a, b = [box(0, 0, 4, 4)], [box(0, 0, 4, 4)]
+        drawings = [{"origin": [0, 0], "back": False, "steps": []}, {"origin": [2, 0], "back": False, "steps": []}]
+        yes, no = {**NO_CUT, "drawings": True, "clearance": 0}, NO_CUT
+        for cuts, areas in (((yes, no), (8, 16)), ((no, yes), (16, 8)), ((yes, yes), (16, 8)), ((no, no), (16, 16))):
+            found = obstacles.cut_all([a, b], drawings, cuts, ["old"])
+            self.assertEqual([round(total(art), 3) for art, _ in found], list(areas))
+
+    def test_two_that_give_way_to_each_other_do_not_wear_out(self):
+        """The first one was cut around the second, which is edited and cut again."""
+        cut = {**NO_CUT, "drawings": True, "clearance": 0.3}
+        big, small = [box(0, 0, 10, 10)], [box(0, 0, 2, 2)]
+        obstacles = self.board_with(small=(small, [RECT], [4, 4]))
+        hollow, _ = obstacles.cut(big, [0, 0], False, cut)
+        both = self.board_with(small=(small, [RECT], [4, 4]), big=(hollow, [RECT], [0, 0]))
+        self.assertEqual(both.cut(small, [4, 4], False, cut, ["small"]), (small, False))
+        self.assertFalse(both.outdated_mark(big, [0, 0], False, cut, "big"))
+        self.assertFalse(both.outdated_mark(small, [4, 4], False, cut, "small"))
+        moved = self.board_with(small=(small, [RECT], [5, 4]), big=(hollow, [RECT], [0, 0]))
+        self.assertTrue(moved.outdated_mark(big, [0, 0], False, cut, "big"))
+
     def test_a_drawing_with_nothing_to_print_can_be_checked(self):
         obstacles = collisions.Obstacles([], [], [], [], self.openings())
         self.assertEqual(obstacles.overlaps(), [])
@@ -359,6 +417,10 @@ class Kept(unittest.TestCase):
             get_board=lambda: board, kicad=SimpleNamespace(get_plugin_settings_path=lambda _id: self.folder))
         host.settings = Settings(host)
         return LabelEditorTool(host)
+
+    def test_a_cut_of_version_1_2_0_does_not_look_at_the_other_drawings(self):
+        old = {key: value for key, value in CUT.items() if key != "drawings"}
+        self.assertEqual(check_cut(old), CUT)
 
     def test_a_draft_comes_back_only_on_its_board(self):
         opened = self.tool().open()

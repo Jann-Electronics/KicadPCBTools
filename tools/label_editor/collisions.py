@@ -3,7 +3,8 @@ from zlib import crc32
 
 import shapely
 from kipy.proto.board.board_types_pb2 import BoardText
-from shapely.affinity import translate
+from shapely.affinity import rotate, translate
+from shapely.geometry import Polygon, box
 from shapely.geometry.base import BaseGeometry
 
 from pcb.board_reader import copper_geometry
@@ -21,6 +22,8 @@ SMALLEST_MM2 = 0.01
 SMALLEST_LABEL_MM2 = 1e-5
 # What a cut can differ from the same one made again: a fixed part, and one that grows with the space of its arcs.
 SLACK_MM, SLACK_SHARE = 0.02, 0.01
+# Room for the letters of a text, as a share of its size: the font is not measured.
+LETTER_WIDTH, LINE_HEIGHT = 1.2, 1.6
 PADS, BARE, SILK, LABEL, LOOSE = "pads", "bare", "silk", "label", "loose"
 
 
@@ -34,18 +37,42 @@ class Obstacles:
         self._silk = silk
         self._loose = loose
         self._sides: dict[bool, tuple] = {}
+        self._labels: dict[bool, list[Opening]] = {}
         self.has_edges = bool(edges)
         # None if the edges do not close.
         self.area = board_area(edges)
 
-    def cut(self, art: list, origin: list[float], back: bool, cut: dict) -> tuple[list, bool]:
-        """The label cut as 'cut' says (see CUT in design.py), and whether something was taken out."""
+    def cut_all(self, arts: list[list], drawings: list[dict], cuts: list[dict], own: list[str]) -> list[tuple[list, bool]]:
+        """
+        As 'cut', for drawings that are placed together: each one gives way to those that do not, and then to the ones
+        before it. 'own' has the ids they had on the board and of those that will be deleted.
+        """
+        result: list[tuple[list, bool]] = [([], False)] * len(arts)
+        placed: dict[bool, list[Opening]] = {False: [], True: []}
+        for i in sorted(range(len(arts)), key=lambda i: cuts[i]["drawings"]):
+            origin, back = drawings[i]["origin"], drawings[i]["back"]
+            result[i] = self.cut(arts[i], origin, back, cuts[i], own, placed[back])
+            texts, gap = _text_places(drawings[i]["steps"]), _widest_gap(drawings[i]["steps"])
+            placed[back] += [Opening("", translate(_solid(piece, texts, gap), *origin)) for piece in result[i][0]]
+        return result
+
+    def cut(self, art: list, origin: list[float], back: bool, cut: dict, own=(), beside=()) -> tuple[list, bool]:
+        """
+        The label cut as 'cut' says (see CUT in design.py), and whether something was taken out. Of the other labels,
+        those in 'own' do not count, and 'beside' has the ones that are not on the board yet.
+        """
         around = [
             *(self.openings[back] if cut["pads"] else []),
             *(self.component_silk(back) if cut["silk"] else []),
             *(self.loose_silk(back) if cut["loose"] else []),
         ]
         art, found = cut_around(art, around, origin, cut["clearance"])
+        if cut["drawings"]:
+            others = [*(o for o in self.label_silk(back) if o.reference not in own), *beside]
+            # Only what is clearly closer: two that give way to each other would lose the rounding of their arcs each time.
+            _, near = cut_around(art, others, origin, cut["clearance"] * (1 - SLACK_SHARE))
+            art, _ = cut_around(art, near, origin, cut["clearance"])
+            found = found + near
         if not cut["edge"] or self.area is None or not art:
             return art, bool(found)
         inside = shapely.intersection(art, translate(seen(self.area, back).buffer(-cut["clearance"]), -origin[0], -origin[1]))
@@ -64,8 +91,8 @@ class Obstacles:
         if not printed:
             return ""
         slack = SLACK_MM + SLACK_SHARE * cut["clearance"]
-        left, _ = self.cut(printed, [0, 0], back, {**cut, "clearance": max(0, cut["clearance"] - slack)})
-        wanted = [translate(piece, *origin) for piece in self.cut(art, origin, back, cut)[0]]
+        left, _ = self.cut(printed, [0, 0], back, {**cut, "clearance": max(0, cut["clearance"] - slack)}, [uid])
+        wanted = [translate(piece, *origin) for piece in self.cut(art, origin, back, cut, [uid])[0]]
         missing = shapely.difference(shapely.union_all(wanted), shapely.union_all(printed))
         is_closer = shapely.area(printed).sum() - shapely.area(left).sum() > SMALLEST_MM2
         return _mark([*left, *wanted]) if is_closer or missing.buffer(-slack).area > SMALLEST_MM2 else ""
@@ -76,6 +103,23 @@ class Obstacles:
     def loose_silk(self, back: bool) -> list[Opening]:
         """What was drawn on the board and not inside a component."""
         return self._silk_of(LOOSE, back)
+
+    def label_silk(self, back: bool) -> list[Opening]:
+        """The other drawings of this tool, by their id. The inside of their letters counts too, to be able to read them."""
+        if back not in self._labels:
+            tree, owners = self._side(back)
+            inside = {}
+            for fp in self._footprints:
+                if own := label.read(fp):
+                    x, y = own["anchor"]
+                    places = [translate(place, -x, -y) for place in _text_places(own["items"])]
+                    places = [translate(rotate(place, -own["angle"], origin=(0, 0)), own["x"], own["y"]) for place in places]
+                    inside[fp.id.value] = places, _widest_gap(own["items"])
+            self._labels[back] = [
+                Opening(uid, areas_only(shapely.union_all([_solid(part, *inside[uid]) for part in shapely.get_parts(shape)])))
+                for (kind, uid, _), shape in zip(owners, tree.geometries) if kind == LABEL
+            ]
+        return self._labels[back]
 
     def _silk_of(self, wanted: str, back: bool) -> list[Opening]:
         tree, owners = self._side(back)
@@ -155,6 +199,32 @@ class Obstacles:
 
 def _reference(footprint) -> str:
     return footprint.reference_field.text.text.text
+
+
+def _text_places(parts: list[dict]) -> list[BaseGeometry]:
+    """Where the letters of these items or steps can be."""
+    places = []
+    for part in parts:
+        if part["kind"] == "text":
+            lines = part["text"].split("\n")
+            width, height = LETTER_WIDTH * part["size"] * max(map(len, lines)), LINE_HEIGHT * part["size"] * len(lines)
+            place = rotate(box(-width / 2, -height / 2, width / 2, height / 2), -part["angle"], origin=(0, 0))
+            places.append(translate(place, part["x"], part["y"]))
+    return places
+
+
+def _widest_gap(parts: list[dict]) -> float:
+    """Between the lines of the hatches of these items or steps."""
+    items = [(p.get("hatch") or {"gap": 2 * p["stroke"]})["gap"] for p in parts if p.get("fill") == "hatch"]
+    return max([*items, *(p["gap"] for p in parts if p["kind"] == "hatch")], default=0)
+
+
+def _solid(piece: Polygon, texts: list[BaseGeometry], gap: float) -> Polygon:
+    """Without the holes of its letters and its hatch. The others stay: a frame, or a cut around something."""
+    def is_open(hole: Polygon) -> bool:
+        return not any(place.contains(hole) for place in texts) and not (gap and hole.buffer(-gap / 2 - SLACK_MM).is_empty)
+
+    return Polygon(piece.exterior, [ring for ring in piece.interiors if is_open(Polygon(ring))])
 
 
 def _ink(item, drawn) -> BaseGeometry | None:

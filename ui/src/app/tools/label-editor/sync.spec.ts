@@ -5,7 +5,7 @@ import { rect, text } from './design';
 import { Editor } from './editor';
 import { Draft, Sync } from './sync';
 
-const CUT = { pads: false, silk: false, loose: false, edge: false, clearance: 0.2 };
+const CUT = { pads: false, silk: false, loose: false, drawings: false, edge: false, clearance: 0.2 };
 
 describe('Sync', () => {
   let editor: Editor;

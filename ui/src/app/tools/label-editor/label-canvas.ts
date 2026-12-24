@@ -1,7 +1,7 @@
 import { afterNextRender, Component, computed, ElementRef, inject, Injector, input, linkedSignal, output, signal } from '@angular/core';
 
 import { Adding, addingOf, combined } from '../../core/board-picker';
-import { distance, distanceToPath, Point, toPath } from '../../core/geometry';
+import { areaOf, distance, distanceToPath, Point, toPath } from '../../core/geometry';
 import { toDrawing, ZoomView } from '../../core/zoom-view';
 import { elementSize } from '../../shared/element-size';
 import { ZoomControls } from '../../shared/zoom-controls';
@@ -222,20 +222,24 @@ export class LabelCanvas {
     const seen = new Set([...this.sync.shown()].filter(([key]) => !live.has(key)).map(([, id]) => id));
     return new Set(this.board().parts.filter(({ id, label }) => label && !seen.has(id)).map(({ id }) => id));
   });
+  /** What a click takes. The smallest goes on top: under a larger one it could not be reached. */
   protected readonly shapes = computed(() =>
-    this.onThisSide().map(({ key, items }) => ({
-      key,
-      isEntered: this.editor.isEntered(key),
-      shapes: resolve(items, this.metricOf).map((item) => ({
+    this.onThisSide()
+      .flatMap(({ items }) => resolve(items, this.metricOf))
+      .map((item) => ({
         id: item.id,
         d: this.shapeOf(item),
+        area: item.kind === 'line' ? 0 : areaOf(this.pathOf(item)),
         isLine: item.kind === 'line',
         isHollow: 'fill' in item && item.fill === 'outline',
         selected: this.editor.isSelected(item.id),
         crowded: this.editor.crowded().has(item.id),
-      })),
-    })),
+      }))
+      .sort((a, b) => b.area - a.area),
   );
+  private readonly over = signal('');
+  /** What a click here would select: the whole piece, except in a group that was entered. */
+  protected readonly reached = computed(() => new Set(this.over() ? this.editor.wholeOf(this.over()) : []));
   protected readonly groupBoxes = computed(() =>
     this.editor.groups().map((members) => {
       const [x0, y0, x1, y1] = boundsOfAll(members, this.metricOf)!;
@@ -521,12 +525,18 @@ export class LabelCanvas {
       return;
     }
     const at = this.at(event);
+    this.over.set((event.target as Element).getAttribute('data-item') ?? '');
     this.isShifted.set(event.shiftKey);
     this.cursor.set(this.snap(at));
     const { drag } = this;
     if (!drag) return;
     drag.moved ||= distance(drag.from, at) > CLICK_PX * this.scale();
     if (drag.moved) drag.to(at, event);
+  }
+
+  protected leave(): void {
+    this.cursor.set(null);
+    this.over.set('');
   }
 
   protected up(event: PointerEvent): void {

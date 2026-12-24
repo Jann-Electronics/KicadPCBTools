@@ -13,7 +13,7 @@
   (pointermove)="hover($event)"
   (pointerup)="up($event)"
   (pointercancel)="up($event)"
-  (pointerleave)="cursor.set(null)"
+  (pointerleave)="leave()"
   (dblclick)="doubleClick()"
   (contextmenu)="$event.preventDefault()"
 >
@@ -54,22 +54,19 @@
       />
     }
 
-    @for (piece of shapes(); track piece.key) {
-      <g class="piece" [class.entered]="piece.isEntered">
-        @for (shape of piece.shapes; track shape.id) {
-          <path
-            class="shape"
-            [class.selected]="shape.selected"
-            [class.crowded]="shape.crowded"
-            [class.line]="shape.isLine || shape.isHollow"
-            [attr.d]="shape.d"
-            [attr.data-item]="shape.id"
-          />
-          @if (shape.selected || shape.crowded) {
-            <path class="mark" [class.selected]="shape.selected" [class.crowded]="shape.crowded" [attr.d]="shape.d" />
-          }
-        }
-      </g>
+    @for (shape of shapes(); track shape.id) {
+      <path
+        class="shape"
+        [class.selected]="shape.selected"
+        [class.crowded]="shape.crowded"
+        [class.reached]="reached().has(shape.id)"
+        [class.line]="shape.isLine || shape.isHollow"
+        [attr.d]="shape.d"
+        [attr.data-item]="shape.id"
+      />
+      @if (shape.selected || shape.crowded) {
+        <path class="mark" [class.selected]="shape.selected" [class.crowded]="shape.crowded" [attr.d]="shape.d" />
+      }
     }
 
     @for (box of groupBoxes(); track $index) {

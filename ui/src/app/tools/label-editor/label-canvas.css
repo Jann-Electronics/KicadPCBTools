@@ -13,8 +13,7 @@
 .shape { fill: transparent; stroke: transparent; stroke-width: 8px; pointer-events: all; }
 .shape.line { pointer-events: stroke; fill: none; stroke-width: 12px; }
 .canvas:not(.drawing) .shape { cursor: move; }
-/* The whole piece is what a click takes, except in a group that was entered. */
-.canvas:not(.drawing) :is(.piece:not(.entered):hover .shape, .piece.entered .shape:hover) { stroke: rgb(43 149 255 / 45%); stroke-width: 3px; }
+.canvas:not(.drawing) .shape.reached { stroke: rgb(43 149 255 / 45%); stroke-width: 3px; }
 .mark { fill: none; stroke-width: 1.5px; pointer-events: none; }
 .mark.crowded { stroke: #ff8a5c; stroke-dasharray: 5 3; }
 .mark.selected { stroke: #2b95ff; stroke-width: 2px; }

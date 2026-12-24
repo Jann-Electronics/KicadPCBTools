@@ -27,7 +27,7 @@ Draws labels and other silkscreen art with exact sizes: rectangles, circles, ell
 - **Curves:** click a side to choose it, then drag the dot in its middle. It stops at straight and at half a circle. You can also type how far it curves.
 - **Texts:** drag a corner or side to change the height. Choose the font, bold, and whether it is drawn or cut out of the shape behind it.
 - **Keys:** Space or R turns 90 degrees, Shift+H and Shift+V mirror, F moves what is selected to the other side, Ctrl+C, Ctrl+V and Ctrl+D copy, paste and duplicate, Ctrl+G and Ctrl+Shift+G group and ungroup, Ctrl+Z undoes.
-- **Mouse:** as in KiCad. Drag on empty space to select. With Shift, a click or a drag adds to the selection, and with Ctrl it adds or takes away. Drag with the right or middle button to move the view, right-click for the menu. With several selected, a right-click on one of them is for all.
+- **Mouse:** as in KiCad. Drag on empty space to select. With Shift, a click or a drag adds to the selection, and with Ctrl it adds or takes away. Drag with the right or middle button to move the view, right-click for the menu. With several selected, a right-click on one of them is for all. Where drawings overlap, a click takes the smallest one, no matter which was made first.
 - While dragging, the drawing snaps to nearby pads, to the center of their component and to other drawings.
 
 ## Import an SVG

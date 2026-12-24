@@ -60,6 +60,15 @@ export function samplePath(path: readonly Point[], step: number): { point: Point
   return samples;
 }
 
+/** What a closed shape covers. */
+export function areaOf(points: readonly Point[]): number {
+  const twice = points.reduce((sum, [x, y], i) => {
+    const [nextX, nextY] = points[(i + 1) % points.length];
+    return sum + x * nextY - nextX * y;
+  }, 0);
+  return Math.abs(twice) / 2;
+}
+
 export function toPath(points: readonly Point[], close = false): string {
   return points.map((p, i) => `${i ? 'L' : 'M'}${p[0]} ${p[1]}`).join('') + (close ? 'Z' : '');
 }

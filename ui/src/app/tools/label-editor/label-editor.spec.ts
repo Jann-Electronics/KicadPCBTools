@@ -3,7 +3,7 @@ import { provideRouter } from '@angular/router';
 import { vi } from 'vitest';
 
 import { Bridge } from '../../core/bridge';
-import { rect, text } from './design';
+import { line, rect, text } from './design';
 import { LabelEditor } from './label-editor';
 import { review } from './review';
 
@@ -194,6 +194,15 @@ describe('LabelEditor', () => {
     drag(shape('r0'), corner, corner, { button: 2 });
     await vi.waitFor(() => expect(page.querySelector('app-context-menu')?.textContent).toContain('Group'));
     await expectSelected('r0', 'r20', 'r40');
+  });
+
+  it('leaves a small drawing within reach under a larger one made later', async () => {
+    const items = [text({ id: 'small', text: 'CR1220', angle: 45 }), line([[0, 0], [9, 0]]), rect({ id: 'large', width: 50, height: 50 })];
+    answers['open'].draft = { drawings: items.map((item) => ({ ...DRAWING, origin: [0, 0], items: [item] })), removed: [] };
+    await vi.waitFor(() => expect(button('Restore it')).toBeTruthy());
+    button('Restore it').click();
+    await vi.waitFor(() => expect(page.querySelectorAll('.shape').length).toBe(3));
+    expect([...page.querySelectorAll('.shape')].map((s) => s.getAttribute('data-item'))).toEqual(['large', 'small', items[1].id]);
   });
 
   it('says which drawings overlap, and groups them with a click', async () => {

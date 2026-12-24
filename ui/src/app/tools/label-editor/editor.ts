@@ -542,10 +542,6 @@ export class Editor {
     this.select(...this.items().map((item) => item.id));
   }
 
-  isEntered(key: string): boolean {
-    return this.entered() === key;
-  }
-
   isSelected(id: string): boolean {
     return this.selectedIds().has(id);
   }

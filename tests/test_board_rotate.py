@@ -352,7 +352,17 @@ class ManagerTest(unittest.TestCase):
         self.board.items[KiCadObjectType.KOT_PCB_FOOTPRINT] = [footprint("a", 5, 0, 30)]
         state = self.manager.read()
         self.assertEqual((state["components"][0]["x"], state["components"][0]["y"]), (6, 0))
+        self.assertEqual(state["components"][0]["angle"], -30)
         self.assertEqual((state["grid"], state["drill"]), ([1, 0], [2, 0]))
+
+    def test_drawings_without_reference_or_pads_are_not_offered_as_components(self):
+        drawing = footprint("label")
+        del drawing.definition.items[:]
+        named = footprint("logo")
+        del named.definition.items[:]
+        named.reference_field.text.text.text = "G1"
+        self.board.items[KiCadObjectType.KOT_PCB_FOOTPRINT] = [drawing, named, footprint("a")]
+        self.assertEqual([c["name"] for c in self.manager.read()["components"]], ["G1", "No reference"])
 
     def test_reading_writes_nothing(self):
         state = self.manager.read()

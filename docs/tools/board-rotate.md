@@ -7,7 +7,7 @@ Turns the whole board so that any side is level, and turns it back later. KiCad 
 ## How to use it
 
 1. Click a side of the board in the preview to level it, or type an angle from home.
-2. Choose the turning point in Around: board center, grid origin, drill origin, a component, a pad, a corner, the middle of a side or a free point. Pick on the board lets you click it in the preview, and you can also drag the cross.
+2. Choose the turning point in Around: board center, grid origin, drill origin, a component, a pad, a corner, the middle of a side or a free point. In the preview, click a pad to choose it, or click between the pads of a component to choose its center. With Component or Pad in the list, the next click only takes one of those. For the other places, drag the cross.
 3. Press Turn board. The whole turn is one Ctrl+Z in KiCad.
 4. To come back, choose Home in Views. The board returns to the same place, whatever points you turned it around.
 

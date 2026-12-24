@@ -44,47 +44,33 @@
           <h2>Turning point</h2>
           <div class="row wide">
             <label for="anchor">Around</label>
-            <select id="anchor" class="select" (change)="turnAroundId(valueOf($event))">
+            <select id="anchor" class="select" (change)="chooseKind(valueOf($event))">
               @for (target of fixedTargets(); track target.id) {
-                <option [value]="target.id" [selected]="anchor().id === target.id">{{ target.name }}</option>
+                <option [value]="target.id" [selected]="anchorKind() === target.id">{{ target.name }}</option>
               }
-              @if (!anchor().id) {
+              <option value="component" [selected]="anchorKind() === 'component'">Component</option>
+              <option value="pad" [selected]="anchorKind() === 'pad'">Pad</option>
+              @if (!anchorKind()) {
                 <option value="" selected>{{ anchor().name }}</option>
               }
-              <optgroup label="Components">
-                @for (part of parts(); track part.id) {
-                  <option [value]="part.id" [selected]="anchor().component === part.id">{{ part.name }}</option>
-                }
-              </optgroup>
             </select>
           </div>
-          @if (anchor().component; as part) {
-            <div class="row wide">
-              <label for="anchor-pad">At its</label>
-              <select id="anchor-pad" class="select" (change)="turnAroundId(valueOf($event))">
-                <option [value]="part" [selected]="anchor().id === part">center</option>
-                @for (pad of padsOf(part); track pad.id) {
-                  <option [value]="pad.id" [selected]="anchor().id === pad.id">{{ padName(pad.number) }}</option>
-                }
-              </select>
-            </div>
+          @if (anchor().component && !picking()) {
+            <p class="now">{{ anchor().name }}</p>
           }
-          @if (picking()) {
-            <p class="hint">Click a pad, a component, a corner or the middle of a side. Press Esc to cancel.</p>
+          @if (picking() === 'component') {
+            <p class="hint">Click a component in the preview. Press Esc to cancel.</p>
+          } @else if (picking() === 'pad') {
+            <p class="hint">Click a pad in the preview. Press Esc to cancel.</p>
+          } @else if (picking()) {
+            <p class="hint">Drop it on a pad, a component, a corner, the middle of a side or any other point. Press Esc to cancel.</p>
           } @else if (isHoming()) {
             <p class="hint">Home puts the board back exactly where it was, so this point is not used.</p>
           } @else {
             <p class="hint num">
-              X {{ coordinate(anchor().point[0]) }}, Y {{ coordinate(anchor().point[1]) }} mm. You can also drag the cross
-              in the preview.
+              X {{ coordinate(anchor().point[0]) }}, Y {{ coordinate(anchor().point[1]) }} mm. In the preview, click a pad, or a
+              component between its pads, to turn around it. Drag the cross to a corner, the middle of a side or any other point.
             </p>
-          }
-          @if (!isHoming()) {
-            <div class="buttons">
-              <button class="btn small" type="button" [disabled]="busy()" (click)="picking.set(!picking())">
-                {{ picking() ? 'Cancel' : 'Pick on the board' }}
-              </button>
-            </div>
           }
         </section>
       }

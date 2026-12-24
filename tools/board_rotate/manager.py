@@ -85,7 +85,7 @@ class BoardRotateManager:
             "middle": middle,
             "grid": _origin(board, BoardOriginType.BOT_GRID),
             "drill": _origin(board, BoardOriginType.BOT_DRILL),
-            "components": [_component(fp) for fp in footprints],
+            "components": [_component(fp) for fp in footprints if _reference(fp) or pads_in(fp.definition.items)],
             "views": saved.views,
             "contents": count_contents(board, footprints, _read(board, Kind.KOT_PCB_TEXTBOX)),
             "sides": straight_sides(shapes, board_area(edges)),
@@ -233,11 +233,11 @@ def _reference(footprint) -> str:
 
 
 def _component(footprint) -> dict:
-    """With the centre of its pads: the origin of a connector is often its pin 1."""
+    """The rectangle around its pads, turned as in SVG: the origin of a connector is often its pin 1. Without reference or pads it is only a drawing."""
     place = footprint.position.x_nm, footprint.position.y_nm
     angle = footprint.orientation.value_degrees
     straight, back = Rotation(-angle, place), Rotation(angle, place)
-    corners = []
+    corners, width, height = [], 0, 0
     for pad in map(draw_pad, pads_in(footprint.definition.items)):
         x, y = mm_to_nm(pad["x"]), mm_to_nm(pad["y"])
         # draw_pad gives the angle as an SVG uses it, the opposite of KiCad.
@@ -246,8 +246,10 @@ def _component(footprint) -> dict:
         corners += [straight.point(*tilt.point(x + i * dx, y + j * dy)) for i in (-1, 1) for j in (-1, 1)]
     if corners:
         xs, ys = zip(*corners)
+        width, height = max(xs) - min(xs), max(ys) - min(ys)
         place = back.point((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
-    return {"id": footprint.id.value, "name": _reference(footprint), "x": nm_to_mm(place[0]), "y": nm_to_mm(place[1])}
+    return {"id": footprint.id.value, "name": _reference(footprint) or "No reference", "x": nm_to_mm(place[0]), "y": nm_to_mm(place[1]),
+            "width": nm_to_mm(width), "height": nm_to_mm(height), "angle": -angle}
 
 
 def _middle(edges: list, footprints: list, angle: float, pivot) -> list[float] | None:

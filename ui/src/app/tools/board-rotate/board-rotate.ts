@@ -9,13 +9,12 @@ import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
 import { Split } from '../../shared/split';
 import { ToolPage } from '../../shared/tool-page';
-import { CENTER, locate, padName, Target, targetsOf } from './anchor';
-import { EMPTY, Pad, State, View } from './board-state';
+import { CENTER, kindOf, locate, Picking, Target, targetsOf } from './anchor';
+import { EMPTY, State, View } from './board-state';
 import { BoardView } from './board-view';
 import { angleFor, Facing, nearestLevel, normalize, notesFor, sameAngle, Side } from './turn';
 
 const ID = 'board-rotate';
-const naturally = new Intl.Collator('en', { numeric: true });
 
 @Component({
   selector: 'app-board-rotate',
@@ -24,7 +23,6 @@ const naturally = new Intl.Collator('en', { numeric: true });
   styleUrl: './board-rotate.css',
 })
 export class BoardRotate {
-  protected readonly padName = padName;
   protected readonly facings: Option<Facing>[] = [
     { value: 'top', label: 'Top' },
     { value: 'right', label: 'Right' },
@@ -42,7 +40,7 @@ export class BoardRotate {
   protected readonly side = signal<Side | null>(null);
   protected readonly facing = signal<Facing>('top');
   private readonly chosen = signal<Target>({ id: CENTER, name: 'Board center', point: [0, 0] });
-  protected readonly picking = signal(false);
+  protected readonly picking = signal<Picking>('');
   protected readonly viewName = signal('');
   protected readonly deleting = signal('');
   protected readonly saveError = signal('');
@@ -55,7 +53,7 @@ export class BoardRotate {
     this.deleting.set('');
     this.saveError.set('');
     this.settingHome.set(false);
-    this.picking.set(false);
+    this.picking.set('');
     this.job.dismiss();
   });
 
@@ -66,8 +64,12 @@ export class BoardRotate {
   protected readonly isHoming = computed(() => this.isPending() && sameAngle(this.target(), 0));
   protected readonly targets = computed(() => targetsOf(this.state()));
   protected readonly fixedTargets = computed(() => this.targets().filter((t) => t.id && !t.component));
-  protected readonly parts = computed(() => [...this.state().components].sort((a, b) => naturally.compare(a.name, b.name)));
   protected readonly anchor = computed(() => locate(this.chosen(), this.targets()));
+  /** What the list says: what is being chosen, or what was chosen. */
+  protected readonly anchorKind = computed(() => {
+    const picking = this.picking();
+    return picking === 'component' || picking === 'pad' ? picking : kindOf(this.anchor());
+  });
   protected readonly views = computed(() => this.state().views.filter((v) => !sameAngle(v.angle, 0)));
   protected readonly canSaveView = computed(
     () =>
@@ -114,15 +116,11 @@ export class BoardRotate {
     this.chosen.set(target);
   }
 
-  protected turnAroundId(id: string): void {
-    this.picking.set(false);
-    this.turnAround(this.targets().find((t) => t.id === id)!);
-  }
-
-  protected padsOf(component: string): Pad[] {
-    return this.state()
-      .pads.filter((p) => p.component === component)
-      .sort((a, b) => naturally.compare(a.number, b.number));
+  /** A component or a pad is then chosen on the board. */
+  protected chooseKind(kind: string): void {
+    if (kind === 'component' || kind === 'pad') return this.picking.set(kind);
+    this.picking.set('');
+    this.turnAround(this.targets().find((t) => t.id === kind)!);
   }
 
   protected valueOf(event: Event): string {
@@ -204,7 +202,7 @@ export class BoardRotate {
     if (!state || this.busy()) return;
     const before = this.state();
     const picked = before.sides.indexOf(this.side()!);
-    this.show(state);
+    this.state.set(state);
     // With the board as it was, the choice still holds.
     if (sameAngle(state.angle, before.angle) && state.outline === before.outline) this.side.set(state.sides[picked] ?? null);
     else this.aim(state.angle);
@@ -212,14 +210,10 @@ export class BoardRotate {
 
   private async reread(): Promise<void> {
     const state = await this.read();
-    this.show(state);
+    this.picking.set('');
+    this.state.set(state);
     this.side.set(null);
     this.target.set(state.angle);
-  }
-
-  private show(state: State): void {
-    this.picking.set(false);
-    this.state.set(state);
   }
 
   private async saveViews(views: View[]): Promise<void> {

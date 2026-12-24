@@ -27,6 +27,8 @@ LAST_COPPER = BoardLayer.BL_B_Cu
 EDGE_CUTS = BoardLayer.BL_Edge_Cuts
 TRACK_TYPES = (KiCadObjectType.KOT_PCB_TRACE, KiCadObjectType.KOT_PCB_ARC)
 ZONE_TYPES = (KiCadObjectType.KOT_PCB_ZONE,)
+# Smaller fills are not kept: a board can have hundreds of teardrops, and they would push out the large ones.
+_KEPT_FILL_BYTES = 4096
 
 
 def is_copper(layer: int) -> bool:
@@ -72,10 +74,16 @@ def polyset_area(polyset) -> BaseGeometry:
     return parts[0] if len(parts) == 1 else areas_only(shapely.union_all(parts))
 
 
-@lru_cache(maxsize=64)
 def fill_area(shapes: bytes) -> BaseGeometry:
     """A PolySet as bytes. Kept for what is read again on each return to the window: a large fill takes seconds."""
+    return _kept_area(shapes) if len(shapes) >= _KEPT_FILL_BYTES else _read_area(shapes)
+
+
+def _read_area(shapes: bytes) -> BaseGeometry:
     return polyset_area(PolySet.FromString(shapes))
+
+
+_kept_area = lru_cache(maxsize=64)(_read_area)
 
 
 def polyset_rings(polyset) -> list[list[XY]]:

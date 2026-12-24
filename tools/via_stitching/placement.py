@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 
+import numpy as np
 import shapely
 from shapely.geometry import Point
 from shapely.geometry.base import BaseGeometry
@@ -172,6 +173,13 @@ def _inside(area: BaseGeometry, points: list[XY]) -> list[XY]:
     return [point for point, inside in zip(points, keep) if inside]
 
 
+def _count_in_copper(zone: ZoneData, points: list[XY]) -> int:
+    """The points in the fill of any layer. Layer by layer, because joining large fills is slow."""
+    if not points or not zone.fills:
+        return 0
+    return int(np.any([shapely.contains_xy(fill, points) for fill in zone.fills.values()], axis=0).sum())
+
+
 def plan_vias(snapshot: BoardSnapshot, options: StitchingOptions,
               progress: ProgressCallback | None = None) -> Plan:
     options.validate()
@@ -269,6 +277,6 @@ def plan_vias(snapshot: BoardSnapshot, options: StitchingOptions,
     result.placed, result.skipped = len(positions), reasons.total()
     result.reasons = dict(reasons)
     result.zone_reasons = {zone_id: dict(counts) for zone_id, counts in zone_reasons.items()}
-    result.zone_vias = {z.id: len(_inside(shapely.union_all(list(z.fills.values())), positions)) for z in all_zones}
+    result.zone_vias = {z.id: _count_in_copper(z, positions) for z in all_zones}
     result.blocked, result.crossed = dict(blocked), dict(crossed)
     return Plan(positions, result)

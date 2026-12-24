@@ -1,5 +1,6 @@
 """The preview of the via tools, on hand-made boards."""
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,16 +10,20 @@ from unittest import mock
 import shapely
 from kipy.errors import ApiError
 from kipy.proto.common.envelope_pb2 import ApiStatusCode
+from kipy.proto.common.types import PolySet
 from shapely.geometry import Point
 
 from host.errors import UserError
 from host.project_file import FILENAME, OLD_FILES
 from host.session import Settings
+from pcb.board_reader import fill_area
 from pcb.design_rules import rules_from_mapping
 from pcb.geometry import mm_to_nm
 from pcb.scene import draw_board
 from pcb.snapshot import GroupData, TrackData, ViaData
+from pcb.types import ViaGroupInfo
 from tools.route_shielding.tool import RouteShieldingTool
+from tools.via_stitching.manager import ViaStitchingManager
 from tools.via_stitching.tool import STORE, ViaStitchingTool
 
 from .test_via_stitching import B, F, IN1, nm, snapshot, zone
@@ -225,6 +230,40 @@ class Previewing(unittest.TestCase):
         with mock.patch.object(self.tool.manager, "_write"):
             self.tool.apply({**STITCHING, "refill": "none"}, lambda *_a, **_k: True)
         self.assertIsNotNone(self.preview(STITCHING)["board"])
+
+
+class Replacing(unittest.TestCase):
+    def test_the_group_is_read_once_and_deleted_with_its_vias(self):
+        board = snapshot(zones=[zone("GND", (F, B), (0, 0, 20, 20))], vias=[ViaData("v", nm(5, 5), mm_to_nm(0.6), mm_to_nm(0.3), "GND", 0)])
+        board.groups = [GroupData("g", "ViaStitching_1", ["v"])]
+        kicad = mock.Mock()
+        kicad.get_nets.return_value = [SimpleNamespace(name="GND")]
+        with mock.patch("pcb.via_manager.read_board_rules", return_value=board.rules):
+            manager = ViaStitchingManager(lambda: kicad)
+            manager.options.via.copper_diameter_mm, manager.options.via.drill_diameter_mm = 0.6, 0.3
+            manager.list_groups = mock.Mock(return_value=[ViaGroupInfo("g", "ViaStitching_1", "GND", ["v"], 1, 0, 0)])
+            with mock.patch("pcb.via_manager.BoardReader", FakeReader(board)), mock.patch("pcb.via_manager.refill_after"), \
+                    mock.patch("pcb.via_manager.BoardWriter") as writer:
+                writer.return_value.place_vias.return_value = ["new"]
+                manager.apply(replaced_group="g")
+        self.assertEqual(manager.list_groups.call_count, 1)
+        self.assertEqual(writer.return_value.place_vias.call_args.args[-1], ["v", "g"])
+
+
+class KeptFills(unittest.TestCase):
+    def test_many_teardrops_do_not_push_out_a_large_fill(self):
+        def fill(points, x=0):
+            shapes = PolySet()
+            nodes = shapes.polygons.add().outline.nodes
+            for i in range(points):
+                point = nodes.add().point
+                point.x_nm, point.y_nm = x + round(1e6 * math.cos(math.tau * i / points)), round(1e6 * math.sin(math.tau * i / points))
+            return shapes.SerializeToString()
+
+        large = fill_area(fill(2000))
+        for i in range(200):
+            fill_area(fill(20, i))
+        self.assertIs(fill_area(fill(2000)), large)
 
 
 class Remembering(unittest.TestCase):

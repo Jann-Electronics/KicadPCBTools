@@ -133,22 +133,23 @@ class ViaManager:
 
         self._preview = None
         writer = BoardWriter(board, self.LABEL)
-        gone = set(self._current(replaced_group).via_ids) if replaced_group else set()
+        replaced = self._current(replaced_group) if replaced_group else None
+        gone = set(replaced.via_ids) if replaced else set()
         radius = mm_to_nm(self.options.via.copper_diameter_mm) / 2
-        self._write(writer, board, snapshot, plan.positions, result, replaced_group)
+        self._write(writer, board, snapshot, plan.positions, result, replaced)
         places = [*plan.positions, *(via.position for via in snapshot.vias if via.id in gone)]
         refill_after(board, result, self.options.refill, lambda: [(None, MultiPoint(places).buffer(radius))], progress)
         return result
 
     def _write(self, writer: BoardWriter, board, snapshot: BoardSnapshot, positions: list[XY], result,
-               replaced_group: str) -> None:
+               replaced: ViaGroupInfo | None) -> None:
         net = next(n for n in board.get_nets() if n.name == self.options.net_name)
         self.placed_ids = via_ids = writer.place_vias(
             positions,
             net,
             mm_to_nm(self.options.via.copper_diameter_mm),
             mm_to_nm(self.options.via.drill_diameter_mm),
-            self._current(replaced_group).via_ids + [replaced_group] if replaced_group else [],
+            replaced.via_ids + [replaced.group_id] if replaced else [],
         )
         self._highlighted = False
         try:

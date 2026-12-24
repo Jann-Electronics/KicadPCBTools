@@ -4,6 +4,7 @@ from pcb.outline import bounds_mm
 from pcb.placement import ProgressCallback
 from pcb.scene import line_path, track_line, track_paths
 from pcb.snapshot import BoardSnapshot
+from pcb.types import ViaGroupInfo
 from pcb.via_manager import ViaManager, without_group
 
 from .placed import Placed, bare_length, tracks_of
@@ -26,12 +27,12 @@ class RouteShieldingManager(ViaManager):
     def plan(self, snapshot: BoardSnapshot, progress: ProgressCallback | None) -> Plan:
         return plan_vias(snapshot, self.options, progress)
 
-    def _write(self, writer, board, snapshot: BoardSnapshot, positions, result, replaced_group: str) -> None:
-        super()._write(writer, board, snapshot, positions, result, replaced_group)
+    def _write(self, writer, board, snapshot: BoardSnapshot, positions, result, replaced: ViaGroupInfo | None) -> None:
+        super()._write(writer, board, snapshot, positions, result, replaced)
         o, shielded = self.options, set(result.tracks)
         nets = sorted({t.net for t in snapshot.tracks if t.id in shielded} - {o.net_name})
         routed = tracks_of(snapshot, nets)
-        rest = without_group(snapshot, replaced_group) if replaced_group else snapshot
+        rest = without_group(snapshot, replaced.group_id) if replaced else snapshot
         beside = positions + [via.position for via in rest.vias if via.net == o.net_name]
         gap = mm_to_nm(o.offset_mm + o.via.copper_diameter_mm / 2)
         self.placed = Placed(dict(zip(self.placed_ids, positions)), nets, [t.id for t in routed if t.id not in shielded],

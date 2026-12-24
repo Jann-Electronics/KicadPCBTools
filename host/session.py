@@ -1,6 +1,7 @@
 """KiCad connection and window services used by the tools."""
 import json
 import os
+import threading
 from typing import Callable, Protocol
 
 from kipy import KiCad
@@ -21,6 +22,7 @@ THEMES = {0: "light", 1: "dark"}
 class Dialogs(Protocol):
     def folder(self, start: str) -> str: ...
     def open_file(self, start: str, kind: str) -> str: ...
+    def keep_on_top(self, on: bool) -> None: ...
 
 
 class NoDialogs:
@@ -30,6 +32,9 @@ class NoDialogs:
         raise UserError("File dialogs need the plugin's window.")
 
     open_file = folder
+
+    def keep_on_top(self, on: bool) -> None:
+        pass
 
 
 class Host:
@@ -60,7 +65,7 @@ class Host:
 class Settings:
     """Window preferences, in the folder KiCad gives each plugin."""
 
-    DEFAULTS = {"theme": "kicad", "width": 1180, "height": 800, "panel": 350, "labelGrid": 0.5, "labelGrids": [],
+    DEFAULTS = {"theme": "kicad", "width": 1180, "height": 800, "panel": 350, "onTop": True, "labelGrid": 0.5, "labelGrids": [],
                 "vias": {}, "viaAdvanced": [], "zoneRounding": {}, "groupSilkscreen": False, "labelDrafts": {}, "ignored": {},
                 "refill": "all", "refillNotice": False,
                 "labelCut": {"pads": True, "silk": True, "loose": True, "edge": True, "clearance": 0.2}}
@@ -68,6 +73,7 @@ class Settings:
     def __init__(self, host: Host):
         self._values = dict(self.DEFAULTS)
         self._path = ""
+        self._lock = threading.Lock()  # The queues of the bridge can save at the same time.
         try:
             self._path = os.path.join(host.kicad.get_plugin_settings_path(IDENTIFIER), "settings.json")
             with open(self._path, encoding="utf-8") as file:
@@ -88,11 +94,12 @@ class Settings:
         return self._values[key]
 
     def update(self, **values) -> None:
-        self._values.update(values)
-        if not self._path:
-            return
-        try:
-            os.makedirs(os.path.dirname(self._path), exist_ok=True)
-            write_json(self._path, self._values)
-        except OSError:
-            pass  # Losing a preference does not justify interrupting the work.
+        with self._lock:
+            self._values.update(values)
+            if not self._path:
+                return
+            try:
+                os.makedirs(os.path.dirname(self._path), exist_ok=True)
+                write_json(self._path, self._values)
+            except OSError:
+                pass  # Losing a preference does not justify interrupting the work.

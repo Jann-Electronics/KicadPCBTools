@@ -2,7 +2,7 @@ from pcb.footprints import read_footprints
 from pcb.outline import bounds_mm, read_edges
 
 from .project_file import file_problem
-from .tool import Tool, command, poll
+from .tool import Tool, command, local, poll
 
 
 # Boards whose ignored warnings are remembered.
@@ -21,6 +21,15 @@ class AppTool(Tool):
     @command
     def set_theme(self, theme: str) -> None:
         self.host.settings.update(theme=theme)
+
+    @local
+    def on_top(self) -> bool:
+        return self.host.settings["onTop"]
+
+    @local
+    def set_on_top(self, on: bool) -> None:
+        self.host.dialogs.keep_on_top(on)
+        self.host.settings.update(onTop=on)
 
     @command
     def panel_width(self) -> int:

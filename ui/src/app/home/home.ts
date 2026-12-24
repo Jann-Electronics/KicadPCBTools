@@ -8,6 +8,7 @@ import { Refill, RefillMode } from '../core/refill';
 import { Theme, ThemeMode } from '../core/theme';
 import { TOOLS } from '../core/tools';
 import { Warnings } from '../core/warnings';
+import { OnTopButton } from '../shared/on-top-button';
 import { About } from './about';
 import { ImportProject } from './import-project';
 
@@ -19,7 +20,7 @@ interface Details {
 
 @Component({
   selector: 'app-home',
-  imports: [About, ImportProject, NgComponentOutlet, RouterLink],
+  imports: [About, ImportProject, NgComponentOutlet, OnTopButton, RouterLink],
   templateUrl: './home.html',
   styleUrl: './home.css',
 })

@@ -37,6 +37,20 @@ class CarriedRefill(unittest.TestCase):
                 self.assertEqual((app.refill(), app.refill_notice()), ("all", False))
 
 
+class OnTop(unittest.TestCase):
+    def test_the_window_changes_and_it_is_remembered(self):
+        with tempfile.TemporaryDirectory() as folder:
+            asked = []
+            host = SimpleNamespace(kicad=SimpleNamespace(get_plugin_settings_path=lambda _id: folder),
+                                   dialogs=SimpleNamespace(keep_on_top=asked.append))
+            host.settings = Settings(host)
+            app = AppTool(host)
+            self.assertTrue(app.on_top())
+            app.set_on_top(False)
+            self.assertEqual(asked, [False])
+            self.assertFalse(Settings(host)["onTop"])
+
+
 class Saving(unittest.TestCase):
     def test_a_write_cut_half_way_keeps_what_was_saved(self):
         def cut(_data, file, **_options):

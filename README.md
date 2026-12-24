@@ -10,6 +10,7 @@ The home page also has what is common to all the tools:
 - **Refill zones:** what happens to the zones after a tool changes the copper: all of them are refilled, only those the change touches, or none.
 - **Import from another project:** brings its export settings, impedance profiles, silkscreen templates and saved views.
 - **Theme:** light, dark, or the same as KiCad.
+- **Padlock:** keeps the window on top of the others, or lets them cover it. It is at the top right of every tool too, and it is remembered.
 - **About:** the version of the plugin and the website of Jann Electronics.
 
 PCB Tools talks to KiCad through its IPC API, so it runs next to the editor: you can keep working in KiCad while the window is open.

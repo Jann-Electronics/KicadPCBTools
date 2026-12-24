@@ -69,6 +69,17 @@ class WindowDialogs:
         from webview import FileDialog
         return self._ask(FileDialog.OPEN, start, file_types=OPEN_FILES[kind])
 
+    def keep_on_top(self, on: bool) -> None:
+        def change():
+            self.window.on_top = on
+
+        if sys.platform == "win32":
+            # From another thread, pywebview holds Python while the window waits for it, and both hang.
+            from System import Action
+            self.window.native.Invoke(Action(change))
+        else:
+            change()
+
 
 def system_prefers_dark() -> bool:
     if sys.platform != "win32":
@@ -110,7 +121,7 @@ def run() -> None:
         height=host.settings["height"],
         min_size=(720, 520),
         # Stands in for having KiCad as the parent window, which another process cannot do.
-        on_top=True,
+        on_top=host.settings["onTop"],
         text_select=True,
         background_color=BACKGROUND[theme],
     )

@@ -1,5 +1,7 @@
 import { Component, computed, effect, signal, untracked } from '@angular/core';
 
+import { BoardPicker } from '../../core/board-picker';
+import { distanceToPath, Point, toPath, touchesBox } from '../../core/geometry';
 import { FrequencyHint } from '../../shared/frequency-hint';
 import { NumberField } from '../../shared/number-field';
 import { Option, Segmented } from '../../shared/segmented';
@@ -14,6 +16,10 @@ import { describeVias, ViaGroup, ViaResult, ViaSession } from '../../shared/via-
 import { ZoneList } from '../../shared/zone-list';
 
 type Side = 'left' | 'right' | 'both';
+type Unit = 'segment' | 'route';
+
+/** How far from a track a click still finds it, as a part of the width of the view. */
+const PICK_SHARE = 0.008;
 
 interface Options {
   pitch: number;
@@ -33,6 +39,7 @@ interface Result extends ViaResult {
   templateUrl: './route-shielding.html',
   styles: `
     .route { display: grid; justify-items: start; gap: 6px; margin-bottom: 22px; }
+    .picking { margin-bottom: 22px; }
     .loose { margin-top: 22px; }
     .warn { color: var(--warn); }
   `,
@@ -43,6 +50,11 @@ export class RouteShielding {
     { value: 'right', label: 'Right' },
     { value: 'both', label: 'Both' },
   ];
+  protected readonly units: Option<Unit>[] = [
+    { value: 'segment', label: 'Segments' },
+    { value: 'route', label: 'Whole routes' },
+  ];
+  protected readonly unit = signal<Unit>('segment');
   protected readonly pitch = signal(1.27);
   protected readonly offset = signal(0.5);
   protected readonly side = signal<Side>('both');
@@ -74,10 +86,34 @@ export class RouteShielding {
   });
   protected readonly hint = computed(() => {
     if (!this.session.net()) return 'Choose the net of the vias, usually the ground net.';
-    return !this.tracks().length && this.session.selection()?.length === 0 ? 'Select the tracks to shield in KiCad.' : '';
+    return !this.tracks().length && this.session.selection()?.length === 0 ? 'Select the tracks to shield, in KiCad or in the preview.' : '';
   });
   protected readonly blocking = computed(() => this.session.blocking(this.crossZones()));
   protected readonly notice = computed(() => (this.blocking().length ? 'Zones of other nets block some vias.' : ''));
+
+  /** What the vias follow: the tracks of the group, or the selected ones. */
+  private readonly followed = computed(() => new Set(this.tracks().length ? this.tracks() : this.session.selection()));
+  private readonly pickables = computed(() => {
+    const picks = this.session.board()?.picks ?? [];
+    const routes = new Map<number, string[]>();
+    for (const { id, route } of picks) {
+      if (!routes.has(route)) routes.set(route, []);
+      routes.get(route)!.push(id);
+    }
+    return picks.map((pick) => ({ ...pick, ids: this.unit() === 'route' ? routes.get(pick.route)! : [pick.id] }));
+  });
+  protected readonly picked = computed(() => {
+    const followed = this.followed();
+    return this.pickables().filter(({ id }) => followed.has(id)).map(({ points }) => toPath(points)).join('');
+  });
+  protected readonly picker = new BoardPicker(
+    this.session.zoom,
+    { selectedIds: this.followed, select: (ids) => this.follow(ids) },
+    {
+      at: (point) => this.trackAt(point),
+      inside: (box) => this.pickables().filter(({ points }) => touchesBox(points, box)),
+    },
+  );
 
   constructor() {
     effect(() => {
@@ -93,6 +129,22 @@ export class RouteShielding {
     if (!found?.length || this.session.editing()?.id !== id || !this.tracks().length) return;
     this.added.set(found);
     this.tracks.update((tracks) => [...tracks, ...found]);
+  }
+
+  private trackAt(point: Point) {
+    let nearest: ReturnType<typeof this.pickables>[number] | undefined;
+    let best = this.session.zoom.view().width * PICK_SHARE;
+    for (const track of this.pickables()) {
+      const away = distanceToPath(point, track.points) - track.width / 2;
+      if (away < best) [nearest, best] = [track, away];
+    }
+    return nearest;
+  }
+
+  /** A group being edited leaves its tracks for these, but a click on an empty place does not take them away. */
+  private follow(ids: readonly string[]): void {
+    if (!ids.length && this.tracks().length) return;
+    if (this.session.select(ids)) this.useSelected();
   }
 
   protected leaveOut(): void {

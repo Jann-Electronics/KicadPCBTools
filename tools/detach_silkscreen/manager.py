@@ -6,6 +6,7 @@ from enum import Enum
 from kipy.proto.board.board_types_pb2 import (
     Barcode,
     BoardGraphicShape,
+    BoardLayer,
     BoardText,
     BoardTextBox,
     Dimension,
@@ -17,6 +18,7 @@ from pcb.board_writer import BoardWriter
 from pcb.commits import commit
 from pcb.footprints import (
     is_fragile,
+    read_boxes,
     read_footprints,
     read_losses,
     read_selected_footprints,
@@ -160,6 +162,7 @@ class DetachSilkscreenManager:
         footprints = read_footprints(board)
         losses = read_losses(board, footprints)
         components = self._components(footprints, loose, losses)
+        boxes = read_boxes(board, footprints)
         edges = read_edges(board, [c.footprint for c in components])
         groups = [c.silk for c in components] + [[item for item in loose if _is_movable(item)]]
         for item in (item for c in components for item in c.silk):
@@ -171,6 +174,8 @@ class DetachSilkscreenManager:
                     "id": c.id,
                     "reference": self._reference(c.footprint),
                     "isLogo": not self._has_pads(c.footprint),
+                    "back": c.footprint.layer == BoardLayer.BL_B_Cu,
+                    "box": boxes.get(c.id),
                     "hasCopy": c.has_copy,
                     "items": len(c.silk),
                     "fragile": c.fragile,

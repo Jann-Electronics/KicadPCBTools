@@ -10,7 +10,7 @@ const part = (reference: string, change = {}) => ({
   box: [0, 0, 1, 1], strokes: [], pads: [], ...change,
 });
 const DRAWING = {
-  parts: [part('R1'), part('R2'), part('C1', { visible: false }), part('U1', { fragile: true })],
+  parts: [part('R1'), part('R2', { box: [5, 0, 1, 1] }), part('C1', { visible: false }), part('U1', { fragile: true })],
   losses: { R1: { reference: 'R1', kinds: ['group'] }, U1: { reference: 'U1', kinds: ['hatch'] } },
   outline: '', bounds: [0, 0, 10, 10],
 };
@@ -68,6 +68,14 @@ describe('ToggleReferences', () => {
     button('Invert 2 references').click();
     await vi.waitFor(() => expect(status()).toContain('1 reference hidden'));
     expect(calls.find(([command]) => command === 'apply')![1]).toEqual({ action: 'toggle', scope: 'all', skip_types: ['C', 'U'] });
+
+    // A click in the preview selects in KiCad, and only that changes.
+    const canvas = page.querySelector('svg.canvas')!;
+    Object.assign(canvas, { setPointerCapture: () => undefined, getScreenCTM: () => ({ inverse: () => ({}) }) });
+    vi.stubGlobal('DOMPoint', class { constructor(readonly x: number, readonly y: number) {} matrixTransform() { return this; } });
+    for (const type of ['pointerdown', 'pointerup']) canvas.dispatchEvent(new MouseEvent(type, { clientX: 5.5, clientY: 0.5 }));
+    vi.unstubAllGlobals();
+    await vi.waitFor(() => expect(calls.find(([command]) => command === 'select')![1]).toEqual({ ids: ['R2'] }));
     page.remove();
   });
 });

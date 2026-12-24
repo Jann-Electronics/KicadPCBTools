@@ -1,6 +1,7 @@
 from dataclasses import asdict
 
 from host.tool import Tool, command, poll
+from pcb.footprints import replace_selection
 from pcb.pads import read_selection
 from pcb.refill import refill_after
 
@@ -21,6 +22,10 @@ class PadRoundingTool(Tool):
     @poll
     def selection(self) -> list[str]:
         return sorted(read_selection(self.host.get_poll_board())[1])
+
+    @command
+    def select(self, ids: list[str]) -> None:
+        replace_selection(self.host.get_board(), ids)
 
     @command
     def apply(self, options: dict, scope: str, refill: str, progress) -> dict:

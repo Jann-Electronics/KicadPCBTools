@@ -1,5 +1,6 @@
 from host.tool import command
 from pcb.board_reader import TRACK_TYPES, BoardReader
+from pcb.footprints import replace_selection
 from pcb.geometry import mm_to_nm, nm_to_mm
 from pcb.via_manager import read_board_rules
 from tools.via_review import find_off_track, mark_of
@@ -9,6 +10,7 @@ from tools.via_tool import ViaTool
 
 from .manager import RouteShieldingManager
 from .placed import Placed, bare_length, moved_by_hand, places_now, read_placed, save_placed, tracks_of
+from .picks import draw_picks
 from .placement import gap_minimum
 from .types import Side
 
@@ -87,6 +89,13 @@ class RouteShieldingTool(ViaTool):
         members = {g.group_id: [vias[i] for i in g.via_ids if i in vias] for g in self.manager.list_groups()}
         groups = {uid: (members[uid], saved[uid]) for uid in group_ids if members.get(uid) and uid in saved}
         return snapshot, folder, read_placed(folder), groups
+
+    @command
+    def select(self, ids: list[str]) -> None:
+        replace_selection(self.host.get_board(), ids)
+
+    def _draw(self, snapshot) -> dict:
+        return {**super()._draw(snapshot), "picks": draw_picks(snapshot.tracks)}
 
     @command
     def remember(self, group_ids: list[str], accept: bool) -> None:

@@ -2,6 +2,7 @@
 import unittest
 
 from tools.toggle_references.manager import Action, Scope, ToggleReferencesManager
+from tools.toggle_references.tool import ToggleReferencesTool
 
 from host.app_tool import AppTool
 from host.session import Host
@@ -39,6 +40,16 @@ class AgainstRealKiCad(KiCadTestCase):
         self.assertEqual((result.processed, result.hidden), (2, 2))
         self.assertEqual({r for r, on in self.visible().items() if not on}, {"R1", "C1"})
         self.assertEqual(len(self.kicad.get_board().get_selection()), 2)
+        undo(self.kicad)
+
+    def test_components_are_selected_from_the_window(self):
+        tool = ToggleReferencesTool(Host(connect=lambda timeout_ms: self.kicad))
+        ids = {p["reference"]: p["id"] for p in tool.drawing()["parts"]}
+        self.select("R1", "C1")
+        tool.select([ids["R2"]])
+        self.assertEqual(tool.selection(), [ids["R2"]])
+        tool.apply("hide", "selection", [])
+        self.assertEqual({r for r, on in self.visible().items() if not on}, {"R2"})
         undo(self.kicad)
 
     def test_types_can_be_left_out(self):

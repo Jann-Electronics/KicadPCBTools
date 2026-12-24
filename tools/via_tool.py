@@ -77,6 +77,9 @@ class ViaTool(Tool):
         """What keeps every via out, when the user can do something about it."""
         return ""
 
+    def _draw(self, snapshot) -> dict:
+        return draw_board(snapshot)
+
     def _describe(self, snapshot, result) -> dict:
         """What the screen says about the plan. Without a plan, result is None."""
         o = self.manager.options
@@ -167,7 +170,7 @@ class ViaTool(Tool):
         """
         manager = self.manager
         snapshot, is_new = self._read_preview(reload, progress)
-        answer = {"board": draw_board(snapshot) if is_new else None, "vias": [], "skipped": 0,
+        answer = {"board": self._draw(snapshot) if is_new else None, "vias": [], "skipped": 0,
                   "reason": "", "problem": ""}
         result = None
         if options:

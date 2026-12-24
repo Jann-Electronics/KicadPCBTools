@@ -66,6 +66,18 @@ class Features(_Session):
         self.assertEqual(len(snapshot.via_keepouts), 1)
         self.assertEqual(snapshot.net_clearance.get("SIG"), mm_to_nm(0.2))
 
+    def test_tracks_are_selected_from_the_window(self):
+        self.select_route()
+        tool = RouteShieldingTool(Host(connect=lambda **_: self.kicad))
+        tool.defaults()
+        picks = tool.preview("GND", None, True, lambda *_a, **_k: True)["board"]["picks"]
+        wanted = sorted(t.id.value for t in self.kicad.get_board().get_tracks() if t.net.name == "SIG")[:2]
+        self.assertLessEqual(set(wanted), {p["id"] for p in picks})
+        tool.select(wanted)
+        self.assertEqual(sorted(tool.selection()), wanted)
+        tool.select([])
+        self.assertEqual(tool.selection(), [])
+
     def test_2_nothing_selected_is_reported(self):
         self.kicad.get_board().clear_selection()
         with self.assertRaisesRegex(RuntimeError, "No tracks selected"):

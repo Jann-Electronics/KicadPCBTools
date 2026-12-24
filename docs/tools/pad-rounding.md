@@ -6,9 +6,11 @@ Turns rectangular pads into rounded rectangles.
 
 ## How to use it
 
-1. Select components or pads in KiCad, or choose All pads on the board.
+1. Select components or pads, in KiCad or in the preview, or choose All pads on the board.
 2. Set the corner size. The preview shows the result: bright pads change, dim ones stay. Zoom in to compare the corners.
 3. Press Round pads.
+
+In the preview, a click selects one pad, and a drag selects those with their center inside the rectangle. With Shift they are added to the selection, and with Ctrl they are added or taken away. A click on an empty place clears the selection. To move the view, drag with the middle or right button. It is the selection of KiCad, so what was selected there is replaced.
 
 ## Options
 

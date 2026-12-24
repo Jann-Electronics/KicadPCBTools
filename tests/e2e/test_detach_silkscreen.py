@@ -61,6 +61,18 @@ class DetachSilkscreen(KiCadTestCase):
         self.assertIn("(dimension", text)
         self.undo_all(1)
 
+    def test_components_are_selected_from_the_window(self):
+        parts = self.parts()
+        self.assertTrue(all(p["box"] for p in parts.values()))
+        x1, x2 = parts["X1"]["id"], parts["X2"]["id"]
+        self.tool.select([x1, x2])
+        self.assertCountEqual(self.tool.selection(), [x1, x2])
+        self.tool.select([x2])
+        self.assertEqual(self.tool.selection(), [x2])
+        self.tool.select([])
+        self.assertEqual(self.tool.selection(), [])
+        self.assertEqual(self.board.get_as_string(), self.before)
+
     def test_a_group_for_each_component_and_the_copy_is_still_known(self):
         x1 = next(fp for fp in read_footprints(self.board) if fp.reference_field.text.text.text == "X1")
         add_to_selection(self.board, [x1.id])

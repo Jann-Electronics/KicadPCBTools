@@ -18,6 +18,7 @@ Each point below is a decision that should not be reverted without reading why i
 - Commands go in a queue, because the connection serves one request at a time. Polls use another connection with a short timeout. What does not use KiCad has its own queue: Differential Pairs checks what is drawn while the board is read, against the one from before.
 - Screens keep their values when you switch tools. They reset only when KiCad switches to another board.
 - Losing the selection never widens the scope to the whole board.
+- What is selected in a preview is selected in KiCad. There is a single selection, and it can be changed on both sides.
 - The previews of Zone Corner Rounding and of the via tools are computed in Python, so they match what is written.
 - Which zones are refilled is one choice for all the tools: all, only those within 2 mm of the change or their own clearance, or none. Project Exporter keeps its own, because it protects what is sent to be made.
 - Up to 1.1.0 each tool had its own choice. If one was off, none is refilled after updating, because refilling without asking changes the board. The home page says so until something is chosen.

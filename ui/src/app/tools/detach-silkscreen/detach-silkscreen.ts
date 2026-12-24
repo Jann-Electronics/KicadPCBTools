@@ -1,5 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 
+import { amongBoxes, BoardPicker, centered } from '../../core/board-picker';
 import { Bridge } from '../../core/bridge';
 import { ComponentScope, Scope } from '../../core/component-scope';
 import { Job, Outcome } from '../../core/job';
@@ -39,6 +40,9 @@ interface Part {
   reference: string;
   /** No pads: it only changes if it is selected on purpose. */
   isLogo: boolean;
+  back: boolean;
+  /** x, y, width and height in mm. */
+  box: [number, number, number, number] | null;
   /** Its copy is already on the board. */
   hasCopy: boolean;
   /** Silkscreen drawings it still has. */
@@ -69,7 +73,6 @@ interface Result {
 }
 
 const ID = 'detach-silkscreen';
-const OUTLINE_MARGIN_MM = 0.3;
 
 @Component({
   selector: 'app-detach-silkscreen',
@@ -124,9 +127,11 @@ export class DetachSilkscreen {
       pads: p.pads.filter((pad) => pad[side]),
       strokes: p.silk[side],
       fate: (!targets.has(p) ? 'kept' : this.keepCopy() && !p.hasCopy ? 'loose' : 'deleted') as Fate,
-      outline: this.scope.selectedIds().has(p.id) ? outlineOf(p.pads) : null,
+      box: p.back === (side === 'back') || p.pads.some((pad) => pad[side]) ? p.box : null,
+      selected: this.scope.selectedIds().has(p.id),
     }));
   });
+  protected readonly picker = new BoardPicker(this.zoom, this.scope, amongBoxes(() => this.drawn().flatMap(({ id, box }) => (box ? [{ id, ...centered(box) }] : []))));
   /** Footprints that got the library silkscreen back while their copy is already on the board. */
   protected readonly returned = computed(() => this.parts().filter((p) => p.hasCopy && p.items && !p.fragile).length);
   protected readonly changes = computed(() => {
@@ -140,6 +145,7 @@ export class DetachSilkscreen {
   protected apply(scope: Scope | 'returned' = this.scope.value()): void {
     const args = { scope, keep_copy: this.keepCopy(), group: this.group() };
     void this.job.run('Updating the silkscreen...', async (job) => {
+      await this.scope.settled();
       const result = await this.bridge.call<Result>(ID, 'apply', args, job);
       await this.draw().catch(() => undefined);
       return describe(result);
@@ -160,35 +166,20 @@ export class DetachSilkscreen {
 
   private async draw(): Promise<void> {
     const { parts, loose, losses, outline, bounds } = await this.bridge.call<Drawing>(ID, 'drawing');
-    const areas = parts.flatMap((p) => outlineOf(p.pads) ?? []);
-    const all = bounds ? [...areas, { x: bounds[0], y: bounds[1], width: bounds[2] - bounds[0], height: bounds[3] - bounds[1] }] : areas;
+    const all = parts.flatMap(({ box }) => (box ? [[box[0], box[1], box[0] + box[2], box[1] + box[3]]] : []));
+    if (bounds) all.push(bounds);
     if (all.length)
       this.zoom.show([
-        Math.min(...all.map((a) => a.x)),
-        Math.min(...all.map((a) => a.y)),
-        Math.max(...all.map((a) => a.x + a.width)),
-        Math.max(...all.map((a) => a.y + a.height)),
+        Math.min(...all.map((a) => a[0])),
+        Math.min(...all.map((a) => a[1])),
+        Math.max(...all.map((a) => a[2])),
+        Math.max(...all.map((a) => a[3])),
       ]);
     this.parts.set(parts);
     this.loose.set(loose);
     this.losses.set(losses);
     this.outline.set(outline);
   }
-}
-
-function outlineOf(pads: Pad[]): { x: number; y: number; width: number; height: number } | null {
-  if (!pads.length) return null;
-  const edges = pads.map((p) => {
-    const angle = (p.angle * Math.PI) / 180;
-    const cos = Math.abs(Math.cos(angle));
-    const sin = Math.abs(Math.sin(angle));
-    const x = (p.width * cos + p.height * sin) / 2 + OUTLINE_MARGIN_MM;
-    const y = (p.width * sin + p.height * cos) / 2 + OUTLINE_MARGIN_MM;
-    return [p.x - x, p.y - y, p.x + x, p.y + y];
-  });
-  const x = Math.min(...edges.map((e) => e[0]));
-  const y = Math.min(...edges.map((e) => e[1]));
-  return { x, y, width: Math.max(...edges.map((e) => e[2])) - x, height: Math.max(...edges.map((e) => e[3])) - y };
 }
 
 function describe({ components, copied, deleted, grouped, group_error }: Result): Outcome {

@@ -15,11 +15,13 @@ const MARGIN = 0.08;
 const MAX_ZOOM = 60;
 const MIN_ZOOM = 0.25;
 // A press that moves less than this is a click.
-const CLICK_PX = 4;
+export const CLICK_PX = 4;
 
 /** Zoom in, zoom out and drag an <svg> drawn in mm. */
 export class ZoomView {
   private readonly all = signal<View>({ x: 0, y: 0, width: 100, height: 75 });
+  /** How wide a view can be. */
+  private widest = 100 / MIN_ZOOM;
   private readonly current = signal<View | null>(null);
   readonly view = computed(() => this.current() ?? this.all());
   readonly viewBox = computed(() => {
@@ -29,10 +31,11 @@ export class ZoomView {
   private dragging: Point | null = null;
   private pressed: Point | null = null;
 
-  /** Rectangle that must be fully visible, as [min x, min y, max x, max y]. */
-  show([x0, y0, x1, y1]: readonly number[]): void {
+  /** Rectangle that must be fully visible, as [min x, min y, max x, max y]. With 'around', it can be zoomed out to see that too. */
+  show([x0, y0, x1, y1]: readonly number[], around: readonly number[] = [x0, y0, x1, y1]): void {
     const margin = Math.max(x1 - x0, y1 - y0, 0.1) * MARGIN;
     this.all.set({ x: x0 - margin, y: y0 - margin, width: x1 - x0 + 2 * margin, height: y1 - y0 + 2 * margin });
+    this.widest = Math.max(this.all().width, around[2] - around[0], around[3] - around[1]) / MIN_ZOOM;
   }
 
   fit(): void {
@@ -46,9 +49,8 @@ export class ZoomView {
 
   zoom(direction: 1 | -1, around?: Point): void {
     const v = this.view();
-    const full = this.all().width;
     const wanted = v.width * (direction > 0 ? 1 / ZOOM_STEP : ZOOM_STEP);
-    const width = Math.max(full / MAX_ZOOM, Math.min(full / MIN_ZOOM, wanted));
+    const width = Math.max(this.all().width / MAX_ZOOM, Math.min(this.widest, wanted));
     const scale = width / v.width;
     const [cx, cy] = around ?? [v.x + v.width / 2, v.y + v.height / 2];
     this.current.set({ x: cx - (cx - v.x) * scale, y: cy - (cy - v.y) * scale, width, height: v.height * scale });

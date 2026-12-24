@@ -1,6 +1,6 @@
 .preview { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--kc-bg); }
-.canvas { position: absolute; inset: 0; touch-action: none; cursor: grab; }
-.canvas:active { cursor: grabbing; }
+.canvas { position: absolute; inset: 0; touch-action: none; cursor: default; }
+.canvas.over { cursor: pointer; }
 .side { position: absolute; top: 12px; left: 14px; }
 
 .legend { position: absolute; bottom: 10px; left: 14px; display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0; list-style: none; pointer-events: none; }

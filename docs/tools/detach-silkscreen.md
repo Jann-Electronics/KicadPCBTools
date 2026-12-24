@@ -6,10 +6,12 @@ Moves the default silkscreen of components onto the board as drawings you can ed
 
 ## How to use it
 
-1. Select components in KiCad, or choose All components on the board.
+1. Select components, in KiCad or in the preview, or choose All components on the board.
 2. Keep an editable copy on the board moves the drawings out of the components. Uncheck it to delete them.
 3. Check the preview: yellow drawings become editable on the board, gray ones stay in the component.
 4. Press Move to board. One Ctrl+Z in KiCad undoes it, or two if the drawings were grouped.
+
+In the preview, a click selects one, and a drag selects those with their center inside the rectangle. With Shift they are added to the selection, and with Ctrl they are added or taken away. A click on an empty place clears the selection. To move the view, drag with the middle or right button. It is the selection of KiCad, so what was selected there is replaced.
 
 ## Options
 

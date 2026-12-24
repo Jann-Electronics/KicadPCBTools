@@ -6,10 +6,12 @@ Lines a track with vias of a net you choose, usually GND, on one or both sides. 
 
 ## How to use it
 
-1. Select the track in KiCad. Selecting the whole route (press U in KiCad) gives a continuous wall.
+1. Select the track, in KiCad or in the preview. Selecting the whole route gives a continuous wall: press U in KiCad, or choose Whole routes in the preview.
 2. Choose the net of the vias, the pitch and the gap from the track to the vias.
 3. Choose Left, Right or Both. Left and right follow the direction of the route, which the preview marks with arrows.
 4. Press Place vias.
+
+In the preview, choose whether to select segments or whole routes. A route is every track of the net that joins the one you click, on any layer. A click selects one, and a drag selects those the rectangle touches. With Shift they are added to the selection, and with Ctrl they are added or taken away. A click on an empty place clears the selection. To move the view, drag with the middle or right button. It is the selection of KiCad, so what was selected there is replaced.
 
 ## Options
 
@@ -25,7 +27,7 @@ The vias are placed with the net you choose, whether it has zones there or not, 
 
 ## Groups
 
-Placed vias go into a group. Edit loads its options and its tracks, whatever is selected in KiCad. To move the wall to another route, select it and press Use the tracks selected in KiCad. The options are kept in `pcb_tools.json`, next to the board. A group made before its options were kept only keeps its net and via size, and uses the selected tracks.
+Placed vias go into a group. Edit loads its options and its tracks, whatever is selected in KiCad. To move the wall to another route, select it in KiCad and press Use the tracks selected in KiCad, or click it in the preview. With Shift or Ctrl, the tracks of the group are kept and those are added or taken away. The options are kept in `pcb_tools.json`, next to the board. A group made before its options were kept only keeps its net and via size, and uses the selected tracks.
 
 If the track moves, gets another width or is routed somewhere else, the group says how many of its vias no longer keep their gap to it, here and on the home page. Edit the group and place it again. Vias that you move by hand do not count.
 

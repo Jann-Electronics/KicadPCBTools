@@ -1,7 +1,7 @@
 from dataclasses import asdict
 
 from host.tool import Tool, command, poll
-from pcb.footprints import read_selected_footprints
+from pcb.footprints import read_selected_footprints, replace_selection
 
 from .manager import DetachSilkscreenManager, Scope
 
@@ -25,6 +25,10 @@ class DetachSilkscreenTool(Tool):
     @poll
     def selection(self) -> list[str]:
         return [fp.id.value for fp in read_selected_footprints(self.host.get_poll_board())]
+
+    @command
+    def select(self, ids: list[str]) -> None:
+        replace_selection(self.host.get_board(), ids)
 
     @command
     def apply(self, scope: str, keep_copy: bool, group: bool) -> dict:

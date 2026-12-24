@@ -4,18 +4,17 @@ from dataclasses import dataclass
 from enum import Enum
 
 from kipy.proto.board.board_types_pb2 import BoardLayer, BoardText, FootprintInstance
-from kipy.proto.common.commands import editor_commands_pb2
 
 from pcb.commits import commit
 from pcb.footprints import (
     is_fragile,
+    read_boxes,
     read_footprints,
     read_losses,
     read_selected_footprints,
     select_footprints,
     update_footprints,
 )
-from pcb.geometry import nm_to_mm
 from pcb.outline import bounds_mm, read_edges, svg_path
 from pcb.pads import draw_pad, pads_in
 from pcb.silkscreen import straighten, strokes, text_shapes
@@ -95,14 +94,13 @@ class ToggleReferencesManager:
         """Components and board edge in mm, to preview the result without touching KiCad."""
         board = self._get_board()
         footprints = read_footprints(board)
-        boxes = self._bounding_boxes(board, footprints)
+        boxes = read_boxes(board, footprints)
         edges = read_edges(board, footprints)
         losses = read_losses(board, footprints)
         shown = [fp for fp in footprints if fp.id.value in boxes and fp.HasField("reference_field")]
         texts = text_shapes(board, [_reference_text(fp).text for fp in shown])
         parts = []
         for fp, shapes in zip(shown, texts):
-            box = boxes[fp.id.value]
             parts.append({
                 "id": fp.id.value,
                 "reference": fp.reference_field.text.text.text,
@@ -110,17 +108,8 @@ class ToggleReferencesManager:
                 "fragile": is_fragile(fp, losses),
                 "visible": fp.reference_field.visible,
                 "back": fp.layer == BoardLayer.BL_B_Cu,
-                "box": [nm_to_mm(v) for v in (box.position.x_nm, box.position.y_nm, box.size.x_nm, box.size.y_nm)],
+                "box": boxes[fp.id.value],
                 "strokes": strokes(shapes),
                 "pads": [draw_pad(p) for p in pads_in(fp.definition.items)],
             })
         return {"parts": parts, "losses": losses, "outline": svg_path(edges), "bounds": bounds_mm(edges)}
-
-    @staticmethod
-    def _bounding_boxes(board, footprints) -> dict:
-        command = editor_commands_pb2.GetBoundingBox()
-        command.header.document.CopyFrom(board.document)
-        command.mode = editor_commands_pb2.BoundingBoxMode.BBM_ITEM_ONLY
-        command.items.extend(fp.id for fp in footprints)
-        response = board.client.send(command, editor_commands_pb2.GetBoundingBoxResponse)
-        return {item.value: box for item, box in zip(response.items, response.boxes)}

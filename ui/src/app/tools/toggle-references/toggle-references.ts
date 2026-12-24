@@ -1,5 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 
+import { amongBoxes, BoardPicker, centered } from '../../core/board-picker';
 import { Bridge } from '../../core/bridge';
 import { ComponentScope } from '../../core/component-scope';
 import { Job } from '../../core/job';
@@ -118,6 +119,7 @@ export class ToggleReferences {
     }));
   });
   protected readonly drawn = computed(() => this.preview().filter((p) => p.back === this.back()));
+  protected readonly picker = new BoardPicker(this.zoom, this.scope, amongBoxes(() => this.drawn().map(({ id, box }) => ({ id, ...centered(box) }))));
   /** The ones that change go last, so nothing covers them. */
   protected readonly references = computed(() => {
     const drawn = this.drawn();
@@ -173,6 +175,7 @@ export class ToggleReferences {
   protected apply(): void {
     const args = { action: this.action(), scope: this.scope.value(), skip_types: [...this.skipped()] };
     void this.job.run('Updating the references...', async (job) => {
+      await this.scope.settled();
       const { shown, hidden } = await this.bridge.call<{ shown: number; hidden: number }>(
         'toggle-references', 'apply', args, job,
       );

@@ -91,6 +91,19 @@ class Previewing(unittest.TestCase):
         self.assertIn("GND", answer["loose"]["advice"])
         self.assertIn("no longer on the board", self.preview({**SHIELDING, "tracks": ["gone"]})["problem"])
 
+    def test_the_tracks_can_be_picked_alone_or_with_their_route(self):
+        far = track("other net", (110, 105), (120, 105))
+        far.net = "OTHER"
+        arc = track("arc", (110, 100), (115, 105), layer=B)
+        arc.mid = nm(113.536, 101.464)
+        self.open(RouteShieldingTool, snapshot(tracks=[
+            track("a", (100, 100), (110, 100)), arc, far, track("apart", (100, 120), (110, 120)),
+        ]))
+        picks = self.preview(SHIELDING, reload=True)["board"]["picks"]
+        self.assertEqual({p["id"]: p["route"] for p in picks}, {"a": 0, "arc": 0, "other net": 1, "apart": 2})
+        self.assertEqual((picks[0]["points"], picks[0]["width"]), ([[100, 100], [110, 100]], 0.25))
+        self.assertGreater(len(picks[1]["points"]), 3)
+
     def test_the_board_is_read_again_only_when_needed(self):
         self.open(RouteShieldingTool, snapshot(tracks=[
             track("a", (100, 100), (110, 100), selected=True), track("b", (100, 120), (110, 120)),

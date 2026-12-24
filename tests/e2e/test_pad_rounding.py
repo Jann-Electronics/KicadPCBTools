@@ -58,6 +58,19 @@ class PadRounding(KiCadTestCase):
         for _ in range(3):
             undo(self.kicad)
 
+    def test_pads_are_selected_from_the_window(self):
+        q1, u1 = (next(fp for fp in read_footprints(self.board) if fp.reference_field.text.text.text == name) for name in ("Q1", "U1"))
+        first, *rest = [pad.id.value for pad in pads_in(u1.definition.items)]
+        # What was selected in KiCad is replaced, and one pad of a component can be left out.
+        add_to_selection(self.board, [q1.id, u1.id])
+        self.tool.select([first])
+        self.assertEqual(self.tool.selection(), [first])
+        self.assertEqual(self.apply(OPTIONS, "selection")["rounded"], 1)
+        self.assertEqual(self.tool.selection(), [first])
+        undo(self.kicad)
+        self.tool.select(rest)
+        self.assertEqual(self.tool.selection(), sorted(rest))
+
     def test_the_zones_are_refilled_and_two_undos_restore_everything(self):
         corners = self.corners()
         q1 = next(fp for fp in read_footprints(self.board) if fp.reference_field.text.text.text == "Q1")

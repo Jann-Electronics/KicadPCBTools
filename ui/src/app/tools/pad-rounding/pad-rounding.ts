@@ -1,5 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 
+import { amongBoxes, BoardPicker } from '../../core/board-picker';
 import { Bridge } from '../../core/bridge';
 import { ComponentScope } from '../../core/component-scope';
 import { Job, Outcome } from '../../core/job';
@@ -137,6 +138,7 @@ export class PadRounding {
         selected: this.scope.selectedIds().has(pad.id),
       })),
   );
+  protected readonly picker = new BoardPicker(this.zoom, this.scope, amongBoxes(() => this.drawn().map(({ pad }) => pad)));
   protected readonly closeUp = computed(() => this.zoom.view().width < CLOSE_UP_MM);
   protected readonly hasBack = computed(() => this.pads().some((p) => p.back));
   protected readonly busy = computed(() => this.job.state().kind === 'running');
@@ -144,6 +146,7 @@ export class PadRounding {
   protected apply(): void {
     const args = { options: this.options(), scope: this.scope.value(), refill: this.refill.mode() };
     void this.job.run('Updating the pads...', async (job) => {
+      await this.scope.settled();
       const result = await this.bridge.call<Result>(ID, 'apply', args, job);
       await this.draw().catch(() => undefined);
       return describe(result, this.hasZones());

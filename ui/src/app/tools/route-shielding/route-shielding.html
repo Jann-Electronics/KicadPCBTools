@@ -21,6 +21,13 @@
           }
         </div>
       }
+      @if (!tracks().length) {
+        <p class="hint picking">
+          Select the tracks in KiCad or click them in the preview: it is the same selection. There, a drag selects
+          several. Shift adds to the selection, and Ctrl adds or takes away. Drag with the middle or right button to move
+          the view.
+        </p>
+      }
       <app-via-options placement="Wall" [session]="session">
         <app-number-field label="Pitch" [(value)]="pitch" [error]="pitchError()" />
         <app-frequency-hint [value]="pitch()" />
@@ -51,7 +58,9 @@
       </app-via-advanced>
     </div>
 
-    <app-via-preview preview [session]="session" [blocking]="blocking()" />
+    <app-via-preview preview [session]="session" [blocking]="blocking()" [picker]="picker" [picked]="picked()">
+      <app-segmented label="A click selects" [options]="units" [(value)]="unit" />
+    </app-via-preview>
   </app-split>
 
   <app-via-actions actions [session]="session" [hint]="hint()" (place)="place()" />

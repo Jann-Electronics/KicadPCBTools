@@ -18,6 +18,26 @@ export function distanceToPath(p: Point, path: readonly Point[]): number {
   return best;
 }
 
+/** Whether any part of a path is in the rectangle between two corners. */
+export function touchesBox(path: readonly Point[], [a, b]: readonly [Point, Point]): boolean {
+  return path.slice(1).some((to, i) => {
+    const from = path[i];
+    let [first, last] = [0, 1];
+    for (const axis of [0, 1] as const) {
+      const [low, high] = [Math.min(a[axis], b[axis]), Math.max(a[axis], b[axis])];
+      const run = to[axis] - from[axis];
+      if (!run) {
+        if (from[axis] < low || from[axis] > high) return false;
+        continue;
+      }
+      const [enters, leaves] = [(low - from[axis]) / run, (high - from[axis]) / run];
+      first = Math.max(first, Math.min(enters, leaves));
+      last = Math.min(last, Math.max(enters, leaves));
+    }
+    return first <= last;
+  });
+}
+
 /** Points spread every `step` along a path, with the normal of the segment. */
 export function samplePath(path: readonly Point[], step: number): { point: Point; normal: Point }[] {
   const samples: { point: Point; normal: Point }[] = [];

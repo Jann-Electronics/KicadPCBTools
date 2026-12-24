@@ -40,10 +40,12 @@
         aria-label="The board with the result"
         [attr.viewBox]="zoom.viewBox()"
         (wheel)="zoom.wheel($event)"
-        (pointerdown)="zoom.startPan($event)"
-        (pointermove)="zoom.pan($event)"
-        (pointerup)="zoom.endPan()"
-        (pointercancel)="zoom.endPan()"
+        [class.over]="picker.isOver()"
+        (pointerdown)="picker.press($event)"
+        (pointermove)="picker.move($event)"
+        (pointerup)="picker.release($event)"
+        (pointercancel)="picker.cancel()"
+        (contextmenu)="$event.preventDefault()"
       >
         <path class="edge" [attr.d]="outline()" />
         @for (part of drawn(); track part.id) {
@@ -71,6 +73,9 @@
             }
           </g>
         }
+        @if (picker.box(); as b) {
+          <path class="pick-box" [attr.d]="'M' + b[0] + 'H' + b[1][0] + 'V' + b[1][1] + 'H' + b[0][0] + 'Z'" />
+        }
       </svg>
       @if (hasBack()) {
         <app-segmented class="side" label="Side shown" [options]="sides" [(value)]="back" />
@@ -87,7 +92,7 @@
   <ng-container actions>
     <app-job-status [job]="job">
       @if (scope.value() === 'selection' && !scope.selectedCount()) {
-        <p>Select components in KiCad.</p>
+        <p>Select components in KiCad or in the preview.</p>
       } @else {
         <p class="num">{{ changes().text || 'No reference changes with these options.' }}</p>
         @for (warning of warnings(); track warning) {

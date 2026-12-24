@@ -1,5 +1,7 @@
 import { Component, input } from '@angular/core';
 
+import { Point } from '../core/geometry';
+
 export type Side = 'front' | 'back' | 'inner' | 'through';
 
 export interface Stroke {
@@ -19,6 +21,8 @@ export interface BoardDrawing {
   pads: { side: Side; d: string }[];
   vias: Stroke[];
   holes: Stroke[];
+  /** Each track, in the tools that select them: its middle line, and the route it belongs to. */
+  picks?: { id: string; route: number; width: number; points: Point[] }[];
 }
 
 /** The colors of each side, for what is drawn over the board. The discs are zero length strokes with round caps. */

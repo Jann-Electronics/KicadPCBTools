@@ -83,6 +83,13 @@ class FakeKiCad:
             reply.items.add().Pack(self.footprints[uid])
         return reply
 
+    def _GetBoundingBox(self, command, reply):
+        for uid in command.items:
+            reply.items.add().value = uid.value
+            box = reply.boxes.add()
+            box.size.x_nm, box.size.y_nm = 2 * MM, MM
+        return reply
+
     def _GetTextAsShapes(self, command, reply):
         for _ in command.text:
             reply.text_with_shapes.add().shapes.shapes.add().CopyFrom(line("t").shape)

@@ -1,5 +1,6 @@
 import { computed, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 
+import { BoardSelection } from '../core/board-selection';
 import { Bridge, messageOf } from '../core/bridge';
 import { Point } from '../core/geometry';
 import { boardChange, Job, Outcome } from '../core/job';
@@ -135,7 +136,7 @@ export class ViaSession<T extends object> {
   readonly minPitch = computed(() => +(this.copper() + (this.plan().clearance ?? 0)).toFixed(3));
 
   /** What is selected in KiCad that the tool uses; null while unknown. */
-  readonly selection = signal<string[] | null>(null);
+  readonly selection = computed(() => this.inKiCad.ids());
   readonly board = signal<BoardDrawing | null>(null);
   readonly plan = signal<Plan>(NO_PLAN);
   readonly updating = signal(false);
@@ -151,7 +152,10 @@ export class ViaSession<T extends object> {
   /** Changes when the groups of the board have to be read again. */
   readonly groupsVersion = signal(0);
   private beforeEditing: (ViaValues & T) | null = null;
+  private readonly inKiCad: BoardSelection;
   private readonly selectionKey = computed(() => this.selection()?.join() ?? null);
+  /** The last one made in the preview, which must not move the view. */
+  private pickedKey: string | null = null;
   private wanted: 'board' | 'plan' | null = null;
   private previewId = '';
   private slow = false;
@@ -174,6 +178,7 @@ export class ViaSession<T extends object> {
     readonly toolId: string,
     private readonly own: OwnOptions<T>,
   ) {
+    this.inKiCad = new BoardSelection(toolId, this.bridge, this.job);
     const onFocus = () => {
       void this.refreshNets();
       this.refreshAfterEdit();
@@ -182,17 +187,14 @@ export class ViaSession<T extends object> {
     inject(DestroyRef).onDestroy(() => window.removeEventListener('focus', onFocus));
 
     pollWhileVisible(
-      async () => {
-        if (this.job.state().kind === 'running') return;
-        const selection = await this.bridge.call<string[]>(this.toolId, 'selection');
-        if (selection.join() !== this.selectionKey()) this.selection.set(selection);
-      },
+      () => this.inKiCad.read(),
       () => this.refreshAfterEdit(),
     );
     effect(() => {
-      this.selectionKey();
+      const key = this.selectionKey();
       untracked(() => {
-        this.zoom.fit();
+        if (key !== this.pickedKey) this.zoom.fit();
+        this.pickedKey = null;
         this.refresh('plan');
       });
     });
@@ -204,6 +206,15 @@ export class ViaSession<T extends object> {
       const timer = setTimeout(() => this.refresh('plan'), TYPING_MS);
       onCleanup(() => clearTimeout(timer));
     });
+  }
+
+  /** Selects these in KiCad, and nothing else. Only in the tools with the 'select' command. */
+  select(ids: readonly string[]): boolean {
+    const before = this.selectionKey();
+    if (!this.inKiCad.select(ids)) return false;
+    this.zoom.go(this.zoom.view());
+    if (this.selectionKey() !== before) this.pickedKey = this.selectionKey();
+    return true;
   }
 
   pitchError(pitch: number): string {
@@ -223,6 +234,7 @@ export class ViaSession<T extends object> {
   async place<R extends ViaResult>(describe: (result: R) => Outcome): Promise<void> {
     void this.bridge.cancel(this.previewId);
     await this.job.run('Reading the board...', async (job) => {
+      await this.inKiCad.settled();
       const args = { options: this.values(), replaced: this.editing()?.id ?? '' };
       const result = await this.bridge.call<R>(this.toolId, 'apply', args, job);
       if (result.placed) this.stopEditing();
@@ -301,6 +313,7 @@ export class ViaSession<T extends object> {
       this.wanted = null;
       this.previewId = `preview-${nextId++}`;
       this.updating.set(true);
+      await this.inKiCad.settled();
       const started = performance.now();
       const args = {
         net: this.net(), options: this.valid() ? this.values() : null, reload, replaced: this.editing()?.id ?? '',
@@ -330,9 +343,10 @@ export class ViaSession<T extends object> {
 
   private show(plan: Plan): void {
     this.plan.set(plan);
-    const [x0, y0, x1, y1] = plan.focus ?? this.board()?.bounds ?? [0, 0, 100, 75];
+    const all = this.board()?.bounds ?? [0, 0, 100, 75];
+    const [x0, y0, x1, y1] = plan.focus ?? all;
     const margin = plan.focus ? FOCUS_MARGIN_MM : 0;
-    this.zoom.show([x0 - margin, y0 - margin, x1 + margin, y1 + margin]);
+    this.zoom.show([x0 - margin, y0 - margin, x1 + margin, y1 + margin], all);
   }
 
   /** The net may have been created in KiCad with the window open. */

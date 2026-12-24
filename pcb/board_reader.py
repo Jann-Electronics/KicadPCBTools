@@ -192,6 +192,7 @@ class BoardReader:
         self.board = board
         self._net_clearance: dict[str, int] = {}
         self._net_classes: dict[str, list[str]] = {}
+        self._pair_gap: dict[str, int] = {}
         self.unknown_selection: set[str] = set()  # Selected, but not in the snapshot.
 
     def read(self, rules: DesignRules) -> BoardSnapshot:
@@ -201,6 +202,7 @@ class BoardReader:
         self._net_clearance = self._read_net_clearances(nets)
         snapshot.net_clearance = dict(self._net_clearance)
         snapshot.net_classes = self._net_classes
+        snapshot.pair_gap = self._pair_gap
         snapshot.copper_layers = sorted(layer for layer in board.get_enabled_layers() if is_copper(layer))
 
         footprints = read_footprints(board)
@@ -254,6 +256,7 @@ class BoardReader:
             return {}
         classes = self.board.get_netclass_for_nets(named)
         self._net_classes = {name: nc.constituents or [nc.name] for name, nc in classes.items()}
+        self._pair_gap = {name: nc.diff_pair_gap or 0 for name, nc in classes.items()}
         return {name: (nc.clearance or 0) for name, nc in classes.items()}
 
     def _clearance_of_net(self, net_name: str) -> int:

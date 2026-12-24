@@ -1,4 +1,5 @@
 import { distance, distanceToPath, distanceToSegment, Point } from '../../core/geometry';
+import { along, cross, distanceBetween, dot, headingOf, joined, leftOf, leg, lengthOf, minus, opposite, parallel } from './lines';
 import { Ends, middleOf } from './pairs';
 
 /** A pair drawn by hand: N and P from the first pads on. */
@@ -21,7 +22,6 @@ const HEADINGS: Point[] = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [
 const FAN_STEP_MM = 0.05;
 /** The tracks go straight this much after closing. */
 const STRAIGHT_MM = 0.3;
-const TINY = 1e-6;
 /** In mm of track, to compare drawings: bends of 45, 90, 135 and 180 degrees, and what cannot open. */
 const BENDS = [0, 0.1, 1.5, 50, 500];
 /** What touches something at the pads is only for when there is nothing else. */
@@ -45,19 +45,10 @@ const SHORT_MM = 0.4;
 /** Where the lane of a pair without corners is tried, between both ends. */
 const LANES = 21;
 
-const minus = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1]];
-const opposite = ([x, y]: Point): Point => [-x, -y];
-const along = (a: Point, heading: Point, length: number): Point => [a[0] + heading[0] * length, a[1] + heading[1] * length];
-const cross = (a: Point, b: Point) => a[0] * b[1] - a[1] * b[0];
-const headingOf = (a: Point, b: Point): Point => {
-  const length = distance(a, b);
-  return [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
-};
-const bend = (a: Point, b: Point) => BENDS[Math.round((Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))) * 4) / Math.PI)];
-const turnsOf = (path: readonly Point[]) =>
+const bend = (a: Point, b: Point) => BENDS[Math.round((Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) * 4) / Math.PI)];
+export const turnsOf = (path: readonly Point[]) =>
   path.slice(2).reduce((sum, point, i) => sum + bend(headingOf(path[i], path[i + 1]), headingOf(path[i + 1], point)), 0);
-const kinksOf = (path: readonly Point[]) => path.slice(1).reduce((sum, point, i) => sum + Math.max(0, SHORT_MM - distance(path[i], point)), 0);
-const lengthOf = (path: readonly Point[]) => path.reduce((sum, point, i) => sum + (i ? distance(path[i - 1], point) : 0), 0);
+export const kinksOf = (path: readonly Point[]) => path.slice(1).reduce((sum, point, i) => sum + Math.max(0, SHORT_MM - distance(path[i], point)), 0);
 
 /**
  * The ways to draw the pair through these stops, the best first. It leaves the places on its own and turns in steps of 45 degrees.
@@ -135,9 +126,8 @@ function waysOf(a: Point, b: Point): Point[][] {
 /** The pair straight from end to end, opening at 45 degrees at both. Each track leaves its lane on its own, which needs less room. */
 function inOneLane(start: Ends, end: Ends, pitch: number): Drawing[] {
   const found: Drawing[] = [];
-  const dot = (a: Point, b: Point) => a[0] * b[0] + a[1] * b[1];
   for (const heading of HEADINGS) {
-    const left: Point = [heading[1], -heading[0]];
+    const left = leftOf(heading);
     const [from, to] = [start, end].map(({ points }) => dot(middleOf(points), left));
     for (let i = 0; i < LANES; i++) {
       const lane = from + ((to - from) * i) / (LANES - 1);
@@ -153,7 +143,7 @@ function inOneLane(start: Ends, end: Ends, pitch: number): Drawing[] {
         const [n, p] = paths.map(joined);
         const follows = [n, p].every((path) => (!start.heading || bend(start.heading, headingOf(path[0], path[1])) <= BENDS[2])
           && (!end.heading || bend(end.heading, headingOf(path[path.length - 1], path[path.length - 2])) <= BENDS[2]));
-        if (!follows || far(n, p) < pitch - 1e-4 || hits(start, [n, p]) || hits(end, [n, p])) continue;
+        if (!follows || distanceBetween(n, p) < pitch - 1e-4 || hits(start, [n, p]) || hits(end, [n, p])) continue;
         found.push({ paths: [n, p], form: `${heading} ${side} ${i}`, cost: wideOf([n.slice(0, 2), p.slice(0, 2)]) + wideOf([n.slice(-2), p.slice(-2)]) + UNEVEN * Math.abs(lengthOf(n) - lengthOf(p)) + [n, p].reduce((sum, path) => sum + (lengthOf(path) + turnsOf(path) + kinksOf(path)) / 2, 0) });
       }
     }
@@ -186,7 +176,7 @@ function isPassed({ tip, lead }: Port, stop: Point, pitch: number): boolean {
 function isBefore({ place, heading, lead }: Port, stop: Point): boolean {
   const middle = middleOf(place.points);
   const [x, y] = minus(stop, middle);
-  return distanceToSegment(stop, middle, lead) <= distance(...place.points) / 2 && x * heading[0] + y * heading[1] >= 0;
+  return distanceToSegment(stop, middle, lead) <= distance(...place.points) / 2 && dot([x, y], heading) >= 0;
 }
 
 /** The ways out of a place: for each heading, the best free one that closes within this distance, or the shortest one that does not. */
@@ -262,13 +252,6 @@ function walk(stops: Point[], heading: Point, arrive: Point | null): Point[] {
   return path;
 }
 
-function leg(a: Point, b: Point, order: number): Point[] {
-  const [dx, dy] = minus(b, a);
-  const short = Math.min(Math.abs(dx), Math.abs(dy));
-  const diagonal: Point = [Math.sign(dx) * short, Math.sign(dy) * short];
-  return joined([a, order ? [a[0] + diagonal[0], a[1] + diagonal[1]] : [b[0] - diagonal[0], b[1] - diagonal[1]], b]);
-}
-
 /** By how the pads are from each other, wherever they are. */
 const fans = new Map<string, Fan[]>();
 const MAX_FANS = 5000;
@@ -293,7 +276,7 @@ function findFans(place: Ends, away: Point, pitch: number, side: number): Fan[] 
   const wide = distance(...place.points);
   // Pads closer than the pair cannot keep its distance.
   const apart = Math.min(pitch, wide) - 1e-4;
-  const left: Point = [away[1], -away[0]];
+  const left = leftOf(away);
   const tipsAt = (reach: number) => [1, -1].map((net) => along(along(middle, away, reach), left, (net * side * pitch) / 2));
   const found: Fan[] = [];
   const steps = Math.ceil((wide * 1.5 + 1) / FAN_STEP_MM);
@@ -316,7 +299,7 @@ function findFans(place: Ends, away: Point, pitch: number, side: number): Fan[] 
         // What it advances is track that the rest saves.
         const cost = unevenOf([n, p]) + wideOf([n, p]) - reach + [n, p].reduce((sum, path, net) =>
           sum + (lengthOf(path) + turnsOf(joined([...path, ahead[net][1]])) + kinksOf(path)) / 2, 0);
-        if (hits(place, [n, p].map((path, net) => [...path, ahead[net][1]])) || far(n, p) < apart || far(n, ahead[1]) < apart || far(p, ahead[0]) < apart) continue;
+        if (hits(place, [n, p].map((path, net) => [...path, ahead[net][1]])) || distanceBetween(n, p) < apart || distanceBetween(n, ahead[1]) < apart || distanceBetween(p, ahead[0]) < apart) continue;
         found.push({ reach, paths: [n, p], cost });
       }
     }
@@ -327,62 +310,6 @@ function findFans(place: Ends, away: Point, pitch: number, side: number): Fan[] 
 /** Whether a track is too close to the via of the other one. */
 function hits({ points, keep }: Ends, paths: readonly (readonly Point[])[]): boolean {
   return !!keep && paths.some((path, net) => distanceToPath(points[1 - net], path) < keep - 1e-4);
-}
-
-function far(one: readonly Point[], other: readonly Point[]): number {
-  const [a, b] = [one, other].map((path) => (path.length > 1 ? path : [path[0], path[0]]));
-  let best = Infinity;
-  for (let i = 1; i < a.length; i++) {
-    for (let j = 1; j < b.length; j++) {
-      const [p, q, r, s] = [a[i - 1], a[i], b[j - 1], b[j]];
-      const cuts = cross(minus(q, p), minus(r, p)) * cross(minus(q, p), minus(s, p)) < 0 && cross(minus(s, r), minus(p, r)) * cross(minus(s, r), minus(q, r)) < 0;
-      if (cuts) return 0;
-      best = Math.min(best, distanceToSegment(p, r, s), distanceToSegment(q, r, s), distanceToSegment(r, p, q), distanceToSegment(s, p, q));
-    }
-  }
-  return best;
-}
-
-/** The path beside this one, on the left if the distance is positive, with sharp corners. */
-function parallel(path: readonly Point[], away: number): Point[] {
-  const normals = path.slice(1).map((point, i): Point => {
-    const [x, y] = headingOf(path[i], point);
-    return [y, -x];
-  });
-  return path.map((point, i) => {
-    const [a, b] = [normals[Math.max(0, i - 1)], normals[Math.min(normals.length - 1, i)]];
-    const sum: Point = [a[0] + b[0], a[1] + b[1]];
-    const size = sum[0] ** 2 + sum[1] ** 2;
-    const corner: Point = size < 0.1 ? a : [(sum[0] * 2) / size, (sum[1] * 2) / size];
-    return along(point, corner, away);
-  });
-}
-
-/** Without repeated points, or those in the middle of a straight piece. */
-function joined(points: readonly Point[]): Point[] {
-  const kept: Point[] = [points[0]];
-  for (const point of points.slice(1)) {
-    const last = kept[kept.length - 1];
-    if (distance(last, point) < TINY * 10) continue;
-    if (kept.length > 1) {
-      const [a, b] = [headingOf(kept[kept.length - 2], last), headingOf(last, point)];
-      if (Math.abs(cross(a, b)) < 1e-5 && a[0] * b[0] + a[1] * b[1] > 0) kept.pop();
-    }
-    kept.push(point);
-  }
-  return kept;
-}
-
-/** Moves a point that is almost straight or diagonal from another one until it is. */
-export function aligned(from: Point, to: Point, reach: number): Point {
-  const [dx, dy] = minus(to, from);
-  if (Math.abs(dx) < reach) return [from[0], to[1]];
-  if (Math.abs(dy) < reach) return [to[0], from[1]];
-  if (Math.abs(Math.abs(dx) - Math.abs(dy)) < reach) {
-    const size = (Math.abs(dx) + Math.abs(dy)) / 2;
-    return [from[0] + Math.sign(dx) * size, from[1] + Math.sign(dy) * size];
-  }
-  return to;
 }
 
 /** The one whose pads are under the pointer. */

@@ -2,12 +2,13 @@ import { Component, computed, DestroyRef, effect, ElementRef, inject, signal, un
 
 import { Bridge, messageOf } from '../../core/bridge';
 import { distance, distanceToPath, Point, toPath } from '../../core/geometry';
-import { Job, Outcome } from '../../core/job';
+import { Job } from '../../core/job';
 import { boardLoader } from '../../core/loader';
 import { pollWhileVisible } from '../../core/poll';
 import { Refill } from '../../core/refill';
 import { toDrawing, ZoomView } from '../../core/zoom-view';
 import { BOARD_STYLES, BoardCopper, BoardDrawing, Side } from '../../shared/board-copper';
+import { ContextMenu, MenuEntry } from '../../shared/context-menu';
 import { Glyph } from '../../shared/glyph';
 import { RefillChoice } from '../../shared/refill-choice';
 import { JobStatus } from '../../shared/job-status';
@@ -16,26 +17,23 @@ import { Option, Segmented } from '../../shared/segmented';
 import { Split } from '../../shared/split';
 import { ToolPage } from '../../shared/tool-page';
 import { ZoomControls } from '../../shared/zoom-controls';
+import { Checker } from './checker';
 import { placeAt } from './draw';
+import { Drawn, keyOf, Target } from './frame';
+import { Obstacle } from './grip';
+import { lengthOf } from './lines';
 import { BoardPair, isOnRoute, linkAt, nameOf, orderOf } from './pairs';
-import { BoardSection, lengthOf, TAKEN } from './sections';
-import { Drawn, keyOf, Measured, Sketch, State, Status, Target } from './sketch';
-import { layersOf, measuresOf, Shape, Sizes, Trace } from './trace';
+import { allLinksOf, Row, rowsOf } from './rows';
+import { BoardSection, TAKEN } from './sections';
+import { Held, Sketch, State } from './sketch';
+import { Changes, describe, detailOf, lengthsOf, Result, smallOf, textOf, Way } from './texts';
+import { layersOf, measuresOf, Sizes, Trace } from './trace';
 
 interface Pair {
   width: number;
   layer: number;
   layers: { id: number; name: string }[];
   problem: string;
-}
-
-interface Way {
-  id: 'even' | 'beside' | 'apart';
-  /** Of N and of P, in mm. */
-  lengths: [number, number];
-  /** What both tracks go side by side, in mm. */
-  coupled: number;
-  paths: [Point[], Point[]];
 }
 
 interface Preview {
@@ -64,45 +62,21 @@ interface Board {
   sections: BoardSection[];
 }
 
-interface Result {
-  pairs: number;
-  tracks: number;
-  vias: number;
-  refilled: boolean;
-  refill_error: string;
-}
-
-/** What Apply does. */
-interface Changes {
-  added: number;
-  changed: number;
-  deleted: number;
-}
-
-/** A line of the list: something to route, or what is routed. */
-interface Row {
-  id: string;
-  label: string;
-  points: Point[];
-  state: string;
-  isDone: boolean;
-  /** What marks it in the drawing. */
-  mark: string;
-  link: { ends: [string, string]; isOpen: boolean } | null;
-  section: string;
-  /** What is drawn there, if the link does not tell. */
-  trace?: number;
-}
-
-/** What is dragged: a corner or vias of a trace, a new corner, or a point of a suggested route. */
+/** What is dragged: a corner or vias of a trace, the trace itself, or a point of a suggested route. */
 interface Drag {
-  kind: 'stop' | 'body' | 'point';
+  kind: 'stop' | 'body' | 'piece' | 'point';
   id: number;
   leg: number;
   index: number;
   /** The routed pair it belongs to. */
   section?: string;
   from: Point;
+  /** The same on the board. */
+  at: Point;
+  /** The corner under the pointer: a click chooses it, and a drag moves the whole piece. */
+  corner?: number;
+  /** The straight piece that moves. */
+  held?: Held;
   moved: boolean;
 }
 
@@ -110,13 +84,18 @@ type Size = 'width' | 'gap' | 'via' | 'drill';
 
 const ID = 'differential-pairs';
 const NOTHING: Preview = { pair: null, ways: [], hint: '', problem: '', at: null, through: [], picked: null, section: '' };
+const SIDES: Record<number, Side | undefined> = { 3: 'front', 34: 'back' };
 const NAMES: Record<Way['id'], string> = { even: 'Even lengths', beside: 'Side by side', apart: 'Separate tracks' };
-const STATUS: Record<Status, string> = { '': '', half: 'Half way', done: 'Drawn' };
 const PAUSE_MS = 150;
 const SAVE_MS = 600;
+const SAVE_AGAIN_MS = 5000;
+/** Different from any draft. */
+const NOT_SAVED = 'not saved';
 /** How close the pointer has to be, and how much it has to move to drag. */
 const REACH_PX = 9;
 const DRAG_PX = 4;
+/** The size of a corner, in marks. */
+const HANDLE = 0.6;
 const KEY_STEP_MM = 0.1;
 const KEYS: Record<string, Point> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const FRAME_MARGIN_MM = 2;
@@ -128,7 +107,7 @@ let nextId = 0;
 
 @Component({
   selector: 'app-differential-pairs',
-  imports: [BoardCopper, Glyph, JobStatus, NumberField, RefillChoice, Segmented, Split, ToolPage, ZoomControls],
+  imports: [BoardCopper, ContextMenu, Glyph, JobStatus, NumberField, RefillChoice, Segmented, Split, ToolPage, ZoomControls],
   templateUrl: './differential-pairs.html',
   host: { '(document:keydown)': 'pressKey($event)' },
   styles: [BOARD_STYLES, `
@@ -152,6 +131,7 @@ let nextId = 0;
     .preview { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; overflow: hidden; background: var(--kc-bg); }
     .stage { position: relative; min-height: 0; overflow: hidden; }
     .canvas { position: absolute; inset: 0; touch-action: none; cursor: grab; }
+    .canvas.over { cursor: move; }
     .canvas:active { cursor: grabbing; }
     .drawing .canvas { cursor: crosshair; }
     .n { stroke: #ff9ec7; }
@@ -161,11 +141,11 @@ let nextId = 0;
     .trace.away { opacity: 0.4; }
     .hole { stroke: var(--kc-bg); }
     .routed { opacity: 0.75; }
-    .routed.gone { opacity: 0.35; }
-    .routed.gone .line:not(.hole) { stroke-dasharray: 0.3 0.6; stroke-linecap: butt; }
     .routed.over { opacity: 1; }
     .link { fill: none; stroke: #ffe08a; stroke-width: 1.5px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
     .link.on { stroke: #fff; stroke-width: 3px; }
+    .piece { opacity: 0.35; }
+    .split { stroke: #001023; stroke-width: 3px; vector-effect: non-scaling-stroke; }
     .handle { fill: #fff; stroke: #001023; stroke-width: 1.5px; vector-effect: non-scaling-stroke; cursor: move; }
     .handle.on { fill: #ffe08a; }
     .handle.via { fill: none; stroke: #fff; stroke-width: 2px; }
@@ -203,8 +183,14 @@ export class DifferentialPairs {
   protected readonly preview = signal<Preview>(NOTHING);
   protected readonly updating = signal(false);
   protected readonly refill = inject(Refill);
+  protected readonly checker = new Checker(this.bridge, ID, this.sketch, {
+    ground: () => this.board()?.ground ?? '', isRead: () => !!this.board(), isValid: () => this.isValid(), isWaiting: () => this.clicks > 0, settle: () => this.settle(),
+  });
   /** What a key could not do. */
   private readonly note = signal('');
+  /** Why what is drawn is not saved in the project. */
+  protected readonly unsaved = signal('');
+  private saveAgain = 0;
 
   /** Of the trace that is drawn or selected. */
   protected readonly current = computed(() => (this.ends() ? null : this.sketch.selected()));
@@ -217,12 +203,26 @@ export class DifferentialPairs {
   /** The corner or vias chosen in the selected trace. */
   protected readonly stop = signal<number | null>(null);
   protected readonly hovered = signal('');
+  /** The straight piece that a drag would move, in N and P. */
+  private readonly piece = signal<{ lines: [Point[], Point[]]; state: State; section: BoardSection | null } | null>(null);
+  protected readonly pieceLines = computed(() => {
+    const piece = this.piece();
+    // What it was part of can change without the pointer moving.
+    const isThere = piece && !this.ends() && !this.isDrawing() && piece.state === this.sketch.state() && piece.section === this.section();
+    return isThere ? piece.lines.map((line) => toPath(line)) : [];
+  });
   /** The link chosen in the list. */
   protected readonly focused = signal('');
 
   /** The ends of the route that is suggested, by the keys of their places; null while drawing by hand. */
   protected readonly ends = signal<[string, string] | null>(null);
   private readonly suggestedLayer = signal<number | null>(null);
+  /** The one of the route: the first that both ends have, unless another one was chosen. */
+  private readonly wayLayer = computed(() => {
+    const [first, second] = (this.ends() ?? []).map((key) => this.sketch.places().get(key)?.layers ?? []);
+    const common = first?.filter((layer) => second?.includes(layer)) ?? [];
+    return common.find((layer) => layer === this.suggestedLayer()) ?? common.at(0) ?? null;
+  });
   private readonly picked = signal<Way['id'] | ''>('');
   /** Points the route goes through. */
   protected readonly through = signal<Point[]>([]);
@@ -238,7 +238,7 @@ export class DifferentialPairs {
   });
   /** One block of sizes for each layer in use. */
   protected readonly sizedLayers = computed(() => {
-    const layers = this.ends() ? [this.suggestedLayer() ?? this.preview().pair?.layer ?? 3] : this.current() ? layersOf(this.current()!.trace) : [];
+    const layers = this.ends() ? [this.wayLayer() ?? 3] : this.current() ? layersOf(this.current()!.trace) : [];
     return layers.map((id) => ({ id, name: this.nameOfLayer(id), width: this.measures()!.width(id), gap: this.measures()!.gap(id) }));
   });
   protected readonly hasVias = computed(() => !!this.current()?.shape.vias.length);
@@ -253,24 +253,7 @@ export class DifferentialPairs {
     return via !== undefined || drill !== undefined || this.sizedLayers().some(({ id }) => layers[id] && Object.keys(layers[id]).length);
   });
   protected readonly wantsGround = computed(() => !!this.sizes().ground);
-  /** Sizes below what the board allows. KiCad would report them. */
-  protected readonly tooSmall = computed(() => {
-    for (const { pair, trace, measures, shape } of this.sketch.drawn()) {
-      const { rules } = pair;
-      const name = nameOf(pair.nets);
-      for (const layer of layersOf(trace)) {
-        const [width, gap] = [measures.width(layer), measures.gap(layer)];
-        if (!(width > 0 && gap > 0)) return `The net class of ${name} has no width or gap for differential pairs. Type them here.`;
-        if (width < rules.least_width - 1e-6) return `The width of ${name} is below ${rules.least_width} mm, the minimum of the board.`;
-        if (gap < rules.clearance - 1e-6) return `The gap of ${name} is below ${rules.clearance} mm, its clearance.`;
-      }
-      if (!shape.vias.length) continue;
-      if (measures.via < rules.least_via - 1e-6) return `The vias of ${name} are below ${rules.least_via} mm, the minimum of the board.`;
-      if (measures.drill < rules.least_drill - 1e-6) return `The via hole of ${name} is below ${rules.least_drill} mm, the minimum of the board.`;
-      if ((measures.via - measures.drill) / 2 < rules.least_ring - 1e-6) return `The vias of ${name} leave less than ${rules.least_ring} mm of copper around the hole.`;
-    }
-    return '';
-  });
+  protected readonly tooSmall = computed(() => this.sketch.drawn().map(smallOf).find(Boolean) ?? '');
   protected readonly isValid = computed(() => [
     ...[...Object.values(this.sketch.state().sizes), ...this.sketch.state().traces.flatMap(({ base }) => base ?? [])].flatMap(({ layers, via, drill }) => [via, drill, ...Object.values(layers).flatMap(({ width, gap }) => [width, gap])]),
   ].every((value) => value === undefined || Number.isFinite(value)));
@@ -295,10 +278,10 @@ export class DifferentialPairs {
       };
     });
   });
-  /** The routed pairs, as they are in KiCad. */
+  /** The routed pairs, as they are in KiCad. Those that will be deleted are only in the list. */
   protected readonly routed = computed(() => {
     const [current, layer] = [this.section(), this.sketch.layer()];
-    return this.sketch.routed().map(({ section, isGone }) => {
+    return this.sketch.routed().filter(({ isGone }) => !isGone).map(({ section }) => {
       const isCurrent = section === current;
       const lines = new Map<string, { net: number; layer: number; width: number; d: string }>();
       for (const { net, layer, width, path } of section.tracks) {
@@ -307,7 +290,7 @@ export class DifferentialPairs {
         lines.set(key, { ...line, d: line.d + toPath(path) });
       }
       return {
-        id: section.id, isGone, isCurrent, isOther: !isCurrent && !!(current || this.current()),
+        id: section.id, isCurrent, isOther: !isCurrent && !!(current || this.current()),
         lines: [...lines.values()].map((line) => ({ ...line, away: isCurrent && layer !== null && line.layer !== layer })),
         vias: section.vias.map(({ net, at, diameter, drill }) => ({ net, diameter, drill, d: disc(at) })),
       };
@@ -319,6 +302,7 @@ export class DifferentialPairs {
     if (drawn.trace.id === TAKEN) return drawn.trace.stops;
     return this.sketch.state().traces.find(({ id }) => id === drawn.trace.id)?.stops ?? [];
   });
+  protected readonly marks = computed(() => this.stops().map(({ at, layer }, i) => ({ at, isVia: layer !== undefined, isOn: i === this.stop() })).filter((_, i) => this.isMark(i)));
   private readonly clashes = computed(() => {
     const [current, all] = [this.current(), this.sketch.drawn()];
     const names = [...(current ? [current] : []), ...all.filter((one) => one !== current)].flatMap(({ seen }) => seen?.clashes.map(({ what }) => what) ?? []);
@@ -357,7 +341,7 @@ export class DifferentialPairs {
       this.note(),
       changes.changed + changes.deleted ? `${textOf(changes)}, not in KiCad yet.` : changes.added > 1 ? `${changes.added} drawn, not in KiCad yet.` : '',
       this.current()?.seen?.is_far ? 'No short way to those pads from here: this is as close as it gets. Click to go on from there with your own corners.' : '',
-      this.current()?.seen?.is_apart || this.current()?.trace.isApart ? 'N and P go on separate tracks: as a pair they do not fit there.' : '',
+      this.current()?.seen?.is_apart || this.current()?.trace.isApart ? 'N and P go on separate tracks. Right-click one of them to bring them together.' : '',
       without ? `${without} ground via${without > 1 ? 's do' : ' does'} not fit and will not be placed.` : '',
       hidden ? `${hidden} drawn before ${hidden > 1 ? 'are' : 'is'} not shown: the pads are gone.` : '',
     ].filter(Boolean).join(' ');
@@ -373,7 +357,7 @@ export class DifferentialPairs {
   protected readonly layerNow = computed(() => this.sketch.viaTo() ?? this.sketch.layer() ?? 0);
   protected readonly maxButtons = MAX_BUTTONS;
   /** What to see best on the board. */
-  protected readonly side = computed<Side | null>(() => (this.current() ? ({ 3: 'front', 34: 'back' } as Record<number, Side>)[this.layerNow()] ?? 'inner' : null));
+  protected readonly side = computed<Side | null>(() => (this.current() ? (SIDES[this.layerNow()] ?? 'inner') : null));
   protected readonly awayLayer = computed(() => {
     const layers = this.sketch.elsewhere()[0]?.layers;
     return layers && !this.sketch.targets().length ? this.nameOfLayer(layers[0]) : '';
@@ -382,40 +366,8 @@ export class DifferentialPairs {
   /** Radius of the marks, in mm. */
   protected readonly mark = computed(() => Math.max(0.25, (this.measures()?.width(this.layerNow()) ?? 0.15) * 1.5));
 
-  protected readonly allLinks = computed(() => this.sketch.links().flatMap(({ pair, links }) => links.map((link) => {
-    const ends = link.places.map((at) => keyOf(pair.places[at])) as [string, string];
-    return { ...link, pair, id: ends.join(), ends };
-  })));
-  /** By pair: what is missing, and what is routed. */
-  protected readonly rows = computed(() => {
-    const [routed, links, changed] = [this.sketch.routed(), this.allLinks(), this.sketch.drawn().filter(({ trace }) => this.sketch.isChange(trace))];
-    return this.sketch.pairs().map((pair) => {
-      const nets = pair.nets.join();
-      const own = routed.filter(({ section }) => section.nets.join() === nets);
-      const isBetween = (ends: readonly (string | null)[], link: { ends: string[] }) => link.ends.every((key) => ends.includes(key));
-      const missing = links.filter((link) => link.pair === pair);
-      const rows: Row[] = missing.map((link) => {
-        const deleted = own.find(({ section, isGone }) => isGone && isBetween(section.ends, link));
-        const change = changed.find(({ trace }) => isBetween([trace.start, trace.end], link))?.trace.replaces;
-        const label = deleted?.section.label ?? this.sketch.sections().find((section) => section.id === change)?.label ?? link.label;
-        return {
-          id: link.id, label, points: link.points, mark: link.keys.join(), isDone: link.status === 'done', section: deleted?.section.id ?? '',
-          state: change ? 'Changed' : link.status ? STATUS[link.status] : deleted ? 'Deleted' : '', link: { ends: link.ends, isOpen: link.status !== 'done' },
-        };
-      });
-      const listed = new Set(rows.map(({ section }) => section));
-      for (const { section, isGone } of own.filter(({ section }) => !listed.has(section.id))) {
-        rows.push({ id: section.id, label: section.label, points: section.tracks.flatMap(({ path }) => path).concat(section.vias.map(({ at }) => at)), mark: section.id, isDone: false, state: isGone ? 'Deleted' : 'In KiCad', link: null, section: section.id });
-      }
-      // Its ends can be joined through other tracks too.
-      for (const { trace, paths } of changed.filter((one) => one.pair === pair && !missing.some((link) => isBetween([one.trace.start, one.trace.end], link)))) {
-        const label = this.sketch.sections().find(({ id }) => id === trace.replaces)!.label;
-        rows.push({ id: trace.replaces!, label, points: paths.flatMap((both) => both?.flat() ?? []), mark: '', isDone: true, state: 'Changed', link: null, section: '', trace: trace.id });
-      }
-      const note = pair.alone.length ? `Only ${pair.alone.join(' and ')} is missing a track. Route it in KiCad.` : rows.length ? '' : 'Routed';
-      return { name: nameOf(pair.nets), note, rows };
-    });
-  });
+  protected readonly allLinks = computed(() => allLinksOf(this.sketch));
+  protected readonly rows = computed(() => rowsOf(this.sketch, this.allLinks()));
 
   protected readonly suggested = computed(() => this.preview().ways.map((way) => ({ ...way, name: NAMES[way.id], detail: detailOf(way), drawn: way.paths.map((path) => toPath(path)) })));
   /** The one that was picked, if this pair has it. If not, the first. */
@@ -423,6 +375,11 @@ export class DifferentialPairs {
   protected readonly wayLayers = computed<Option<number>[]>(() => (this.preview().pair?.layers ?? []).map(({ id, name }) => ({ value: id, label: name })));
   protected readonly endPoints = computed(() => (this.ends() ?? []).flatMap((key) => this.sketch.places().get(key)?.points ?? []));
   private readonly drag = signal<Drag | null>(null);
+  protected readonly menu = signal<{ at: Point; frame: { width: number; height: number }; groups: MenuEntry[][] } | null>(null);
+  protected readonly splits = computed(() => {
+    const current = this.current();
+    return current && !this.isDrawing() && !this.ends() ? this.sketch.splitLines(current).map((line) => toPath(line)) : [];
+  });
   /** Where the route really passes, except while a point is dragged. */
   protected readonly handles = computed(() => {
     const placed = this.preview().through;
@@ -430,41 +387,39 @@ export class DifferentialPairs {
   });
 
   private readonly selection = signal<string | null>(null);
-  /** The routed pairs that the places on screen do not count, and those of the last check. */
+  /** The routed pairs that the places on screen do not count. */
   private pairsWithout = '';
-  private checkedWithout = '';
   private wanted: 'board' | 'plan' | null = null;
   private previewId = '';
   private isSlow = false;
   /** The selection of KiCad changed, and the next request tells what it is. */
   private asksSelection = false;
-  private isChecking = false;
   /** The clicks that wait for what they place to be measured. */
   private clicks = 0;
   private lastClick = Promise.resolve();
-  private hasToCheck = false;
-  private lastChecked: Shape[] = [];
-  private readonly warmed = new Set<string>();
-  /** How many times the board was read. */
-  private reads = 0;
+  /** What waited for the clicks is being done. */
+  private isTurn = false;
   /** Null until what was left in the project is read; then, what is there. */
   private savedDraft: string | null = null;
 
   protected readonly loader = boardLoader(async () => {
     this.job.dismiss();
     this.savedDraft = null;
+    this.checker.failure.set('');
+    this.unsaved.set('');
     this.board.set(null);
     this.sketch.pairs.set([]);
     this.sketch.sections.set([]);
     this.sketch.reset();
     this.leaveSuggestion();
+    this.menu.set(null);
     this.focused.set('');
     this.asksSelection = true;
     this.zoom.fit();
     const saved = await this.bridge.call<State | null>(ID, 'saved').then((draft) => ({ draft }), () => null);
     // If it cannot be read, it is not overwritten either.
     if (saved) {
-      if (isState(saved.draft)) this.sketch.reset({ traces: saved.draft.traces, sizes: saved.draft.sizes, gone: saved.draft.gone ?? [] });
+      if (isState(saved.draft)) this.sketch.reset({ traces: saved.draft.traces, sizes: saved.draft.sizes, gone: saved.draft.gone ?? [], splits: saved.draft.splits ?? [] });
       this.savedDraft = this.draft();
     }
     this.refresh('board');
@@ -473,7 +428,11 @@ export class DifferentialPairs {
   constructor() {
     const onFocus = () => this.refreshAfterEdit();
     window.addEventListener('focus', onFocus);
-    inject(DestroyRef).onDestroy(() => window.removeEventListener('focus', onFocus));
+    this.element.addEventListener('click', (event) => this.holdButton(event), true);
+    inject(DestroyRef).onDestroy(() => {
+      window.removeEventListener('focus', onFocus);
+      window.clearTimeout(this.saveAgain);
+    });
     pollWhileVisible(
       async () => {
         if (this.busy()) return;
@@ -506,7 +465,7 @@ export class DifferentialPairs {
       this.sketch.drawn();
       this.sketch.taken();
       this.sketch.over();
-      untracked(() => void this.check());
+      untracked(() => void this.checker.check());
     });
     effect(() => {
       this.sketch.removed();
@@ -553,7 +512,7 @@ export class DifferentialPairs {
 
   protected chooseLayer(layer: number): void {
     this.job.dismiss();
-    this.sketch.useLayer(layer);
+    this.afterClicks(() => this.sketch.useLayer(layer));
   }
 
   /** From the list: goes to it, and to what is drawn or routed there. */
@@ -612,10 +571,30 @@ export class DifferentialPairs {
   protected pressKey(event: KeyboardEvent): void {
     const target = event.target as Element;
     if (!this.element.isConnected || this.busy() || target.matches?.('input:not([type=radio], [type=checkbox]), select, textarea')) return;
-    // It is for what the clicks before it place.
-    if (this.clicks) this.lastClick = this.lastClick.then(() => void this.act(event));
+    if (this.clicks) this.afterClicks(() => this.act(event));
     else if (!this.act(event)) return;
     event.preventDefault();
+  }
+
+  /** What is asked while a click on the board waits is for what that click places. */
+  private afterClicks(action: () => unknown): void {
+    if (!this.clicks || this.isTurn) return void action();
+    this.lastClick = this.lastClick.then(() => {
+      this.isTurn = true;
+      try {
+        action();
+      } finally {
+        this.isTurn = false;
+      }
+    });
+  }
+
+  private holdButton(event: Event): void {
+    const button = (event.target as Element).closest<HTMLElement>('button, label, input');
+    if (!button || !this.clicks || this.isTurn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.afterClicks(() => button.isConnected && button.click());
   }
 
   private act(event: KeyboardEvent): boolean {
@@ -678,11 +657,11 @@ export class DifferentialPairs {
     const drag = this.ends() ? this.pointUnder(at, reach) : this.partUnder(at, reach);
     if (!drag) return this.zoom.startPan(event);
     (event.currentTarget as SVGSVGElement).setPointerCapture(event.pointerId);
-    this.drag.set({ ...drag, from: [event.clientX, event.clientY], moved: false });
+    this.drag.set({ ...drag, from: [event.clientX, event.clientY], at, moved: false });
   }
 
   /** The point of the suggested route there, or a new one. */
-  private pointUnder(at: Point, reach: number): Omit<Drag, 'from' | 'moved'> | null {
+  private pointUnder(at: Point, reach: number): Omit<Drag, 'from' | 'at' | 'moved'> | null {
     const index = nearest(this.handles(), at, Math.max(reach, this.mark()));
     if (index >= 0) return { kind: 'point', id: 0, leg: 0, index };
     const way = this.way();
@@ -690,21 +669,57 @@ export class DifferentialPairs {
     return { kind: 'body', id: 0, leg: 0, index: orderOf(way.paths[0], this.handles(), at) };
   }
 
-  private partUnder(at: Point, reach: number): Omit<Drag, 'from' | 'moved'> | null {
+  private partUnder(at: Point, reach: number): Omit<Drag, 'from' | 'at' | 'moved'> | null {
     const current = this.current();
-    const index = nearest(this.stops().map((stop) => stop.at), at, Math.max(reach, this.mark()));
-    if (current && index >= 0) return { kind: 'stop', id: current.trace.id, leg: 0, index };
+    const index = this.stopUnder(at, reach);
+    const stop = current && index >= 0 ? { kind: 'stop' as const, id: current.trace.id, leg: 0, index } : null;
+    if (stop && this.isHandle(index)) return stop;
+    const corner = stop ? index : undefined;
     const found = this.traceUnder(at, reach);
-    if (found) return { kind: 'body', id: found.drawn.trace.id, leg: found.leg, index: -1 };
+    if (found) return { kind: 'body', id: found.drawn.trace.id, leg: found.leg, index: -1, corner };
     const section = this.sectionUnder(at, reach);
-    return section === null ? null : { kind: 'body', id: TAKEN, leg: -1, index: -1, section };
+    return section === null ? stop : { kind: 'body', id: TAKEN, leg: -1, index: -1, section, corner };
+  }
+
+  /** What is seen of the stops: also the chosen corner and those of what is being drawn. */
+  private isMark(index: number): boolean {
+    return this.isDrawing() || index === this.stop() || this.isHandle(index);
+  }
+
+  /** Whether a drag is for the stop and not for the track under it: vias, and the last one of a pair left half way. */
+  private isHandle(index: number): boolean {
+    const stops = this.stops();
+    return stops[index].layer !== undefined || (index === stops.length - 1 && !this.current()?.trace.end);
+  }
+
+  private stopUnder(at: Point, reach: number): number {
+    return nearest(this.stops().map((stop) => stop.at), at, Math.max(reach, this.mark() * HANDLE));
+  }
+
+  /** The pads to draw from. Over a track, only inside their marks. */
+  private placeUnder(at: Point, reach: number): Target | null {
+    const place = placeAt(this.sketch.targets(), at, reach * 1.5);
+    const isMarked = place?.points.some((point) => distance(point, at) <= this.mark());
+    return isMarked || (!this.traceUnder(at, reach) && this.sectionUnder(at, reach) === null) ? place : null;
+  }
+
+  /** What a drag from there would move. */
+  private pieceUnder(at: Point, reach: number, isSingle: boolean): [Point[], Point[]] | null {
+    const index = this.stopUnder(at, reach);
+    if (index >= 0 && this.isHandle(index)) return null;
+    const found = this.traceUnder(at, reach);
+    if (found) return this.sketch.pieceAt(found.drawn, found.leg, at, isSingle);
+    const section = this.section();
+    const current = this.current();
+    if (!section || !current || this.sectionUnder(at, reach) !== section.id) return null;
+    return this.sketch.pieceAt(current, this.legOf(section.id, at), at, isSingle);
   }
 
   private sectionUnder(at: Point, reach: number): string | null {
     const isThere = ({ tracks, vias }: BoardSection) => tracks.some(({ path, width }) => distanceToPath(at, path) <= reach / 2 + width / 2)
       || vias.some((via) => distance(at, via.at) <= via.diameter / 2);
     const current = this.section()?.id;
-    return [...this.sketch.routed()].sort((a, b) => +(b.section.id === current) - +(a.section.id === current)).find(({ section }) => isThere(section))?.section.id ?? null;
+    return this.sketch.routed().filter(({ isGone }) => !isGone).sort((a, b) => +(b.section.id === current) - +(a.section.id === current)).find(({ section }) => isThere(section))?.section.id ?? null;
   }
 
   /** The leg under the pointer, if the routed pair can be dragged. What would be lost has to be seen first, so that one has to be selected. */
@@ -732,11 +747,11 @@ export class DifferentialPairs {
     const at = toDrawing(event);
     if (!drag) {
       this.zoom.pan(event);
-      if (this.ends() || this.clicks) return;
+      if (this.ends() || this.clicks || this.menu()) return;
       this.sketch.move(at, reachOf(event));
       if (!this.sketch.drawing()) {
-        const reach = reachOf(event) * 1.5;
-        this.sketch.over.set(placeAt(this.sketch.targets(), at, reach));
+        this.sketch.over.set(this.placeUnder(at, reachOf(event)));
+        this.showPiece(this.sketch.over() ? null : this.pieceUnder(at, reachOf(event), event.shiftKey));
         this.hovered.set(this.sketch.over() ? '' : (this.sectionUnder(at, reachOf(event)) ?? linkAt(this.openLinks(), at, reachOf(event))?.keys.join() ?? ''));
       }
       return;
@@ -752,18 +767,40 @@ export class DifferentialPairs {
     }
     if (drag.kind === 'body') {
       if (drag.moved) return;
-      const leg = drag.section ? this.legOf(drag.section, at) : drag.leg;
+      const leg = drag.section ? this.legOf(drag.section, drag.at) : drag.leg;
       if (leg < 0) return this.drag.set({ ...drag, moved: true });
       const drawn = drag.section ? this.sketch.selected() : this.sketch.drawn().find(({ trace }) => trace.id === drag.id);
       if (!drawn || drawn.trace.fixed) return;
       if (!drag.section) this.sketch.select(drag.id);
+      const held = this.sketch.grab(drawn, leg, drag.at, event.shiftKey);
+      if (held) return this.movePiece({ ...drag, kind: 'piece', held }, at, event);
+      // Where N and P go on their own there is no piece to move, only a corner.
+      if (drag.corner !== undefined) {
+        this.sketch.moveStop(drag.id, drag.corner, at);
+        return this.drag.set({ ...drag, kind: 'stop', id: this.sketch.selectedId()!, index: drag.corner, section: undefined, moved: true });
+      }
       const order = orderOf(drawn.paths[leg]![0], this.sketch.cornersOf(drag.id, leg), at);
       const index = this.sketch.addStop(drag.id, leg, order, at);
       this.drag.set({ ...drag, kind: 'stop', id: this.sketch.selectedId()!, index, section: undefined, moved: true });
       return;
     }
+    if (drag.kind === 'piece') return this.movePiece(drag, at, event);
     this.sketch.moveStop(drag.id, drag.index, at);
     this.drag.set({ ...drag, id: this.sketch.selectedId() ?? drag.id, moved: true });
+  }
+
+  /** From where it was taken, so that it does not jump. */
+  private movePiece(drag: Drag, at: Point, event: PointerEvent): void {
+    const found = this.sketch.drag(drag.held!, drag.at, at, reachOf(event));
+    this.drag.set({ ...drag, held: found?.held ?? drag.held, moved: true });
+    if (!found) return;
+    // The corners are others now.
+    this.stop.set(null);
+    this.showPiece(found.piece);
+  }
+
+  private showPiece(lines: [Point[], Point[]] | null): void {
+    this.piece.set(lines && { lines, state: this.sketch.state(), section: this.section() });
   }
 
   protected release(event: PointerEvent): void {
@@ -776,7 +813,11 @@ export class DifferentialPairs {
       else if (!drag) this.zoom.endPan(event);
       return;
     }
-    if (!drag && (!this.zoom.endPan(event) || event.button)) return;
+    if (!drag && !this.zoom.endPan(event)) return;
+    if (!drag && event.button) {
+      if (event.button === 2 && !this.sketch.drawing() && !this.clicks) this.openMenu(event, at, reach);
+      return;
+    }
     this.job.dismiss();
     this.note.set('');
     if (this.sketch.drawing()) {
@@ -789,7 +830,8 @@ export class DifferentialPairs {
       else this.stop.set(drag.index);
       return;
     }
-    const target = placeAt(this.sketch.targets(), at, reach * 1.5);
+    if (drag?.corner !== undefined) return this.stop.set(drag.corner);
+    const target = this.placeUnder(at, reach);
     if (target) {
       this.focused.set('');
       this.sketch.begin(target);
@@ -800,6 +842,34 @@ export class DifferentialPairs {
     this.sketch.select(drag?.id || null, drag?.section);
     const link = drag ? null : linkAt(this.openLinks(), at, reach);
     this.focused.set(link ? this.allLinks().find(({ keys }) => keys.join() === link.keys.join())!.id : (drag?.section ?? ''));
+  }
+
+  /** What can be done with the pair under the pointer, which gets selected. */
+  private openMenu(event: PointerEvent, at: Point, reach: number): void {
+    const { sketch } = this;
+    const found = this.traceUnder(at, reach);
+    const section = found ? null : this.sectionUnder(at, reach);
+    if (!found && section === null) return;
+    this.job.dismiss();
+    this.note.set('');
+    this.stop.set(null);
+    this.focused.set(section ?? '');
+    this.piece.set(null);
+    sketch.over.set(null);
+    sketch.select(found?.drawn.trace.id ?? null, section ?? '');
+    const drawn = found?.drawn ?? sketch.selected();
+    const leg = found ? found.leg : this.legOf(section!, at);
+    const { split, why, near } = drawn && leg >= 0 ? sketch.splittingAt(drawn, leg, at, reach) : { split: null, why: 'Not from here', near: null };
+    const splitting: MenuEntry[] = [{ label: 'Split here', hint: why, disabled: !split, run: () => sketch.addSplit(split!) }];
+    const { isApart, change, why: whyNot } = drawn && leg >= 0 ? sketch.partingAt(drawn, leg, at) : { isApart: false, change: null, why: 'Not from here' };
+    const parting: MenuEntry = { label: isApart ? 'Bring N and P together' : 'Separate N and P', hint: whyNot, disabled: !change, run: () => change!() };
+    if (near) splitting.push({ label: 'Remove split', run: () => sketch.removeSplit(near) });
+    const remove = () => (found ? sketch.remove(found.drawn.trace.id) : sketch.setGone(section!, true));
+    const stage = (event.currentTarget as Element).parentElement!.getBoundingClientRect();
+    this.menu.set({
+      at: [event.clientX - stage.left, event.clientY - stage.top], frame: { width: stage.width, height: stage.height },
+      groups: [splitting, [parting], [{ label: 'Delete this pair', hint: 'Delete', danger: true, run: remove }]],
+    });
   }
 
   protected openLinks() {
@@ -816,9 +886,9 @@ export class DifferentialPairs {
     this.lastClick = this.lastClick.then(async () => {
       try {
         this.sketch.move(at, reach);
-        if (!this.sketch.isThere(0)) void this.check();
-        while (this.isChecking && !this.sketch.isThere(0)) await new Promise((resolve) => setTimeout(resolve, 5));
-        this.sketch.click(reach / 2);
+        if (!this.sketch.isThere(0)) void this.checker.check();
+        while (this.checker.isBusy && !this.sketch.isThere(0)) await new Promise((resolve) => setTimeout(resolve, 5));
+        if (!this.checker.failure() || this.sketch.isThere(0)) this.sketch.click(reach / 2);
       } finally {
         this.clicks--;
       }
@@ -835,6 +905,7 @@ export class DifferentialPairs {
     this.sketch.pointer.set(null);
     this.sketch.over.set(null);
     this.hovered.set('');
+    this.piece.set(null);
   }
 
   protected cancelDrag(): void {
@@ -875,13 +946,14 @@ export class DifferentialPairs {
   protected async place(): Promise<void> {
     await this.lastClick;
     if (this.sketch.drawing()) this.sketch.finish();
-    await this.check();
+    await this.checker.check();
+    if (this.checker.failure()) return this.job.show({ title: 'Nothing was placed: what is drawn could not be checked', detail: this.checker.failure(), tone: 'error' });
     const [ready, changes] = [this.sketch.ready(), this.changes()];
     if (!this.total()) return;
     const removed = [...ready.flatMap(({ trace }) => (this.sketch.isChange(trace) ? [trace.replaces!] : [])), ...this.sketch.gone()];
     const accepted = this.clashes().length > 0;
     await this.job.run('Reading the board...', async (job) => {
-      const result = await this.bridge.call<Result>(ID, 'draw', { traces: ready.map((drawn) => this.toSend(drawn, true)), removed, accepted, refill: this.refill.mode() }, job);
+      const result = await this.bridge.call<Result>(ID, 'draw', { traces: ready.map((drawn) => this.checker.toSend(drawn, true)), removed, accepted, refill: this.refill.mode() }, job);
       this.sketch.placed();
       this.focused.set('');
       return describe(result, changes, !!this.board()?.zones);
@@ -889,92 +961,26 @@ export class DifferentialPairs {
     this.refresh('board');
   }
 
-  private toSend({ trace, pair, shape: shown, asked, measures, paths, carried }: Drawn & { carried?: unknown }, isFinal: boolean): object {
-    const shape = isFinal ? shown : asked;
-    const ground = (trace.base ?? this.sketch.state().sizes[pair.nets.join()])?.ground ? this.board()?.ground : '';
-    return {
-      nets: trace.nets,
-      legs: shape.legs.map(({ layer, width, options, around, isHeld }, i) => ({
-        layer, width, options: isFinal ? (paths[i] ? [paths[i]] : []) : options.map((option) => option.paths), around: isFinal || isHeld || !around ? null : { ...around, is_short: !!carried }, redo: !isFinal && isHeld ? (around ?? null) : null,
-      })),
-      vias: shape.vias.map(({ points }) => points), diameter: measures.via, drill: measures.drill, ground: ground ?? '',
-      is_joined: this.sketch.places().has(trace.end ?? ''),
-    };
-  }
-
-  /** Measures everything drawn against the board. While it does, the next one waits. */
-  private async check(): Promise<void> {
-    this.hasToCheck = true;
-    while (this.isChecking) await new Promise((resolve) => setTimeout(resolve, 10));
-    if (!this.hasToCheck) return;
-    this.isChecking = true;
-    try {
-      while (this.hasToCheck) {
-        this.hasToCheck = false;
-        await this.look();
-        const drawn = this.sketch.toMeasure();
-        const shapes = drawn.map(({ asked }) => asked);
-        const removed = this.sketch.removed();
-        const isSame = removed.join() === this.checkedWithout && shapes.length === this.lastChecked.length && shapes.every((shape, i) => shape === this.lastChecked[i]);
-        if (isSame || !this.board() || !this.isValid()) continue;
-        if (!drawn.length) {
-          this.lastChecked = [];
-          this.checkedWithout = '';
-          continue;
-        }
-        const traces = drawn.map((one) => this.toSend(one, false));
-        const found = await this.bridge.call<Measured[]>(ID, 'check', { traces, removed }).catch(() => null);
-        if (!found) continue;
-        this.lastChecked = shapes;
-        this.checkedWithout = removed.join();
-        this.sketch.setMeasured(drawn, found);
-        this.settle();
-      }
-      // Where the pointer can go next, so that it is known when it gets there.
-      await this.look(true);
-      await this.warm();
-    } finally {
-      this.isChecking = false;
-    }
-  }
-
-  /** Measures where the pair will probably go, for that to be fast. */
-  private async warm(): Promise<void> {
-    for (const { key, one } of this.sketch.ahead()) {
-      if (this.hasToCheck || this.clicks || !this.isValid()) return;
-      const known = `${this.reads} ${key}`;
-      if (this.warmed.has(known)) continue;
-      const others = this.sketch.toMeasure().filter(({ trace }) => trace.id !== one.trace.id);
-      const traces = [...others.map((other) => this.toSend(other, true)), this.toSend(one, false)];
-      await this.bridge.call(ID, 'check', { traces, removed: this.sketch.removed() }).catch(() => null);
-      this.warmed.add(known);
-    }
-  }
-
-  /** Finds out which ways out of the pads and which turns of the vias are free, for the drawing to use those. */
-  private async look(ahead = false): Promise<void> {
-    if (!this.board() || !this.isValid()) return;
-    // The routed pair that is selected will not be there once it is dragged.
-    const taken = ahead ? this.sketch.taken()?.trace.replaces : undefined;
-    const removed = [...this.sketch.removed(), ...(taken ? [taken] : [])].sort();
-    const version = `${this.reads} ${removed.join()}`;
-    for (const ask of this.sketch.asks(version, ahead)) {
-      if (ahead && this.hasToCheck) return;
-      const answers = await this.bridge.call<(boolean[] | boolean[][])[]>(ID, 'openings', { asks: [ask], removed }).catch(() => null);
-      if (answers) this.sketch.answer(version, [ask], answers);
-    }
-  }
-
   /** What is kept in the project, or '' with nothing drawn. */
   private draft(): string {
-    const { traces, sizes, gone } = this.sketch.state();
-    return traces.length || gone.length ? JSON.stringify({ traces, sizes, gone }) : '';
+    const { traces, sizes, gone, splits } = this.sketch.state();
+    return traces.length || gone.length ? JSON.stringify({ traces, sizes, gone, splits }) : '';
   }
 
   private async save(draft: string): Promise<void> {
     if (this.savedDraft === null || this.savedDraft === draft) return;
     this.savedDraft = draft;
-    await this.bridge.call(ID, 'save', { draft: draft ? JSON.parse(draft) : null }).catch(() => undefined);
+    window.clearTimeout(this.saveAgain);
+    try {
+      await this.bridge.call(ID, 'save', { draft: draft ? JSON.parse(draft) : null });
+      if (this.savedDraft === draft) this.unsaved.set('');
+    } catch (error) {
+      // Another board, or another change that is being saved.
+      if (this.savedDraft !== draft) return;
+      this.savedDraft = NOT_SAVED;
+      this.unsaved.set(messageOf(error));
+      this.saveAgain = window.setTimeout(() => void this.save(this.draft()), SAVE_AGAIN_MS);
+    }
   }
 
   /** Without what is going to be deleted, other pads are left to join. */
@@ -1008,12 +1014,12 @@ export class DifferentialPairs {
       const suggests = this.ends();
       const ends = suggests ? suggests.join().split(',') : this.asksSelection ? null : [];
       this.asksSelection = false;
-      const layer = this.suggestedLayer() ?? this.preview().pair?.layer ?? null;
+      const layer = this.wayLayer();
       const typed = layer === null ? {} : (this.sizes().layers[layer] ?? {});
       const values = { width: typed.width ?? null, gap: typed.gap ?? null, layer, through: this.through() };
       const { traces, gone } = this.sketch.state();
       const removed = [...traces.flatMap(({ replaces }) => replaces ?? []), ...gone];
-      const drawn = suggests ? this.sketch.ready().map((one) => this.toSend(one, true)) : [];
+      const drawn = suggests ? this.sketch.ready().map((one) => this.checker.toSend(one, true)) : [];
       try {
         const { board, ...preview } = await this.bridge.call<Preview & { board: Board | null }>(ID, 'preview', { values, ends, reload, drawn, removed }, this.previewId);
         if (board) this.show(board, removed);
@@ -1034,19 +1040,18 @@ export class DifferentialPairs {
 
   private show(board: Board, removed: readonly string[]): void {
     this.board.set(board);
-    this.reads++;
-    this.warmed.clear();
-    this.lastChecked = [];
+    this.checker.forget();
     this.pairsWithout = removed.filter((id) => board.sections.some((section) => section.id === id)).join();
     this.sketch.sections.set(board.sections);
     this.sketch.layers.set(board.layers.map(({ id }) => id));
+    this.sketch.copperOf = (layer) => copperOf(board.drawing, SIDES[layer] ?? 'inner');
     this.sketch.pairs.set(board.pairs);
     const forgotten = this.sketch.forget();
     if (forgotten && !this.note()) this.note.set(`${forgotten} drawn here ${forgotten > 1 ? 'were' : 'was'} discarded: those tracks changed in KiCad.`);
     this.zoom.show(board.drawing.bounds ?? [0, 0, 100, 75]);
     if (this.ends()?.some((key) => !this.sketch.places().has(key))) this.leaveSuggestion();
     void this.readPairs();
-    void this.check();
+    void this.checker.check();
   }
 
   private showSection(id: string): void {
@@ -1076,6 +1081,19 @@ function viewOf(points: readonly Point[]) {
   return { x: x - margin, y: y - margin, width: width + 2 * margin, height: height + 2 * margin };
 }
 
+const shapesOf = (d: string) => d.split('M').slice(1).map((shape) => {
+  const values = (shape.match(/-?[\d.]+(?:e-?\d+)?/g) ?? []).map(Number);
+  return Array.from({ length: values.length >> 1 }, (_, i): Point => [values[2 * i], values[2 * i + 1]]);
+});
+
+/** The pads and vias as they are drawn. */
+function copperOf({ pads, vias }: BoardDrawing, side: Side): Obstacle[] {
+  return [
+    ...pads.filter((pad) => pad.side === side || pad.side === 'through').flatMap(({ d }) => shapesOf(d)).map((points) => ({ points: [...points, points[0]], keep: 0 })),
+    ...vias.flatMap(({ d, width }) => shapesOf(d).map(([at]) => ({ points: [at, at], keep: width / 2 }))),
+  ];
+}
+
 /** The closest of the points within reach, or -1. */
 function nearest(points: readonly Point[], at: Point, reach: number): number {
   const found = points.map((point, i) => ({ i, far: distance(point, at) })).sort((a, b) => a.far - b.far)[0];
@@ -1088,33 +1106,4 @@ const disc = ([x, y]: Point) => `M${x} ${y}h0`;
 /** The reach of the pointer, in mm. */
 function reachOf(event: PointerEvent): number {
   return REACH_PX / (event.currentTarget as SVGSVGElement).getScreenCTM()!.a;
-}
-
-const mm = (value: number) => `${value.toFixed(2)} mm`;
-
-function lengthsOf(name: string, [n, p]: readonly number[]): string {
-  return `${name}: N ${mm(n)}, P ${mm(p)}. Difference ${mm(Math.abs(n - p))}.`;
-}
-
-/** "1 new, 2 changed" */
-function textOf({ added, changed, deleted }: Changes): string {
-  return [added ? `${added} new` : '', changed ? `${changed} changed` : '', deleted ? `${deleted} deleted` : ''].filter(Boolean).join(', ');
-}
-
-function detailOf({ lengths: [n, p], coupled }: Way): string {
-  const share = Math.round((200 * coupled) / (n + p));
-  return `N ${mm(n)}, P ${mm(p)}. Difference ${mm(Math.abs(n - p))}. ${coupled ? `${Math.min(share, 100)}% side by side.` : 'Not side by side.'}`;
-}
-
-function describe({ pairs, tracks, vias, refilled, refill_error }: Result, changes: Changes, hasZones: boolean): Outcome {
-  const placed = `${tracks} tracks${vias ? ` and ${vias} vias` : ''}`;
-  return {
-    title: changes.changed + changes.deleted ? `Applied to KiCad: ${textOf(changes)}` : `${pairs > 1 ? `${pairs} pairs` : 'Pair'} placed with ${placed}`,
-    detail: [
-      refill_error ? `The zones were not refilled: ${refill_error}` : '',
-      hasZones && !refilled ? 'Press B in KiCad to refill the zones.' : '',
-      `To undo, press Ctrl+Z in KiCad ${refilled ? 'twice' : 'once'}.`,
-    ].filter(Boolean).join('\n'),
-    tone: refill_error ? 'warn' : 'ok',
-  };
 }

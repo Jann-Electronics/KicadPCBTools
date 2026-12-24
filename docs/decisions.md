@@ -1,6 +1,6 @@
 # Decisions and status
 
-PCB Tools joins eight earlier plugins: Via Stitching, Route Shielding, Zone Corner Rounding, Pad Rounding, Toggle References, Fabrication Exporter, SlimeKi Board Rotate and SlimeKi Project Export. Tested on 2026-12-17 with KiCad 10.0.9 on Windows 11.
+PCB Tools joins eight earlier plugins: Via Stitching, Route Shielding, Zone Corner Rounding, Pad Rounding, Toggle References, Fabrication Exporter, SlimeKi Board Rotate and SlimeKi Project Export. Tested on 2026-12-23 with KiCad 10.0.9 on Windows 11.
 
 Each point below is a decision that should not be reverted without reading why it was made.
 
@@ -15,12 +15,14 @@ Each point below is a decision that should not be reverted without reading why i
 
 - KiCad stays usable while the window is open. That is why every operation reads the board again and keeps nothing it read.
 - Closing the window during a write waits for it to finish. Cutting it would leave a commit open in KiCad.
-- Commands go in a queue, because the connection serves one request at a time. Polls use another connection with a short timeout.
+- Commands go in a queue, because the connection serves one request at a time. Polls use another connection with a short timeout. What does not use KiCad has its own queue: Differential Pairs checks what is drawn while the board is read, against the one from before.
 - Screens keep their values when you switch tools. They reset only when KiCad switches to another board.
 - Losing the selection never widens the scope to the whole board.
 - The previews of Zone Corner Rounding and of the via tools are computed in Python, so they match what is written.
-- Which zones are refilled is one choice for all the tools: all, only those within 2 mm of the change or their own clearance, or none. The Fabrication Exporter keeps its own, because it protects what is sent to be made.
+- Which zones are refilled is one choice for all the tools: all, only those within 2 mm of the change or their own clearance, or none. Project Exporter keeps its own, because it protects what is sent to be made.
+- Up to 1.1.0 each tool had its own choice. If one was off, none is refilled after updating, because refilling without asking changes the board. The home page says so until something is chosen.
 - The API of KiCad 10 refuses to refill some zones only. They are selected, filled with the action of KiCad for that, and the selection of the user is given back.
+- The About button shows the version of `ui/package.json`, written in `web/` when it is built. `packaging/build.py` stops if it is not the one of the package.
 - The via preview does keep the board it read, because it is recalculated on every change. Placing vias always reads it again, and drops the one that was kept.
 - If KiCad is busy, as it can be after a refill, the via preview tries again for 10 s. If it still fails, it says so and removes the drawing: the old one would hide the new vias.
 - The last options of the via tools are kept in the plugin settings, without the net or the zones, and raised to the minimums of the open board.
@@ -86,13 +88,27 @@ Each point below is a decision that should not be reverted without reading why i
 - Everything drawn stays in the plugin until it is placed, in one commit. Placing each part to go on with the next one was slow.
 - What is drawn is kept in `pcb_tools.json` with the ids of the pads. If they are gone, it is hidden, not deleted. If those tracks were routed, changed or deleted in KiCad meanwhile, it is discarded and the plugin says so: KiCad has the last word.
 - Reload board leaves the routed pairs as they are in KiCad, and Ctrl+Z brings back what was changed or deleted here. New drawings stay, because they are nowhere else.
+- Out of the pads and from the last corner, the pair is first tried right to the pointer, and the grid of the search is for when that does not fit. From cell to cell it jumped up to 2 mm, even to the other side of the pads, while the pointer hardly moved, and less than 1 mm from a corner it stayed where it was. If the pair does not fit at the pointer it waits at the closest place where it does. What is on screen is sent with each request, to keep its form unless another one is clearly better.
 - While a pair is dragged it keeps the way it opens until that one is not free, or another one is clearly shorter. This is only for when the search has no way.
 - What is drawn is searched on the board, through the corners of the user, with a cost for what looks bad at a pad: a wide triangle, a tiny piece, or turning back beside another track. The `/` key changes how it leaves the pads, as in KiCad.
 - If N and P are mixed, as in a USB-C connector, each net goes on its own track. If another drawing of the same pair closes the way, it is drawn again to leave room. Taking the best one at each move made it shake.
-- The ways out of the pads and the turns of the vias are measured on the board before they are drawn, and only the free ones are used. Drawn without knowing what is around, the pair touched a pad between its own ones although it could go past it. If the pointer is closer than where the pair can close, it is drawn past the pointer.
+- The ways out of the pads and the turns of the vias are measured on the board before they are drawn, and only the free ones are used. Drawn without knowing what is around, the pair touched a pad between its own ones although it could go past it. If the pointer is closer than where the pair can close, it is drawn past the pointer. With the pointer over one of the pads, and not between them, it comes out where it looks best and not at the pointer: one track went around the other pad.
 - Each part between vias is drawn like a whole pair, and the two vias are one more place where it opens. They turn every 45 degrees to where the pair goes through best.
+- Dragging a track moves its straight piece in both tracks, as KiCad does with one, and it is drawn at once without a search. Before, it added a corner in the middle of the pair, which bent towards the pointer. A corner is only shown once a click chooses it: a mark beside the pointer got in the way, and took the drag for itself.
+- While a piece is dragged, the small steps in the rest of that part, up to a third of the distance between N and P, are joined. Each drag could leave one, and nothing took them away. Larger turns are taken as wanted.
+- A drag moves the line in the middle of the pair, and N and P are drawn at their distance from it. They only go apart next to the pads and vias, where the way out is chosen again with each move: the one that leaves them together the longest, around what is beside it. The one on screen stays unless another one saves more than 1.5 mm: two that were almost as good took turns while the pointer hardly moved. It still changes where it does not fit anymore. Kept as it was, it grew with the piece and left both tracks parallel but as far apart as the pads.
+- A drag always moves both tracks, wherever it is taken. From a way out of the pads, both slide at once if they come from both sides of the pair. If they come from the same side, the piece that is held becomes one of the pair and the other track goes beside it: sliding both left them as far apart as the pads. A track in line with its pad, or almost, comes from no side: it stays, and only the other one slides. Taken as the same side, the whole pair got a zigzag. With Shift only one way out moves. As the normal behavior it opened the pair, and each side had to be arranged twice.
+- A way out stays as it was while the piece after it does not move, unless another one is much better: the user may have arranged it. When that piece moves, it is still preferred by 1 mm of track, and next to a pad that is in its way it closes farther before another one is chosen: with less, a small move left a zigzag, and with 1.5 mm the tracks went apart for longer. One that was dragged is remembered with the pair, and stays also when that piece moves: only not fitting or touching something changes it, and then it is chosen by itself again. Chosen again with each drag, it had to be arranged once more after each move. A pair that is already on the board does not remember it.
+- Near a pad, a click on a track selects it, and only inside the mark of the pad it draws from there. Next to a pad it started another pair instead of choosing the track.
+- From the last corner to the pads, the straight ways with up to two turns are tried too, besides the search. The search goes from cell to cell with longer pieces, and where they did not fit it left a hump or a step.
+- After a search, both tracks are drawn again beside one line in the middle, if that still fits. A jog up to 1.1 times that distance goes away too, if the part has no corners of the user, and so does any step before the last pads when the pair was already going between them. The search left tiny pieces and spots where N and P were up to 1.4 times farther apart, which cut the pair in parts that could not be dragged or joined.
+- A split is a point on the line between N and P, kept beside the traces and not as a corner of one. A corner in line would be cleaned up as a leftover, and splitting a routed pair would already count as a change. It only counts while the pair goes through it.
+- While it is drawn, the pair is compared with each track going straight on its own, by length, bends, difference and how much of it goes side by side. If they go side by side for at least twice their distance, they stay together, even if that is longer: it is what a pair is for. Under that, going together for a moment only made both tracks longer. The corners of the user are for the pair. The form only changes while the pointer moves, never after, and the other one has to be clearly better, not to jump between both.
+- A drag never separates N and P or brings them together: the user does it in the menu, as in Altium. Chosen by the plugin while the pointer moved, the pair jumped between both. A track that is on its own moves alone, even when it is beside the other one, except in a pair with vias, where only some parts may be separate.
+- A dragged piece stays where the user leaves it, in red if it is too close to something. A search would move it somewhere else.
 - Vias are through vias, and they are measured on every layer. The ground vias are optional, and only go where they fit.
-- A click places what is on screen, up to where the pair fits, and only what comes after the last corner is drawn again. Kept at the pointer, a corner between two pads left no way, and what was already placed changed with each move.
+- A click places what is on screen, up to where the pair fits, and only what comes after the last corner is drawn again. At the last pads, the end of what was placed can be shorter, and the last lane can move a bit to go straight into a pad: kept as it was, the pair went around the pads or got there with a step. Kept at the pointer, a corner between two pads left no way, and what was already placed changed with each move.
+- A click whose place is not measured yet waits, and the keys and buttons pressed after it wait for their turn. Before, Enter could leave the pair without its last corner.
 - What follows the pointer never goes more than 1.5 times the direct way, or 2 mm more if that is longer. Past that it stays as close as it gets, and the user goes around with corners: a long detour nobody asked for looked like an error.
 - A suggested route stays on one layer, and keeps away from what is on the board.
 - The pair is searched as one wide track on a grid, and a fan at each end opens it to the pads. The grid goes from 0.05 to 0.2 mm, depending on the distance.
@@ -104,7 +120,7 @@ Each point below is a decision that should not be reverted without reading why i
 - A pair that is already joined is not routed twice, because the old tracks would be left under the new ones. It is changed or marked to be deleted, and then its pads are free.
 - A routed pair is seen in sections, from the pads or shared vias of one end to those of the next. It stays as it is until the first change, which turns it into a drawing with the sizes it had.
 - The identity of a section comes from its tracks and vias. If anything in it changes in KiCad, it is another one, and what was going to replace or delete it is not applied.
-- Only the part between vias that is touched is drawn again. What that would lose is said before the first change, not avoided: curves and meanders are not drawn here.
+- Only the part between vias that is touched is drawn again, and dragging a track keeps the rest of that part too, unless it has curves, several widths or tracks far apart. What that would lose is said before the first change, not avoided: curves and meanders are not drawn here.
 - The ground vias beside a pair are never deleted with it, because they can be of another use.
 - Of the custom rules (`.kicad_dru`), it reads the distance from holes to copper (`hole_clearance`), with conditions about types, nets, net classes and layers. With any other condition, such as an area, the rule counts as if it applied: the pair stays farther than needed, never closer. A custom rule never goes below the minimum of the board.
 
@@ -144,7 +160,7 @@ Each point below is a decision that should not be reverted without reading why i
 - So the groups inside the footprint are lost, as in Detach Silkscreen. The original plugin did not lose them.
 - The API does not list those groups. The screen finds them in the text of the board, to warn before applying, along with hatched fills and dimensions.
 - Pads with a different shape per layer are not changed.
-- Rounding more adds no DRC errors. Rounding less makes the copper larger: the screen says so before applying, refills the zones and asks to run the DRC.
+- Rounding more adds no DRC errors. Rounding less makes the copper larger: the screen says so before applying, and asks to refill the zones and run the DRC.
 
 ## Impedance Profiles
 

@@ -35,17 +35,29 @@ def rounded(shape: BaseGeometry, radius: float) -> BaseGeometry:
     return shape.buffer(radius / cos(pi / 4 / ROUND), quad_segs=ROUND)
 
 
+def net_clearance(snapshot: BoardSnapshot, *nets: str) -> int:
+    """In nm, as the next one."""
+    return max(snapshot.rules.min_clearance, *(snapshot.net_clearance.get(net, 0) for net in nets))
+
+
+def pair_clearance(snapshot: BoardSnapshot, nets: tuple[str, str]) -> int:
+    """Between N and P: KiCad takes the gap of the net class when it is below its clearance."""
+    usual, gaps = net_clearance(snapshot, *nets), [snapshot.pair_gap.get(net, 0) for net in nets]
+    return min(usual, max(snapshot.rules.min_clearance, *gaps)) if all(gaps) else usual
+
+
 def _net_values(snapshot: BoardSnapshot, net: str) -> dict[str, tuple[str, ...]]:
     return {"NetName": (net,), "NetClass": tuple(snapshot.net_classes.get(net, ()))}
 
 
 class Surroundings:
-    """Each obstacle is grown by what it asks for beyond 'clearance', so the same distance is enough for all of them."""
+    """Each obstacle is grown by what it asks for beyond 'clearance', the one between N and P, so the same distance is enough for all of them."""
 
     def __init__(self, snapshot: BoardSnapshot, layer: int, nets: tuple[str, str], width: float,
                  custom: CustomRules | None = None):
         rules = snapshot.rules
-        self.clearance = nm_to_mm(max(rules.min_clearance, *(snapshot.net_clearance.get(net, 0) for net in nets)))
+        usual, self.clearance = nm_to_mm(net_clearance(snapshot, *nets)), nm_to_mm(pair_clearance(snapshot, nets))
+        self._beyond = usual - self.clearance  # What the others ask for at least.
         self._nets = nets
         self._custom_holes = [nm_to_mm(max(rules.hole_clearance, custom.minimum("hole_clearance", Item({
             "Type": ("Via",), "Pad_Type": ("",), **_net_values(snapshot, net)}), Item({"Type": ("Track",)}), canonical_name(layer)) or 0
@@ -67,26 +79,31 @@ class Surroundings:
 
         def add(net: str | None, shape: BaseGeometry, clearance: float, label: str, uid: str = "") -> None:
             own = nets.index(net) if net in nets else None
-            shape = self._grown(shape, clearance)
+            shape = self._grown(shape, clearance if own is not None else max(clearance, usual))
             self._named.append((own, shape, label, uid))
+
+        def own_clearance(item) -> float:
+            # One that is not that of its net class was set on the pad or its component.
+            is_usual = item.net in nets and item.clearance == snapshot.net_clearance.get(item.net, 0)
+            return 0 if is_usual else nm_to_mm(item.clearance)
 
         for pad in snapshot.pads:
             label = f"pad {pad.number} of {snapshot.references.get(pad.owner) or 'a component'}"
             if layer in pad.layers and not pad.copper.is_empty:
-                add(pad.net, in_mm(pad.copper), nm_to_mm(pad.clearance), label)
+                add(pad.net, in_mm(pad.copper), own_clearance(pad), label)
             if pad.hole_radius:
                 add(pad.net, disc(pad.position, pad.hole_radius), hole_clearance("Pad", pad.net, pad.kind),
                     f"the hole of {label}")
         for track in snapshot.tracks:
             if track.layer == layer:
-                add(track.net, rounded(in_mm(track_line(track)), nm_to_mm(track.width) / 2), nm_to_mm(track.clearance),
+                add(track.net, rounded(in_mm(track_line(track)), nm_to_mm(track.width) / 2), own_clearance(track),
                     f"a track of {track.net or 'no net'}", track.id)
         for via in snapshot.vias:
             label = f"a via of {via.net or 'no net'}"
-            add(via.net, disc(via.position, via.diameter / 2), nm_to_mm(via.clearance), label, via.id)
+            add(via.net, disc(via.position, via.diameter / 2), own_clearance(via), label, via.id)
             add(via.net, disc(via.position, via.drill / 2), hole_clearance("Via", via.net), label, via.id)
         for edge in snapshot.edges:
-            add(None, rounded(in_mm(edge), max(1e-4, nm_to_mm(rules.copper_edge_clearance) - self.clearance)), 0, "the edge of the board")
+            add(None, rounded(in_mm(edge), 1e-4), nm_to_mm(rules.copper_edge_clearance), "the edge of the board")
         for graphic, on in zip(snapshot.copper_graphics, snapshot.graphic_layers):
             if on == layer:
                 add(None, in_mm(graphic), 0, "a drawing or text in copper")
@@ -115,9 +132,11 @@ class Surroundings:
     def around_via(self, at: tuple[float, float], net: str, diameter: float, drill: float) -> list[str]:
         """What the copper and the hole of a new via of this net are too close to on this layer."""
         own, point = self._nets.index(net), Point(at)
-        needed = max(diameter / 2 + self.clearance, drill / 2 + self._custom_holes[own]) - TOLERANCE_MM
-        near = (self._named[int(i)] for i in self._index().query(point, predicate="dwithin", distance=needed))
-        return [label for whose, _, label, uid in near if label and whose != own and uid not in self.removed]
+        copper, hole = diameter / 2 + self.clearance - TOLERANCE_MM, drill / 2 + self._custom_holes[own] - TOLERANCE_MM
+        near = (self._named[int(i)] for i in self._index().query(point, predicate="dwithin", distance=max(copper, hole)))
+        # Those of other nets are already grown, and the distance to the hole does not need that.
+        return [label for whose, shape, label, uid in near if label and whose != own and uid not in self.removed
+                and (whose is not None or shape.dwithin(point, max(copper, hole - self._beyond)))]
 
     def clashes(self, paths, width: float | None = None) -> list[dict]:
         """What the paths of N and P are too close to: 'what' it is, and the 'parts' of the paths that are."""
@@ -156,7 +175,7 @@ class Surroundings:
         line, shape = tree.query(lines, predicate="dwithin", distance=needed)
         is_hit = self._owners[shape] != line % 2
         if self.removed:
-            is_hit &= [uid not in self.removed for uid in self._ids[shape]]
+            is_hit &= np.array([uid not in self.removed for uid in self._ids[shape]], bool)
         line, shape = line[is_hit], shape[is_hit]
         is_area = self._are_areas[shape]
         is_hit = ~is_area

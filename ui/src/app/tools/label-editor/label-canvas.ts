@@ -6,7 +6,7 @@ import { elementSize } from '../../shared/element-size';
 import { ZoomControls } from '../../shared/zoom-controls';
 import { stepsOf } from './artwork';
 import { BoardDrawing } from './board-drawing';
-import { ContextMenu, MenuEntry } from './context-menu';
+import { ContextMenu, MenuEntry } from '../../shared/context-menu';
 import {
   alongSide, arcInside, Around, Art, boundsOf, boundsOfAll, Box, Boxed, boxOf, bulgeOf, constrain, cornerDepth, cornerLimit, CornerShape, cornerWay, curveOf, Ellipse, ellipse, Fill,
   groupOf, insertPoint, isBoxed, isByCurve, isInside, isOutline, Item, LARGEST_BULGE, line, Look, middle, move, Outline, overlap, pathOf, pointsOf, Poly, poly, Rect, rect,

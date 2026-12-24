@@ -4,10 +4,11 @@ import { vi } from 'vitest';
 
 import { Bridge } from '../../core/bridge';
 import { DifferentialPairs } from './differential-pairs';
+import { Sketch } from './sketch';
 
 const DRAWING = { outline: '', bounds: [0, 0, 50, 50], zones: [], tracks: [], pads: [], vias: [], holes: [] };
 const RULES = {
-  net_classes: ['120R', 'Default'], width: 0.134, gap: 0.251, via: 0.45, drill: 0.2, via_gap: 0.25, clearance: 0.15, hole_to_hole: 0.25,
+  net_classes: ['120R', 'Default'], width: 0.134, gap: 0.251, via: 0.45, drill: 0.2, via_gap: 0.25, clearance: 0.15, pair_clearance: 0.15, hole_to_hole: 0.25,
   least_width: 0.1, least_via: 0.4, least_drill: 0.2, least_ring: 0.1,
 };
 const LAYERS = [{ id: 3, name: 'F.Cu' }, { id: 34, name: 'B.Cu' }];
@@ -39,14 +40,21 @@ const USB = {
   ],
 };
 
-function open({ preview = {}, saved = null, clashes = [], routed = null }: { preview?: object; saved?: object | null; clashes?: object[]; routed?: object | null } = {}) {
+function open({ preview = {}, saved = null, clashes = [], routed = null, searchMs = 0, broken = {}, checkMs = 0 }: { searchMs?: number; checkMs?: number; broken?: { is?: boolean; save?: boolean }; preview?: object; saved?: object | null; clashes?: object[]; routed?: object | null } = {}) {
   const calls: { command: string; args: any }[] = [];
   const bridge = {
     call: async (_tool: string, command: string, args?: any) => {
       calls.push({ command, args });
       if (command === 'selection') return [];
+      if (args?.ends?.length && searchMs) await new Promise((resolve) => setTimeout(resolve, searchMs));
       if (command === 'saved') return saved;
-      if (command === 'check') return args.traces.map(({ legs }: any) => ({ picks: legs.map(() => 0), ways: legs.map(() => null), clashes, grounds: [], without_ground: 0 }));
+      if (command === 'check' && broken.is) throw new Error('It broke');
+      if (command === 'save' && broken.save) throw new Error('The disk is full');
+      if (command === 'check') {
+        const seen = [...clashes];
+        if (checkMs) await new Promise((resolve) => setTimeout(resolve, checkMs));
+        return args.traces.map(({ legs }: any) => ({ picks: legs.map(() => 0), ways: legs.map(() => null), clashes: seen, grounds: [], without_ground: 0 }));
+      }
       if (command === 'openings') return args.asks.map(({ ways, couples }: any) => (ways ? ways.map(() => true) : couples.map((turns: unknown[]) => turns.map(() => true))));
       if (command === 'draw') return { pairs: args.traces.length, tracks: 6, vias: 2, refilled: true, refill_error: '' };
       // Without the routed one, its pads can be joined again.
@@ -62,6 +70,7 @@ function open({ preview = {}, saved = null, clashes = [], routed = null }: { pre
   const proto = SVGElement.prototype as any;
   proto.getScreenCTM = () => ({ a: 20, inverse: () => ({}) });
   proto.setPointerCapture = () => undefined;
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('DOMPoint', class { constructor(private x: number, private y: number) {} matrixTransform() { return { x: this.x / 20, y: this.y / 20 }; } });
   TestBed.configureTestingModule({ imports: [DifferentialPairs], providers: [provideRouter([]), { provide: Bridge, useValue: bridge }] });
   const page: HTMLElement = TestBed.createComponent(DifferentialPairs).nativeElement;
@@ -69,9 +78,11 @@ function open({ preview = {}, saved = null, clashes = [], routed = null }: { pre
   const button = (text: string) => [...page.querySelectorAll('button')].find((b) => b.textContent!.trim().startsWith(text))!;
   const send = (type: string, [x, y]: number[]) => page.querySelector('.canvas')!.dispatchEvent(new MouseEvent(type, { clientX: x * 20, clientY: y * 20, bubbles: true }));
   const click = (at: number[]) => ['pointermove', 'pointerdown', 'pointerup'].forEach((type) => send(type, at));
+  const right = (from: number[], to = from) => [['pointerdown', from], ['pointermove', to], ['pointerup', to]].forEach(([type, [x, y]]: any) =>
+    page.querySelector('.canvas')!.dispatchEvent(new MouseEvent(type, { clientX: x * 20, clientY: y * 20, button: 2, bubbles: true })));
   const press = (key: string, options = {}) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...options }));
   const last = (command: string) => calls.filter((call) => call.command === command).at(-1)?.args;
-  return { page, calls, button, send, click, press, last };
+  return { page, calls, button, send, click, right, press, last };
 }
 
 const see = (check: () => void) => vi.waitFor(check, 4000);
@@ -107,6 +118,24 @@ describe('DifferentialPairs', () => {
     await see(() => expect(page.querySelectorAll('.n').length).toBe(0));
   });
 
+  it('selects a track beside its pad, and draws from the mark of the pad', async () => {
+    const { page, button, click, last } = open();
+    await see(() => expect(page.querySelector('.target')).toBeTruthy());
+    click([1, 1]);
+    click([9, 2]);
+    await see(() => expect(button('J5 to U13').textContent).toContain('Drawn'));
+    const [a, b] = last('check').traces[0].legs[0].options[0][0].slice(-2);
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const beside = [0, 1].map((i) => b[i] + ((a[i] - b[i]) * Math.min(length, 0.5)) / length);
+    click(beside);
+    // The button was already there: it has to have time to go away.
+    await new Promise((done) => setTimeout(done, 100));
+    expect(button('Delete this one')).toBeTruthy();
+    expect(page.textContent).not.toContain('Click to fix a corner');
+    click(b);
+    await see(() => expect(page.textContent).toContain('Click to fix a corner'));
+  });
+
   it('warns about what is too close and lets it be placed', async () => {
     const { page, button, click, last } = open({ clashes: [{ what: 'a via of GND', parts: [[[1, 1], [2, 1]]], spots: [] }] });
     await see(() => expect(page.querySelector('.target')).toBeTruthy());
@@ -129,7 +158,8 @@ describe('DifferentialPairs', () => {
     await see(() => expect(page.textContent).toContain('Click to fix a corner'));
     click([9, 2]);
     await see(() => expect(button('J5 to U13').textContent).toContain('Drawn'));
-    expect(page.querySelectorAll('.handle').length).toBe(1);
+    // The corner is only seen once it is chosen.
+    expect(page.querySelectorAll('.handle').length).toBe(0);
     click([5, 6]);
     await see(() => expect(page.querySelectorAll('.handle.on').length).toBe(1));
     press('Delete');
@@ -137,6 +167,83 @@ describe('DifferentialPairs', () => {
     expect(button('J5 to U13').textContent).toContain('Drawn');
     press('Delete');
     await see(() => expect(page.querySelectorAll('.n').length).toBe(0));
+  });
+
+  it('says that it could not check what is drawn, and places nothing old', async () => {
+    const broken = { is: false };
+    const { page, button, click, send, calls } = open({ broken });
+    const undo = () => page.querySelector<HTMLButtonElement>('[aria-label="Undo"]')!;
+    const track = () => page.querySelector('.trace .n')?.getAttribute('d');
+    await see(() => expect(page.querySelector('.target')).toBeTruthy());
+    click([1, 1]);
+    send('pointermove', [5, 2]);
+    await see(() => expect(track()).toBeTruthy());
+    const before = track();
+    broken.is = true;
+    click([5, 8]);
+    await see(() => expect(page.textContent).toContain('could not be checked: It broke'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(page.querySelectorAll('.handle').length).toBe(0);
+    expect(track()).toBe(before);
+
+    broken.is = false;
+    click([5, 8]);
+    await see(() => expect(page.querySelector('.handle')?.getAttribute('cy')).toBe('8'));
+    expect(page.textContent).not.toContain('It broke');
+    expect(undo().disabled).toBe(false);
+
+    broken.is = true;
+    send('pointermove', [7, 9]);
+    await see(() => expect(page.textContent).toContain('It broke'));
+    button('Place').click();
+    await see(() => expect(page.textContent).toContain('Nothing was placed'));
+    expect(calls.some(({ command }) => command === 'draw')).toBe(false);
+    broken.is = false;
+    button('Place').click();
+    await see(() => expect(calls.some(({ command }) => command === 'draw')).toBe(true));
+  });
+
+  it('checks again what was being checked when the board was read', async () => {
+    const clashes: object[] = [];
+    const { page, click, send, calls } = open({ clashes, checkMs: 150 });
+    await see(() => expect(page.querySelector('.target')).toBeTruthy());
+    click([1, 1]);
+    send('pointermove', [5, 2]);
+    await see(() => expect(page.querySelector('.trace .n')).toBeTruthy());
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const count = calls.length;
+    send('pointermove', [6, 7]);
+    await see(() => expect(calls.slice(count).some(({ command }) => command === 'check')).toBe(true));
+    // The answer on its way is still of the board from before.
+    clashes.push({ what: 'a via of GND', parts: [], spots: [[6, 7]] });
+    window.dispatchEvent(new Event('focus'));
+    await see(() => expect(page.textContent).toContain('Too close to a via of GND.'));
+  });
+
+  it('says that what is drawn is not saved, and tries again', async () => {
+    const broken = { save: true };
+    const { page, click, last } = open({ broken });
+    await see(() => expect(page.querySelector('.target')).toBeTruthy());
+    click([1, 1]);
+    click([9, 2]);
+    await see(() => expect(page.textContent).toContain('What you draw is not being saved in the project: The disk is full'));
+    broken.save = false;
+    await vi.waitFor(() => expect(page.textContent).not.toContain('The disk is full'), 8000);
+    expect(last('save').draft.traces.length).toBe(1);
+  }, 15000);
+
+  it('leaves what a button does for after the clicks before it', async () => {
+    const { page, button, click } = open();
+    await see(() => expect(page.querySelector('.target')).toBeTruthy());
+    const undo = () => page.querySelector<HTMLButtonElement>('[aria-label="Undo"]')!;
+    click([1, 1]);
+    await see(() => expect(undo().disabled).toBe(false));
+    click([5, 6]);
+    undo().click();
+    // Before the corner, it would undo the start of the pair.
+    await see(() => expect(page.querySelector<HTMLButtonElement>('[aria-label="Redo"]')!.disabled).toBe(false));
+    expect(page.textContent).toContain('Click to fix a corner');
+    expect(button('J5 to U13').textContent).not.toContain('Drawn');
   });
 
   it('adds a suggested route to what is drawn', async () => {
@@ -158,6 +265,18 @@ describe('DifferentialPairs', () => {
     await see(() => expect(button('J5 to U13').textContent).toContain('Drawn'));
     button('Place in KiCad').click();
     await see(() => expect(last('draw')?.traces[0].legs).toEqual([{ layer: 3, width: 0.2, options: [WAYS[1].paths], around: null, redo: null }]));
+  });
+
+  it('suggests with the sizes that were typed, also if the search is slow', async () => {
+    const saved = { traces: [], sizes: { 'CAN_N,CAN_P': { layers: { 3: { width: 0.3, gap: 0.3 } } } } };
+    const { page, button, calls } = open({ saved, searchMs: 300 });
+    await see(() => expect(button('J5 to U13')).toBeTruthy());
+    button('J5 to U13').click();
+    await see(() => expect(button('Suggest a route')).toBeTruthy());
+    button('Suggest a route').click();
+    await see(() => expect(page.querySelector('.line.n')?.getAttribute('stroke-width')).toBe('0.3'));
+    const asked = calls.filter(({ command, args }) => command === 'preview' && args.ends?.length).map(({ args: { values } }) => [values.layer, values.width, values.gap]);
+    expect(asked.every((values) => values.join() === '3,0.3,0.3')).toBe(true);
   });
 
   it('marks where a suggestion stops when there is no way', async () => {
@@ -200,13 +319,154 @@ describe('DifferentialPairs', () => {
     await see(() => expect(page.textContent).toContain('Applied to KiCad: 1 changed'));
   });
 
+  it('moves the straight piece that is taken by one of its tracks, in one step and without a jump', async () => {
+    const { page, button, send, last } = open({ routed: ROUTED });
+    await see(() => expect(button('J1 to U1')).toBeTruthy());
+    button('J1 to U1').click();
+    send('pointermove', [6, 9.8]);
+    await see(() => expect(page.querySelectorAll('.piece').length).toBe(2));
+    send('pointerdown', [6, 9.8]);
+    for (const y of [10.4, 11, 11.8]) send('pointermove', [6, y]);
+    send('pointerup', [6, 11.8]);
+    await see(() => expect(button('Apply to KiCad').disabled).toBe(false));
+    button('Apply to KiCad').click();
+    await see(() => expect(last('draw')).toBeTruthy());
+    const [[n, p]] = last('draw').traces[0].legs[0].options;
+    // By the 2 mm of the pointer, and not to where it is.
+    expect([Math.max(...n.map(([, y]: number[]) => y)), Math.max(...p.map(([, y]: number[]) => y))]).toEqual([11.8, 12.2]);
+    expect([n[0], n.at(-1), n.length]).toEqual([[1, 9.8], [11, 9.8], 6]);
+  });
+
+  it('moves the piece also when it is taken by a corner, without showing it', async () => {
+    const { page, button, click, send } = open();
+    await see(() => expect(page.querySelector('.target')).toBeTruthy());
+    click([1, 1]);
+    click([5, 6]);
+    click([9, 2]);
+    await see(() => expect(button('J5 to U13').textContent).toContain('Drawn'));
+    send('pointermove', [5, 6]);
+    send('pointerdown', [5, 6]);
+    send('pointermove', [5, 6.6]);
+    send('pointermove', [5, 6.8]);
+    await see(() => expect(page.querySelectorAll('.piece').length).toBe(2));
+    expect(page.querySelectorAll('.handle').length).toBe(0);
+    send('pointerup', [5, 6.6]);
+    await see(() => expect(button('J5 to U13').textContent).toContain('Drawn'));
+    expect(page.querySelectorAll('.handle').length).toBe(0);
+  });
+
+  it('splits a piece from the menu of the right button, and moves only one half', async () => {
+    const { page, button, right, send, press, last } = open({ routed: ROUTED });
+    await see(() => expect(button('J1 to U1')).toBeTruthy());
+    right([6, 9.8], [8, 9.8]);
+    right([30, 30]);
+    expect(page.querySelector('app-context-menu')).toBeNull();
+    right([6, 9.8]);
+    await see(() => expect(button('Split here')).toBeTruthy());
+    expect(button('Remove split')).toBeFalsy();
+    button('Split here').click();
+    await see(() => expect(page.querySelectorAll('.split').length).toBe(1));
+    // Nothing of the pair changed.
+    expect(button('J1 to U1').textContent).toContain('In KiCad');
+    right([6, 9.8]);
+    await see(() => expect(button('Remove split')).toBeTruthy());
+    button('Remove split').click();
+    await see(() => expect(page.querySelectorAll('.split').length).toBe(0));
+    press('z', { ctrlKey: true });
+    await see(() => expect(page.querySelectorAll('.split').length).toBe(1));
+
+    drag(send, [8, 9.8], [8, 11]);
+    await see(() => expect(button('J1 to U1').textContent).toContain('Changed'));
+    expect(page.querySelectorAll('.split').length).toBe(0);
+    await see(() => expect(button('Apply to KiCad').disabled).toBe(false));
+    button('Apply to KiCad').click();
+    await see(() => expect(last('draw')).toBeTruthy());
+    const [[n]] = last('draw').traces[0].legs[0].options;
+    expect(n[1][0]).toBeCloseTo(6, 0);
+    expect(n[1][1]).toBe(9.8);
+  });
+
+  it('separates N and P from the menu, and then a drag moves only one of them', async () => {
+    const { page, button, right, send, press, last } = open({ routed: ROUTED });
+    await see(() => expect(button('J1 to U1')).toBeTruthy());
+    drag(send, [8, 9.8], [8, 9]);
+    await see(() => expect(button('J1 to U1').textContent).toContain('Changed'));
+    // It is still a pair, however it was dragged.
+    expect(page.textContent).not.toContain('N and P go on separate tracks');
+    right([8, 9]);
+    await see(() => expect(button('Separate N and P')?.disabled).toBe(false));
+    button('Separate N and P').click();
+    await see(() => expect(page.textContent).toContain('N and P go on separate tracks'));
+    const paths = () => last('check').traces.at(-1).legs[0].options[0];
+    await see(() => expect(paths().flat().every(([, y]: number[]) => y > 9.3)).toBe(true));
+    const [n, p] = paths();
+    drag(send, [8, n[1][1]], [8, n[1][1] - 1]);
+    await see(() => expect(Math.min(...paths()[0].map(([, y]: number[]) => y))).toBeLessThan(Math.min(...n.map(([, y]: number[]) => y)) - 0.8));
+    expect(paths()[1]).toEqual(p);
+    for (let i = 0; i < 2; i++) press('z', { ctrlKey: true });
+    await see(() => expect(page.textContent).not.toContain('N and P go on separate tracks'));
+  });
+
+  it('moves only one way out of the pads with Shift', async () => {
+    const grab = vi.spyOn(Sketch.prototype, 'grab');
+    const { page, button } = open({ routed: ROUTED });
+    await see(() => expect(button('J1 to U1')).toBeTruthy());
+    for (const shiftKey of [false, true]) {
+      for (const [type, x, y] of [['pointerdown', 8, 9.8], ['pointermove', 8, 9], ['pointerup', 8, 9]] as [string, number, number][]) {
+        page.querySelector('.canvas')!.dispatchEvent(new MouseEvent(type, { clientX: x * 20, clientY: (y - (shiftKey ? 0.8 : 0)) * 20, bubbles: true, shiftKey }));
+      }
+      expect(grab.mock.lastCall![3]).toBe(shiftKey);
+      await see(() => expect(button('J1 to U1').textContent).toContain('Changed'));
+    }
+    grab.mockRestore();
+  });
+
+  it('undoes a split half in one step, and deletes the pair from the menu', async () => {
+    const { page, button, right, send, press } = open({ routed: ROUTED });
+    await see(() => expect(button('J1 to U1')).toBeTruthy());
+    right([6, 9.8]);
+    await see(() => expect(button('Split here')).toBeTruthy());
+    button('Split here').click();
+    drag(send, [8, 9.8], [8, 11]);
+    await see(() => expect(button('J1 to U1').textContent).toContain('Changed'));
+    press('z', { ctrlKey: true });
+    await see(() => expect(button('J1 to U1').textContent).toContain('In KiCad'));
+    button('J1 to U1').click();
+    await see(() => expect(page.querySelectorAll('.split').length).toBe(1));
+    right([4, 10.2]);
+    await see(() => expect(button('Delete this pair')).toBeTruthy());
+    button('Delete this pair').click();
+    await see(() => expect(page.textContent).toContain('Deleted when you apply'));
+  });
+
+  it('says in the menu why it cannot be split', async () => {
+    const { button, right } = open({ routed: { ...ROUTED, route: null, reason: 'Its tracks branch.' } });
+    await see(() => expect(button('J1 to U1')).toBeTruthy());
+    right([6, 9.8]);
+    await see(() => expect(button('Split here')?.disabled).toBe(true));
+    expect(button('Split here').textContent).toContain('Not from here');
+    expect(button('Delete this pair').disabled).toBe(false);
+  });
+
+  it('undoes a whole drag at once', async () => {
+    const { button, send, press } = open({ routed: ROUTED });
+    await see(() => expect(button('J1 to U1')).toBeTruthy());
+    button('J1 to U1').click();
+    send('pointerdown', [6, 9.8]);
+    for (const y of [10.4, 11, 11.8]) send('pointermove', [6, y]);
+    send('pointerup', [6, 11.8]);
+    await see(() => expect(button('J1 to U1').textContent).toContain('Changed'));
+    press('z', { ctrlKey: true });
+    await see(() => expect(button('J1 to U1').textContent).toContain('In KiCad'));
+  });
+
   it('marks a routed pair to be deleted, and its pads can be drawn again', async () => {
     const { page, button, click, press, last } = open({ routed: ROUTED });
     await see(() => expect(button('J1 to U1')).toBeTruthy());
     button('J1 to U1').click();
     press('Delete');
     await see(() => expect(button('J1 to U1').textContent).toContain('Deleted'));
-    expect(page.querySelectorAll('.routed.gone').length).toBe(1);
+    expect(page.querySelectorAll('.routed').length).toBe(0);
     await see(() => expect(page.querySelectorAll('.target').length).toBe(4));
     button('Do not delete it').click();
     await see(() => expect(button('J1 to U1').textContent).toContain('In KiCad'));
@@ -255,7 +515,7 @@ describe('DifferentialPairs', () => {
     await see(() => expect(page.textContent).toContain('Its tracks branch, so it can be deleted here but not dragged.'));
     button('Delete this one').click();
     await see(() => expect(button('Apply to KiCad').disabled).toBe(false));
-    await see(() => expect(last('save')?.draft).toEqual({ traces: [], sizes: {}, gone: ['r1'] }));
+    await see(() => expect(last('save')?.draft).toEqual({ traces: [], sizes: {}, gone: ['r1'], splits: [] }));
     button('Apply to KiCad').click();
     await see(() => expect(last('draw')).toMatchObject({ traces: [], removed: ['r1'] }));
   });
@@ -275,7 +535,7 @@ describe('DifferentialPairs', () => {
     await see(() => expect(button('J5 to U13')?.textContent).toContain('Drawn'));
     expect(last('save')).toBeUndefined();
     button('J5 to U13').click();
-    await see(() => expect(page.querySelectorAll('.handle').length).toBe(1));
+    await see(() => expect(page.querySelectorAll('.trace > .trace').length).toBe(1));
     press('Delete');
     await see(() => expect(last('save')).toEqual({ draft: null }));
   });

@@ -21,6 +21,8 @@ PARALLEL = 0.02
 SHORTEST_MM = 0.02
 # How many tracks before a via the way can already graze it.
 NEAR = 3
+# Up to this length, N and P can go on their own because together would be a detour.
+SHORT_MM = 15
 # How far a ground via can be from those of the pair to be one of theirs.
 BESIDE_MM = 1
 
@@ -277,6 +279,8 @@ class _Tracks:
 
 
 def find_sections(snapshot: BoardSnapshot) -> list[Section]:
+    # KiCad does not promise an order, and the ids of the sections would change with it.
+    snapshot = replace(snapshot, **{of: sorted(getattr(snapshot, of), key=lambda item: item.id) for of in ("tracks", "vias")})
     grounds = STRtree([disc(via.position, via.diameter / 2) for via in snapshot.vias if "GND" in via.net.rsplit("/", 1)[-1].upper()])
     found = []
     for names in nets_of_pairs(snapshot):
@@ -410,7 +414,7 @@ def _route(sides: list[_Tracks], n: _Chain, p: _Chain) -> tuple[Route | None, st
         return None, OTHER_LAYERS
     legs = [_leg(*runs) for runs in zip(n.runs, p.runs)]
     ends = [dist(sides[0].point_of(n.start), sides[1].point_of(p.start)), dist(sides[0].end_of(n), sides[1].end_of(p))]
-    if all(leg.gap is None for leg in legs) and min(n.length, p.length) > 3 * max(*ends, 1):
+    if all(leg.gap is None for leg in legs) and min(n.length, p.length) > max(SHORT_MM, 3 * max(ends)):
         return None, NOT_TOGETHER
     vias = [[sides[net].net.vias[hub - sides[net].pads] for net, hub in enumerate(couple)] for couple in zip(n.vias, p.vias)]
     sizes = {(nm_to_mm(via.diameter), nm_to_mm(via.drill)) for couple in vias for via in couple}

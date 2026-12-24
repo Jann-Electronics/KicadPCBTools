@@ -3,7 +3,7 @@ from dataclasses import asdict
 from kipy.util.board_layer import canonical_name
 
 from host.errors import UserError
-from host.tool import Tool, command, poll
+from host.tool import Tool, command, local, poll
 from pcb.scene import draw_board
 
 from .connection import Pair
@@ -39,8 +39,10 @@ class DifferentialPairsTool(Tool):
         answer = {"board": None, "pair": None, "ways": [], "hint": "", "problem": "", "at": None, "through": [], "picked": None, "section": ""}
         if is_new:
             routed = {item for section in self.manager.sections for item in section.items}
+            others = without(snapshot, routed)
             answer["board"] = {
-                "drawing": draw_board(without(snapshot, routed)), "zones": bool(snapshot.zones), "ground": ground_of(snapshot),
+                "drawing": draw_board(others),
+                "zones": bool(snapshot.zones), "ground": ground_of(snapshot),
                 "layers": [{"id": layer, "name": canonical_name(layer)} for layer in snapshot.copper_layers],
                 "pairs": self.pairs(removed), "sections": [asdict(section) for section in self.manager.sections],
             }
@@ -57,17 +59,17 @@ class DifferentialPairsTool(Tool):
             return {**answer, "hint": str(e)}
         return {**answer, **_describe(plan)}
 
-    @command
+    @local
     def pairs(self, removed: list[str]) -> list[dict]:
         """The pairs as they are left without those sections."""
         return [_pair(pair, rules) for pair, rules in self.manager.pairs_without(removed)]
 
-    @command
+    @local
     def check(self, traces: list[dict], removed: list[str]) -> list[dict]:
         """For each trace: the option of each leg to use, what it is too close to, and where its ground vias go."""
         return [asdict(one) for one in self.manager.check([Trace.read(trace) for trace in traces], removed)]
 
-    @command
+    @local
     def openings(self, asks: list[dict], removed: list[str]) -> list[list]:
         """For each ask: whether each way out of the pads is free, or each turn of each couple of vias."""
         return self.manager.openings(asks, removed)

@@ -50,6 +50,8 @@ describe('Warnings', () => {
 
   it('gathers what each tool finds, and hides what is ignored until it changes', async () => {
     await reviewed();
+    // Each tool is loaded on its own, and the last one can take a bit more.
+    await vi.waitFor(() => expect(texts().length).toBe(3), 3000);
     expect(texts()).toEqual([
       'route-shielding: 4 of 10 vias no longer keep their gap to the track. Edit the group to place them again.',
       'label-editor: 2 drawings overlap.',

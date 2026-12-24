@@ -1,6 +1,7 @@
 """The pairs that are already routed, on hand-made boards."""
 import unittest
 from dataclasses import replace
+from random import Random
 
 from pcb.custom_rules import CustomRules
 from pcb.geometry import mm_to_nm
@@ -67,6 +68,20 @@ class Sections(unittest.TestCase):
         tracks += line("c", "D_N", (6.4, -1), (6.05, -0.75))
         self.assertEqual([one.reason for one in sections(tracks, vias)], [""])
 
+    def test_a_pad_can_have_another_partner_in_each_section(self):
+        # Like USB-C: N and P are twice on the connector, joined there, and only one of each goes on.
+        rows = [("n1", "D_N", -0.75), ("p1", "D_P", -0.25), ("n2", "D_N", 0.25), ("p2", "D_P", 0.75)]
+        pads = [pad(uid, net, 0, y, "J", 0.1) for uid, net, y in rows] + [pad("n3", "D_N", 10, -1, "D", 0.1), pad("p3", "D_P", 10, 1, "D", 0.1)]
+        tracks = [*line("a", "D_N", (0, 0.25), (-1, 0.25), (-1, -0.75), (0, -0.75)), *line("b", "D_P", (0, -0.25), (1, -0.25), (1, 0.75), (0, 0.75)),
+                  *line("c", "D_N", (0, -0.75), (0, -2), (10, -2), (10, -1)), *line("d", "D_P", (0, 0.75), (0, 2), (10, 2), (10, 1))]
+        copper = board(pads, tracks=tracks)
+        found = find_sections(copper)
+        ends = {end for one in found for end in one.ends}
+        self.assertLess(len({key for end in ends for key in end.split(",")}), 2 * len(ends))
+        pair, = find_pairs(copper, couples_of(found))
+        self.assertLessEqual(ends, {f"{place.n.key},{place.p.key}" for place in pair.places})
+        self.assertEqual(pair.missing, [])
+
     def test_what_goes_through_a_pad_is_two_sections(self):
         middle = [pad("n3", "D_N", 10, -0.2, "D", 0.15), pad("p3", "D_P", 10, 0.2, "D", 0.15)]
         tracks = [*line("a", "D_N", (0, -2.5), (2, -0.2), (10, -0.2), (18, -0.2), (20, -0.5)), *line("b", "D_P", (0, 2.5), (2, 0.2), (10, 0.2), (18, 0.2), (20, 0.5))]
@@ -117,6 +132,21 @@ class Sections(unittest.TestCase):
         self.assertEqual(one.id, sections([*P, *N])[0].id)
         moved = [replace(N[0], width=N[0].width + 1), *N[1:], *P]
         self.assertNotEqual(one.id, sections(moved)[0].id)
+
+    def test_its_id_is_the_same_in_any_order(self):
+        middle = [pad("n3", "D_N", 10, -1, "D", 0.3), pad("p3", "D_P", 10, 1, "D", 0.3)]
+        shared = [*line("a", "D_N", (0, -2.5), (2, -1.2), (10, -1.2), (10, -1), (10.1, -1), (18, -1), (20, -0.5)), *line("b", "D_P", (0, 2.5), (2, 1), (10, 1), (18, 1), (20, 0.5))]
+        with_vias = [*line("a", "D_N", (0, -2.5), (2, -0.2), (6, -0.4)), *line("b", "D_P", (0, 2.5), (2, 0.2), (6, 0.4)),
+                     *line("c", "D_N", (6, -0.4), (12, -0.4), (20, -0.5), layer=B), *line("d", "D_P", (6, 0.4), (12, 0.4), (20, 0.5), layer=B)]
+        vias = [via(f"{net}{x}", net, x, y) for x in (6, 20) for net, y in (("D_N", -0.4), ("D_P", 0.4))]
+        for name, tracks, vias, pads in (("simple", [*N, *P], [], None), ("half way", [*N[:3], *P[:3]], [], None),
+                                         ("shared", shared, [], [*board().pads, *middle]), ("vias", with_vias, vias, None)):
+            with self.subTest(name):
+                first = {(one.id, *one.ends) for one in sections(tracks, vias, pads)}
+                for seed in range(20):
+                    order = Random(seed)
+                    found = sections(order.sample(tracks, len(tracks)), order.sample(vias, len(vias)), pads)
+                    self.assertEqual({(one.id, *one.ends) for one in found}, first)
 
     def test_without_it_the_pads_can_be_joined_again(self):
         whole = board(tracks=[*N, *P])

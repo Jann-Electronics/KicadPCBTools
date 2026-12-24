@@ -6,12 +6,14 @@ fan opens it towards both pads. Every result is measured again before it is give
 import heapq
 import math
 from dataclasses import dataclass, field
+from itertools import product
 from typing import Callable, Sequence
 
 import numpy as np
 import shapely
 from shapely.geometry import LineString
 
+from .lines import angles_to, bent_paths, joined_path, parallel_path
 from .surroundings import OFF_THE_EDGE_MM, TOLERANCE_MM, Surroundings
 
 # The eight directions of a track. Y grows downwards, so the left of a heading (x, y) is (y, -x).
@@ -60,6 +62,7 @@ class End:
 class Way:
     paths: tuple[np.ndarray, np.ndarray]  # Of N and of P, from the first end to the second.
     coupled: float  # Length that both tracks go side by side.
+    cost: float = 0.0  # In the search.
 
     @property
     def lengths(self) -> tuple[float, float]:
@@ -150,7 +153,7 @@ class Router:
             found.stuck, found.at = "between", at
             return found
         ways = [way for way in (straight, *ways) if way]
-        beside = min(ways[:2] if straight else ways[:1], key=_cost)
+        beside = min(ways[:2] if straight else ways[:1], key=cost_of)
         even = min(ways, key=lambda way: way.difference + 0.1 * sum(way.lengths))
         if direct and not straight and sum(beside.lengths) > (DETOUR if beside.coupled >= 1 else SHORT_DETOUR) * sum(direct.lengths):
             return found  # The ends are so close that going together is only a detour.
@@ -251,17 +254,17 @@ class Router:
         """The paths of one track from its end to each tip, in both shapes: length (infinite if not valid), line, path and what is added for its looks."""
         start = np.broadcast_to(np.array(end.point), tips.shape)
         options = []
-        for paths in _bent_paths(start, tips):
+        for paths in bent_paths(start, tips):
             a, b = paths[:, 1] - paths[:, 0], paths[:, 2] - paths[:, 1]
             has_a, has_b = (np.linalg.norm(part, axis=1) > 1e-6 for part in (a, b))
             last = np.where(has_b[:, None], b, a)
-            valid = (_angles(last, leave) <= 46) & wanted
+            valid = (angles_to(last, leave) <= 46) & wanted
             # A tiny piece between two bends is a square corner.
-            valid &= ~(has_a & has_b & (np.linalg.norm(b, axis=1) < SQUARE * self.width) & (_angles(a, leave) > 46))
+            valid &= ~(has_a & has_b & (np.linalg.norm(b, axis=1) < SQUARE * self.width) & (angles_to(a, leave) > 46))
             if end.heading is not None:
-                valid &= _angles(np.where(has_a[:, None], a, b), np.array(end.heading)) <= 91
+                valid &= angles_to(np.where(has_a[:, None], a, b), np.array(end.heading)) <= 91
                 # Without a piece of its own, it is the pair that must not turn back over the track.
-                valid &= has_a | has_b | (_angles(leave[None], np.array(end.heading))[0] <= 46)
+                valid &= has_a | has_b | (angles_to(leave[None], np.array(end.heading))[0] <= 46)
             at = np.nonzero(valid)[0]
             lines = shapely.linestrings(paths[at])
             fits = ~(shapely.dwithin(away, lines, self.width / 2 + self.around.clearance - SLACK)
@@ -324,6 +327,7 @@ class Router:
             if len(key) == 6:
                 way = self._build(key[:5], before, starts, goals)
                 if self.is_valid(way):
+                    way.cost = total
                     ways.append(way)
                     limit, states = min(limit, total * 1.15), min(states, len(done) + self.max_more)
                 else:
@@ -392,18 +396,20 @@ class Router:
             keys.append(before[keys[-1]])
         keys.reverse()
         start, goal = starts[keys[0][:4]], goals[last[:4]]
-        middle = _joined([self._at(*start[3]), *(self._at(*key[:2]) for key in keys), self._at(*goal[3])])
+        middle = joined_path([self._at(*start[3]), *(self._at(*key[:2]) for key in keys), self._at(*goal[3])])
         shift = self.pitch / 2 * (1 if last[3] == 0 else -1)
-        paths = tuple(_joined([*start[1 + net], *_beside(middle, shift * sign), *goal[1 + net][::-1]])
+        paths = tuple(joined_path([*start[1 + net], *parallel_path(middle, shift * sign), *goal[1 + net][::-1]])
                       for net, sign in ((0, 1), (1, -1)))
         return Way(paths, LineString(middle).length)
 
     def _direct(self, first, second) -> Way | None:
         """Each track on its own, with one straight and one diagonal piece."""
-        options = [[_joined(path[0]) for path in _bent_paths(np.array([a.point]), np.array([b.point]))
-                    if _follows(a, path[0]) and _follows(b, path[0][::-1])] for a, b in zip(first, second)]
-        ways = [Way((n, p), 0.0) for n in options[0] for p in options[1] if len(n) > 1 and len(p) > 1]
-        return min(filter(self.is_valid, ways), key=lambda way: sum(way.lengths), default=None)
+        return min(self._on_their_own(first, second), key=lambda way: sum(way.lengths), default=None)
+
+    def _on_their_own(self, first, second) -> list[Way]:
+        options = [[joined_path(path[0]) for path in bent_paths(np.array([a.point]), np.array([b.point]))
+                    if follows(a, path[0]) and follows(b, path[0][::-1])] for a, b in zip(first, second)]
+        return [way for way in (Way(couple, 0.0) for couple in product(*options)) if all(len(path) > 1 for path in way.paths) and self.is_valid(way)]
 
     def _straight(self, first, second) -> Way | None:
         """The pair in one lane, which opens at 45 degrees at both ends: the simplest one, when it fits."""
@@ -426,11 +432,11 @@ class Router:
                     beside = min(end for _, end in closed) - max(start for start, _ in closed)
                     if beside < STRAIGHT:
                         continue
-                    way = Way(tuple(_joined(path) for path in paths), float(beside))
-                    if all(_follows(couple[net], path) for net, path in enumerate(way.paths)
+                    way = Way(tuple(joined_path(path) for path in paths), float(beside))
+                    if all(follows(couple[net], path) for net, path in enumerate(way.paths)
                            for couple, path in ((first, path), (second, path[::-1]))):
                         found.append(way)
-        found.sort(key=_cost)
+        found.sort(key=cost_of)
         return next((way for way in found if self.is_valid(way)), None)
 
     def is_valid(self, way: Way) -> bool:
@@ -444,56 +450,15 @@ class Router:
         return not any(copper.dwithin(line, needed) for net, line in enumerate(lines) for copper in (self._others, self._own[1 - net]))
 
 
-def _cost(way: Way) -> float:
+def cost_of(way: Way) -> float:
     n, p = way.lengths
     bends = sum(len(path) - 2 for path in way.paths) / 2
     return APART * ((n + p) / 2 - way.coupled) + way.coupled + UNEVEN * abs(n - p) + SEEN_BEND * bends
 
 
-def _follows(end: End, path: np.ndarray) -> bool:
+def follows(end: End, path: np.ndarray) -> bool:
     if end.heading is None:
         return True
     steps = np.diff(path, axis=0)
     step = next((s for s in steps if np.linalg.norm(s) > 1e-6), None)
-    return step is not None and _angles(step[None], np.array(end.heading))[0] <= 91
-
-
-def _bent_paths(start: np.ndarray, end: np.ndarray) -> list[np.ndarray]:
-    """Both ways to go from one to the other with a straight and a diagonal piece."""
-    way = end - start
-    short = abs(way).min(-1, keepdims=True)
-    diagonal = np.sign(way) * short
-    return [np.stack([start, start + diagonal, end], -2), np.stack([start, end - diagonal, end], -2)]
-
-
-def _angles(vectors: np.ndarray, other: np.ndarray) -> np.ndarray:
-    """In degrees; 0 for a vector without length."""
-    sizes = np.linalg.norm(vectors, axis=-1) * np.linalg.norm(other)
-    cosines = np.divide(vectors @ other, sizes, out=np.ones(len(vectors)), where=sizes > 1e-9)
-    return np.degrees(np.arccos(np.clip(cosines, -1, 1)))
-
-
-def _beside(points: np.ndarray, distance: float) -> np.ndarray:
-    """The parallel path, on the left if the distance is positive, with sharp corners."""
-    steps = np.diff(points, axis=0)
-    steps /= np.linalg.norm(steps, axis=1, keepdims=True)
-    normals = np.stack([steps[:, 1], -steps[:, 0]], -1)
-    corners = normals[:-1] + normals[1:]
-    corners *= 2 / (corners ** 2).sum(-1, keepdims=True)
-    return points + distance * np.vstack([normals[:1], corners, normals[-1:]])
-
-
-def _joined(points) -> np.ndarray:
-    """Without repeated points, or those in the middle of a straight piece."""
-    kept = [np.asarray(points[0], float)]
-    for point in points[1:]:
-        point = np.asarray(point, float)
-        if np.linalg.norm(point - kept[-1]) < 1e-6:
-            continue
-        if len(kept) > 1:
-            a, b = kept[-1] - kept[-2], point - kept[-1]
-            if abs(a[0] * b[1] - a[1] * b[0]) <= 1e-6 * np.linalg.norm(a) and a @ b > 0:
-                kept[-1] = point
-                continue
-        kept.append(point)
-    return np.array(kept)
+    return step is not None and angles_to(step[None], np.array(end.heading))[0] <= 91

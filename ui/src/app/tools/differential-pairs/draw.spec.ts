@@ -1,5 +1,6 @@
 import { distance, distanceToSegment, Point } from '../../core/geometry';
-import { aligned, drawPair, Drawing, openingsOf, placeAt } from './draw';
+import { drawPair, Drawing, openingsOf, placeAt } from './draw';
+import { aligned } from './lines';
 import { Place } from './pairs';
 
 const PITCH = 0.4;

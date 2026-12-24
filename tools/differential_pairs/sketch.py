@@ -8,15 +8,20 @@ from shapely.geometry import LineString, Point
 from pcb.custom_rules import CustomRules
 from pcb.geometry import mm_to_nm, nm_to_mm
 from pcb.snapshot import BoardSnapshot, TrackData, ViaData
+from tools.impedance_profiles.pairs import complement
 
-from .router import End, _joined
-from .surroundings import TOLERANCE_MM, Surroundings, in_mm
-from .walker import Walker
+from .evening import shortened
+from .lines import joined_path
+from .router import End
+from .surroundings import TOLERANCE_MM, Surroundings, in_mm, net_clearance, pair_clearance
+from .walker import WORTH, Walker
 
 # Where a ground via is tried, beside each via of the pair: straight out first.
 TURNS = tuple(turn * pi / 12 for turn in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6))
 STRETCHES = (1, 1.25, 1.5, 2)
 MANY = 20_000
+# The widest jog that is taken away after a search, in pitches.
+JOG = 1.1
 
 
 @dataclass
@@ -116,13 +121,18 @@ class Sketch:
         ways = [[None] * len(trace.legs) for trace in traces]
         apart, far = [False] * len(traces), [False] * len(traces)
         copper = [_copper_of(trace, chosen) for trace, chosen in zip(traces, picks)]
+
+        def go_around(i: int, at: int, is_alone: bool, **how) -> list | None:
+            way, is_apart = traces[i].legs[at].around and self._go_around(traces, i, at, copper, is_alone, **how) or (None, False)
+            apart[i] |= is_apart
+            return way
+
         for i, trace in enumerate(traces):
             for at, leg in enumerate(trace.legs):
                 if not leg.options and not (leg.around and (leg.around["second"] or leg.around["stops"])):
                     continue
                 # What is already placed only moves to make room, and if another one has no way without that.
-                ways[i][at], is_apart = leg.around and self._go_around(traces, i, at, copper, False) or (None, False)
-                apart[i] |= is_apart
+                ways[i][at] = go_around(i, at, False)
                 if ways[i][at]:
                     copper[i].wires[at] = _wires(trace, leg, ways[i][at])
                     continue
@@ -132,14 +142,13 @@ class Sketch:
                         and not self._with_others(_wires(trace, leg, leg.options[option]), [], i, at, copper))
                 picks[i][at] = next(free, -1)
                 if picks[i][at] < 0:
-                    ways[i][at], is_apart = leg.around and self._go_around(traces, i, at, copper, True) or (None, False)
-                    apart[i] |= is_apart
+                    ways[i][at] = go_around(i, at, True)
                     picks[i][at] = 0
                     if leg.around and not ways[i][at]:
                         if self._make_room(traces, i, at, copper, ways, apart):
                             continue
                         if leg.around.get("is_short") and trace.is_joined and at == len(trace.legs) - 1:
-                            ways[i][at], _ = self._go_around(traces, i, at, copper, False, is_near=True) or (None, False)
+                            ways[i][at] = go_around(i, at, False, is_near=True)
                             far[i] = bool(ways[i][at])
                 if ways[i][at] or leg.options:
                     copper[i].wires[at] = _wires(trace, leg, ways[i][at] or leg.options[picks[i][at]])
@@ -180,15 +189,7 @@ class Sketch:
         key = leg.layer, trace.nets, leg.width, gap
         if key not in self._walkers:
             self._walkers[key] = Walker(around, leg.width, gap)
-        others, own = [], ([], [])
-        for index, one in enumerate(copper):
-            wires = [wire for leg_at, wires in enumerate(one.wires) for wire in wires if (index, leg_at) != (i, at) and wire.layer == leg.layer]
-            shapes = [(wire.net, wire.line, wire.width / 2) for wire in wires] + [(hole.net, Point(hole.at), hole.diameter / 2) for hole in one.holes]
-            for net, line, radius in shapes:
-                shape = line.buffer(radius + max(0, self._clearance(net) - around.clearance))
-                (own[trace.nets.index(net)] if net in trace.nets else others).append(shape)
-        for net, line in enumerate(head or ()):
-            own[net].append(LineString(line).buffer(leg.width / 2))
+        others, own = self._drawn_beside(trace.nets, leg.layer, (i, at), copper, around.clearance)
         # The ones that are still to be drawn follow this one, and not the other way around.
         settled = [wire for index, one in enumerate(copper) if index < i or (index > i and not any(other.around for other in traces[index].legs))
                    for wires in one.wires for wire in wires if wire.layer == leg.layer]
@@ -200,24 +201,59 @@ class Sketch:
 
         first, second = (end and tuple(end_of(end, net, point) for net, point in zip(trace.nets, end["points"]))
                          for end in (asked["first"], asked["second"]))
-        stops = asked["stops"]
-        if head:
-            back = [_heading(line[-1], line[-2]) for line in head]
-            first = tuple(End(tuple(line[-1]), (-x, -y), None, ((x, y),)) for line, (x, y) in zip(head, back))
-            stops = asked["rest"]
         # To make room, nobody goes the long way around either.
         is_short = is_whole or bool(asked.get("is_short"))
-        if is_near:
-            second, stops = None, [*stops, [sum(axis) / 2 for axis in zip(*asked["second"]["points"])]]
         walker = self._walkers[key]
         if is_apart:
             paths = second and walker.apart(first, second, others, own, is_short)
-        else:
-            way = walker.find(first, second, stops, others, own, asked["style"], is_short)
+            return (_rounded(paths), True) if paths else None
+        stops = asked["rest"] if head else asked["stops"]
+        if is_near:
+            second, stops = None, [*stops, [sum(axis) / 2 for axis in zip(*asked["second"]["points"])]]
+
+        def through(head: list | None) -> list | None:
+            """With what is already placed first."""
+            start, near = first, own
+            if head:
+                start = tuple(End(tuple(line[-1]), (-x, -y), None, ((x, y),)) for line, (x, y) in ((line, _heading(line[-1], line[-2])) for line in head))
+                near = tuple([*shapes, LineString(line).buffer(leg.width / 2)] for shapes, line in zip(own, head))
+            way = walker.find(start, second, stops, others, near, asked["style"], is_short, asked.get("before"))
             paths = way and way.paths
+            if paths and not stops:
+                # Without corners of the user, the jog that the search makes to arrive straight can go.
+                paths = walker.even(paths, JOG)
             if head and (paths is not None or not second):
-                paths = [_joined([*line, *path]) for line, path in zip(head, paths or ([], []))]
-        return ([path.round(6).tolist() for path in paths], is_apart) if paths else None
+                paths = [joined_path([*line, *path]) for line, path in zip(head, paths or ([], []))]
+            paths = paths and walker.even(paths)
+            if paths and not stops and second and asked["second"]["is_pad"]:
+                # With what was placed: the step can be right after it.
+                paths = walker.arrived(paths)
+            return paths
+
+        paths = through(head)
+        if head and second and not stops:
+            # Its last piece may end where the pair cannot open to those pads anymore: then it turns before.
+            ways = [way for way in map(through, shortened(*head, walker.pitch)) if way]
+            costs = [walker.looks(way, asked["stops"]) for way in ways]
+            if ways and (not paths or min(costs) < walker.looks(paths, asked["stops"]) - WORTH):
+                paths = ways[costs.index(min(costs))]
+        elif paths and second and not (stops or is_near):
+            # The corners of the user are for the pair. Without them, it may not be worth going together.
+            separate = walker.separate(first, second, others, own, paths, asked["style"])
+            paths, is_apart = separate or paths, bool(separate)
+        return (_rounded(paths), is_apart) if paths else None
+
+    def _drawn_beside(self, nets: tuple[str, str], layer: int, but: tuple[int, int], copper: list[_Copper], clearance: float) -> tuple[list, tuple[list, list]]:
+        """What is drawn on a layer, without that leg: of other nets, grown by what they ask for beyond that clearance, and of each net of the pair."""
+        others, own = [], ([], [])
+        for index, one in enumerate(copper):
+            wires = [wire for leg_at, wires in enumerate(one.wires) for wire in wires if (index, leg_at) != but and wire.layer == layer]
+            shapes = [(wire.net, wire.line, wire.width / 2) for wire in wires] + [(hole.net, Point(hole.at), hole.diameter / 2) for hole in one.holes]
+            for net, line, radius in shapes:
+                beyond = 0 if net in nets else self._clearance(net, *nets) - clearance
+                shape = line.buffer(radius + beyond)
+                (own[nets.index(net)] if net in nets else others).append(shape)
+        return others, own
 
     def _half_of(self, net: str, point) -> tuple[float, float] | None:
         """Half of the size of the pad there."""
@@ -275,7 +311,8 @@ class Sketch:
         return self._around[key]
 
     def _clearance(self, *nets: str) -> float:
-        return nm_to_mm(max(self.snapshot.rules.min_clearance, *(self.snapshot.net_clearance.get(net, 0) for net in nets)))
+        is_pair = len(nets) == 2 and nets[0] and complement(nets[0]) == nets[1]
+        return nm_to_mm(pair_clearance(self.snapshot, nets) if is_pair else net_clearance(self.snapshot, *nets))
 
     def _on_board(self, trace: Trace, leg: Leg, paths: list) -> dict:
         key = trace.nets, leg.layer, leg.width, tuple(tuple(map(tuple, path)) for path in paths)
@@ -391,6 +428,10 @@ def _nm(at) -> tuple[int, int]:
 def _heading(a, b) -> tuple[float, float]:
     size = dist(a, b)
     return round((b[0] - a[0]) / size, 4), round((b[1] - a[1]) / size, 4)
+
+
+def _rounded(paths) -> list:
+    return [path.round(6).tolist() for path in paths]
 
 
 def _wires(trace: Trace, leg: Leg, paths: list) -> list[_Wire]:

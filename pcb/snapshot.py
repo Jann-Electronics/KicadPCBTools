@@ -86,6 +86,7 @@ class BoardSnapshot:
     rules: DesignRules
     net_names: list[str] = field(default_factory=list)
     net_clearance: dict[str, int] = field(default_factory=dict)  # Net class clearance per net.
+    pair_gap: dict[str, int] = field(default_factory=dict)  # Net class gap for differential pairs, per net.
     zones: list[ZoneData] = field(default_factory=list)  # Copper pours only, no rule areas.
     pads: list[PadData] = field(default_factory=list)
     tracks: list[TrackData] = field(default_factory=list)

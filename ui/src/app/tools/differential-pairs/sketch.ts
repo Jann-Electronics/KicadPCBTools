@@ -2,10 +2,15 @@ import { computed, signal } from '@angular/core';
 
 import { distance, Point } from '../../core/geometry';
 import { History } from '../../core/history';
-import { aligned, openingsOf, placeAt } from './draw';
-import { BoardPair, Ends, Link, linksOf, middleOf, nameOf, Place } from './pairs';
-import { BoardSection, Taken, TAKEN, takenOf } from './sections';
-import { STYLES, cornersOf, couplesOf, layerOf, Measures, measuresOf, orderIn, Shape, sourceOf, shapeOf, Sizes, Stop, tipOf, Trace, turnOf, withoutStop } from './trace';
+import { gripOf, isAsItWas, moved } from './drag';
+import { openingsOf, placeAt } from './draw';
+import { Carried, Drawn, formsOf, Frame, isPlaced, keyOf, Measured, pathsOf, placed, Target, targetOf } from './frame';
+import { cutAt, cutsOn, Grip, heldBy, Moved, Obstacle, obstaclesOf } from './grip';
+import { aligned } from './lines';
+import { BoardPair, Ends, Link, linksOf, middleOf, nameOf, orderOf } from './pairs';
+import { BoardSection, isRough, Taken, TAKEN, takenOf } from './sections';
+import { apartOf, besideOf, Exit, exitAt, exitMoved, exitsMoved, heldAlone, heldWith, isFacing, movedAlone, Single, singleAt, togetherAt } from './separate';
+import { STYLES, cornersOf, couplesOf, layerOf, Leg, Measures, measuresOf, orderIn, Shape, shapeOf, Sizes, sourceOf, Stop, tipOf, Trace, turnOf, withoutStop } from './trace';
 
 /** What undo goes through. */
 export interface State {
@@ -16,62 +21,22 @@ export interface State {
   sizes: Record<string, Sizes>;
   /** The routed pairs to delete. */
   gone: string[];
+  /** Where a straight piece was split in two, to move each half on its own. They only count while the pair goes there. */
+  splits: Split[];
 }
 
-/** Where a trace can start or end. */
-export interface Target extends Ends {
-  key: string;
-  label: string;
-  layers: number[];
-  pair: BoardPair;
-}
-
-/** What the plugin measured: the option of each leg, and what it is too close to. */
-export interface Measured {
-  picks: number[];
-  /** The paths of each leg that goes around something. */
-  ways: ([Point[], Point[]] | null)[];
-  /** Whether N and P go on their own somewhere. */
-  is_apart?: boolean;
-  /** Whether it only gets closer to its last pads: there is no way without a detour. */
-  is_far?: boolean;
-  clashes: { what: string; parts: Point[][]; spots: Point[] }[];
-  grounds: Point[];
-  without_ground: number;
-}
-
-/** What the pointer adds to the one being drawn. */
-interface Carried {
+export interface Split {
+  /** The nets of the pair. */
+  nets: string;
+  layer: number;
   at: Point;
-  over: string | null;
-  viaTo: number | null;
 }
 
-/** A trace as it was measured. It is the only thing that is drawn, and what a click places. */
-interface Frame {
-  /** The trace in the state it comes from, and with the pointer. */
-  from: Trace;
-  trace: Trace;
-  carried: Carried | null;
-  shape: Shape;
-  paths: ([Point[], Point[]] | null)[];
-  measured: Measured;
-}
-
-export interface Drawn {
-  trace: Trace;
-  pair: BoardPair;
-  measures: Measures;
-  /** What is on screen: the last thing measured, or what is already placed. */
-  shape: Shape;
-  /** Of N and P in each leg; null while there is nothing to draw. */
-  paths: ([Point[], Point[]] | null)[];
-  /** What it is now, to be measured. */
-  asked: Shape;
-  /** Null until it is measured as it is now. */
-  measured: Measured | null;
-  /** The last thing measured, maybe before its last change. */
-  seen: Measured | null;
+/** What can be done at a point of a pair: split it there, or why not, and the split that is there. */
+export interface Splitting {
+  split: Split | null;
+  why: string;
+  near: Split | null;
 }
 
 /** What the plugin has to look for on the board: which openings of some pads are free, or which turns of the vias of a trace. */
@@ -94,9 +59,46 @@ export interface Asked extends Drawn {
   carried: Carried | null;
 }
 
+/** A piece of a leg that is being moved. */
+export interface Held {
+  id: number;
+  /** Of both tracks, or null if N and P go on their own there. */
+  grip: Grip | null;
+  /** Of one of them. */
+  single: Single;
+  /** If it is of the way out of the pads, and whether only that track moves. */
+  exit: Exit | null;
+  isSingle: boolean;
+  obstacles: Obstacle[];
+  isLoose: boolean;
+  /** The trace as it was, with its vias where they are. */
+  trace: Trace;
+  leg: Leg;
+  /** The corners it changes: the first one, and how many. */
+  first: number;
+  count: number;
+  /** How many there were when it was taken. */
+  before: number;
+  isMoved: boolean;
+  /** The ways out of the pads on screen, once it moved. */
+  ways?: Moved['ways'];
+  /** The splits that were on that leg. */
+  splits: Split[];
+}
+
+/** Whether N and P go on their own there, and how to change it or why it cannot be. */
+export interface Parting {
+  isApart: boolean;
+  change: (() => void) | null;
+  why: string;
+}
+
 export type Status = '' | 'half' | 'done';
 
-const EMPTY: State = { traces: [], drawing: null, sizes: {}, gone: [] };
+const EMPTY: State = { traces: [], drawing: null, sizes: {}, gone: [], splits: [] };
+/** Between ends farther apart than this, N and P always go together. */
+const APART_MM = 15;
+const SAME_MM = 1e-3;
 /** The end of a trace that is left half way. */
 const TIP = '~';
 const MANY_AHEAD = 4;
@@ -106,6 +108,8 @@ export class Sketch {
   readonly pairs = signal<BoardPair[]>([]);
   /** Front to back. */
   readonly layers = signal<number[]>([]);
+  /** The pads and vias of the board in a layer. */
+  copperOf: (layer: number) => Obstacle[] = () => [];
   readonly history = new History<State>(EMPTY);
   readonly state = this.history.state;
   readonly selectedId = signal<number | null>(null);
@@ -442,7 +446,8 @@ export class Sketch {
     const { traces, drawing } = this.state();
     if (drawing === null) return this.select(null);
     this.release();
-    this.change(traces.filter(({ id }) => id !== drawing), null);
+    const last = traces.find(({ id }) => id === drawing)?.stops.at(-1);
+    this.change(tracesWithout(traces, drawing, last && { points: [last.at, last.at], heading: null }), null);
   }
 
   /** The last step of what is drawn, or of what is selected. */
@@ -519,6 +524,172 @@ export class Sketch {
     return index;
   }
 
+  /** What a drag from there would move, in N and P. With 'isSingle', only one of them out of the pads. */
+  pieceAt(drawn: Drawn, leg: number, at: Point, isSingle = false): Moved['held'] | null {
+    const { trace, paths, measures, shape } = drawn;
+    const [path, { layer, source }] = [paths[leg], shape.legs[leg]];
+    if (trace.fixed || !path || this.isRedrawn(drawn, leg, source)) return null;
+    const pitch = measures.width(layer) + measures.gap(layer);
+    const exit = isAlone(trace, shape) ? null : exitAt(path, pitch, at, isLooseLeg(trace, shape, leg));
+    if (exit && isSingle) return heldAlone(exit);
+    const beside = exit && !isFacing(exit) ? besideOf(exit) : null;
+    if (exit) return beside?.middle === exit.pair.middle ? heldBy(beside) : heldWith(exit);
+    const grip = isAlone(trace, shape) ? null : gripOf(path, pitch, at, false, this.splitsIn(drawn, leg).map((split) => split.at));
+    if (grip) return heldBy(grip);
+    return trace.end ? heldAlone(singleAt(path, 0, at)) : null;
+  }
+
+  /** The ones on a leg, as it is on screen. */
+  private splitsIn(drawn: Drawn, leg: number): Split[] {
+    return this.placedSplits(drawn, leg).map(({ split }) => split);
+  }
+
+  private placedSplits({ trace, pair, paths, shape, measures }: Drawn, leg: number): { split: Split; at: Point; heading: Point }[] {
+    const [path, { layer }, nets] = [paths[leg], shape.legs[leg], pair.nets.join()];
+    const own = this.state().splits.filter((split) => split.nets === nets && split.layer === layer);
+    if (!own.length || !path || trace.fixed) return [];
+    return cutsOn(path, measures.width(layer) + measures.gap(layer), own.map(({ at }) => at))
+      .map(({ cut, at, heading }) => ({ split: own.find((split) => split.at === cut)!, at, heading }));
+  }
+
+  /** A line across both tracks at each split of a pair. */
+  splitLines(drawn: Drawn): [Point, Point][] {
+    return drawn.shape.legs.flatMap(({ layer }, leg) => {
+      const far = drawn.measures.width(layer) * 1.25 + drawn.measures.gap(layer) / 2;
+      return this.placedSplits(drawn, leg).map(({ at: [x, y], heading: [dx, dy] }): [Point, Point] => [[x - dy * far, y + dx * far], [x + dy * far, y - dx * far]]);
+    });
+  }
+
+  splittingAt(drawn: Drawn, leg: number, at: Point, reach: number): Splitting {
+    const { trace, pair, paths, shape, measures } = drawn;
+    const [path, { layer, source }] = [paths[leg], shape.legs[leg]];
+    if (trace.fixed) return { split: null, why: 'Suggested route', near: null };
+    if (isAlone(trace, shape)) return { split: null, why: 'Not side by side', near: null };
+    if (!path || this.isRedrawn(drawn, leg, source)) return { split: null, why: 'Move it once first', near: null };
+    const pitch = measures.width(layer) + measures.gap(layer);
+    const own = this.splitsIn(drawn, leg);
+    const near = own.filter((split) => distance(split.at, at) < Math.max(reach, pitch)).sort((a, b) => distance(a.at, at) - distance(b.at, at))[0] ?? null;
+    const isLoose = isLooseLeg(trace, shape, leg);
+    const found = cutAt(path, pitch, at, isLoose, own.map((split) => split.at));
+    return typeof found === 'string' ? { split: null, why: found, near } : { split: { nets: pair.nets.join(), layer, at: found }, why: '', near };
+  }
+
+  addSplit(split: Split): void {
+    const state = this.state();
+    this.history.change({ ...state, splits: [...state.splits, split] });
+  }
+
+  removeSplit(split: Split): void {
+    const state = this.state();
+    this.history.change({ ...state, splits: state.splits.filter((one) => one !== split) });
+  }
+
+  /** The splits without those of a pair that goes away. */
+  private splitsWithout(drawn: Drawn | null | undefined): Split[] {
+    const own = drawn ? drawn.shape.legs.flatMap((_, leg) => this.splitsIn(drawn, leg)) : [];
+    return this.state().splits.filter((split) => !own.includes(split));
+  }
+
+  /** Holds the straight piece there. Null if there is none: N and P do not go side by side in what is left half way. */
+  grab(drawn: Drawn, leg: number, at: Point, isSingle = false): Held | null {
+    const { pair, shape, paths } = drawn;
+    const own = this.traceOf(drawn.trace.id);
+    const start = own && this.places().get(own.start);
+    if (!own || !start || own.fixed) return null;
+    let via = 0;
+    const trace: Trace = {
+      ...own,
+      stops: own.stops.map((stop) => (stop.layer === undefined ? stop : { ...stop, across: turnOf(shape.vias[via++]) })),
+    };
+    const measures = measuresOf(pair.rules, trace.base, this.state().sizes[pair.nets.join()]);
+    const end = trace.end === null ? null : this.endOf(trace.end, new Map(this.drawn().map((one) => [one.trace.id, one])));
+    const asked = shapeOf({ ...trace, kept: undefined }, start, end, measures, pair.rules).legs[leg];
+    const { layer } = asked;
+    const isRedrawn = this.isRedrawn(drawn, leg, asked.source);
+    const path = isRedrawn ? asked.options.at(0)?.paths : paths[leg];
+    const isLoose = !end && isLooseLeg({ end: null }, shape, leg);
+    const pitch = isRedrawn ? measures.width(layer) + measures.gap(layer) : drawn.measures.width(layer) + drawn.measures.gap(layer);
+    const splits = isRedrawn ? [] : this.splitsIn(drawn, leg);
+    const exit = path && !isAlone(trace, shape) ? exitAt(path, pitch, at, isLoose) : null;
+    const beside = exit && !isSingle && !isFacing(exit) ? besideOf(exit) : null;
+    const grip = exit?.pair ?? ((path && !isAlone(trace, shape) && gripOf(path, pitch, at, isLoose, splits.map((split) => split.at))) || null);
+    if (!path || (!grip && isLoose)) return null;
+    const corners = cornersOf(trace, leg);
+    const [before, after] = [grip?.isBefore ? orderOf(path[0], corners, grip.middle[0]) : 0, grip?.isAfter ? orderOf(path[0], corners, grip.middle.at(-1)!) : corners.length];
+    const vias = asked.source ? shape.vias.flatMap(({ points }) => points.map((point): Obstacle => ({ points: [point, point], keep: measures.via / 2 }))) : [];
+    const obstacles = obstaclesOf({ paths: path }, [...this.copperOf(layer), ...vias], measures.width(layer) / 2 + pair.rules.clearance);
+    const arranged = endsOf(path).map((end) => !!trace.arranged?.some((at) => isSame(at, end))) as [boolean, boolean];
+    return {
+      id: own.id, grip: grip && { ...(beside ?? grip), obstacles, arranged }, single: singleAt(path, pitch, at), exit: beside ? null : exit, isSingle, obstacles, isLoose, trace, leg: asked,
+      first: orderIn(trace, leg, before), count: after - before, before: after - before, isMoved: false, splits,
+    };
+  }
+
+  /** Moves it from one point to another, all in one step. Returns what is held now. */
+  drag(held: Held, from: Point, to: Point, reach: number): { held: Held; piece: Moved['held'] } | null {
+    const found = this.shift(held, from, to, reach);
+    return found && this.reshape(held, found, !held.grip);
+  }
+
+  private shift({ exit, grip, single, isSingle, obstacles, ways }: Held, from: Point, to: Point, reach: number): Moved | null {
+    if (exit) return isSingle ? exitMoved(exit, from, to, reach) : exitsMoved(exit, from, to, reach, obstacles);
+    return grip ? moved(grip, from, to, reach, ways) : movedAlone(single, from, to, reach);
+  }
+
+  /** Takes N and P away from each other in a leg, or puts them together if they were on their own. */
+  partingAt(drawn: Drawn, leg: number, at: Point): Parting {
+    const held = this.grab(drawn, leg, at);
+    if (!held) return { isApart: false, change: null, why: 'Not from here' };
+    const { grip, single, obstacles, isLoose, trace } = held;
+    const isApart = !grip;
+    const refused = (why: string): Parting => ({ isApart, change: null, why });
+    if (isLoose) return refused('Not at the pads yet');
+    if (!isApart && single.paths.some((path) => distance(path[0], path.at(-1)!) > APART_MM)) return refused('Too long');
+    const found = isApart ? togetherAt(single, obstacles) : apartOf(single.paths, single.pitch, obstacles);
+    if (!found) return refused('Does not fit');
+    const count = cornersOf(trace, leg).length;
+    return { isApart, change: () => void this.reshape({ ...held, exit: null, first: orderIn(trace, leg, 0), count, before: count }, found, !isApart), why: '' };
+  }
+
+  /** Leaves what is held like that. */
+  private reshape(held: Held, found: Moved, isAlone: boolean): { held: Held; piece: Moved['held'] } | null {
+    const own = held.isMoved ? this.traceOf(held.id) : held.trace;
+    if (!own) return null;
+    const stopsWith = (stops: readonly Stop[], count: number) => [...stops.slice(0, held.first), ...found.corners.map((at): Stop => ({ at })), ...stops.slice(held.first + count)];
+    const stops = stopsWith(own.stops, held.count);
+    // Without what was drawn from its loose end, which goes on from the piece.
+    const all = cornersOf({ ...held.trace, stops: stopsWith(held.trace.stops, held.before) }, this.legAt(own, held.first));
+    // The other legs stay as they were.
+    const isApart = isAlone || (!!held.trace.isApart && stops.some(({ layer }) => layer !== undefined));
+    const next: Trace = { ...own, stops, isApart, arranged: arrangedAfter(held, found), held: { ...held.trace.held, [sourceOf(held.leg, all, held.isLoose)]: found.paths } };
+    // A split that was used is a corner now. It comes back if the piece does.
+    const { splits: used, single: { pitch } } = held;
+    const left = cutsOn(found.paths, pitch, used.map((split) => split.at)).map(({ cut }) => cut);
+    const splits = this.state().splits.filter((split) => !used.includes(split)).concat(used.filter((split) => left.includes(split.at)));
+    if (held.isMoved) this.history.amend({ ...this.state(), traces: this.with(next), splits });
+    else {
+      this.edit(next);
+      if (used.length) this.history.amend({ ...this.state(), splits });
+    }
+    return { held: { ...held, id: held.isMoved ? held.id : this.lastEdited(own.id), count: found.corners.length, isMoved: true, ways: found.ways }, piece: found.held };
+  }
+
+  /** The leg of a stop, by its number. */
+  private legAt({ stops }: Trace, index: number): number {
+    return stops.slice(0, index).filter(({ layer }) => layer !== undefined).length;
+  }
+
+  /** A routed pair gets its number with its first change. */
+  private lastEdited(id: number): number {
+    return id === TAKEN ? this.selectedId()! : id;
+  }
+
+  /** Whether a leg is still as on the board, and has to be drawn again with straight tracks to change it. */
+  private isRedrawn({ trace, pair, paths }: Drawn, leg: number, source?: string): boolean {
+    const route = this.known().get(trace.replaces ?? '')?.route;
+    return !!route && isRough(route, pair) && (trace.id === TAKEN || (!!source && paths[leg] === trace.kept?.[source]));
+  }
+
   cornersOf(id: number, leg: number): Point[] {
     return cornersOf(this.traceOf(id)!, leg);
   }
@@ -572,7 +743,7 @@ export class Sketch {
     const left = traces.filter(({ id }) => !over.includes(id)).map((trace) => (over.some((id) => trace.end === `${TIP}${id}`) ? leftAt(trace, tips.get(trace.end!)) : trace));
     this.release();
     this.select(null);
-    this.history.change({ traces: left, drawing: drawing !== null && over.includes(drawing) ? null : drawing, sizes, gone: [] });
+    this.history.change({ traces: left, drawing: drawing !== null && over.includes(drawing) ? null : drawing, sizes, gone: [], splits: this.state().splits });
     return count;
   }
 
@@ -606,19 +777,20 @@ export class Sketch {
     if (id === TAKEN) return this.setGone(this.section()!.id, true);
     const { traces, drawing, sizes, gone } = this.state();
     const replaces = this.traceOf(id)?.replaces;
+    const splits = this.splitsWithout(this.drawn().find(({ trace }) => trace.id === id));
     // What ended at it is left half way there.
     const tip = this.tips().find(({ key }) => key === `${TIP}${id}`);
-    const left = traces.filter((trace) => trace.id !== id).map((trace) => (trace.end === `${TIP}${id}` ? leftAt(trace, tip) : trace));
+    const left = tracesWithout(traces, id, tip);
     if (drawing === id) this.release();
     this.select(null, replaces);
-    this.history.change({ traces: left, drawing: drawing === id ? null : drawing, sizes, gone: replaces && isGone ? [...gone, replaces] : gone });
+    this.history.change({ traces: left, drawing: drawing === id ? null : drawing, sizes, gone: replaces && isGone ? [...gone, replaces] : gone, splits });
   }
 
   /** The board stays as it is. */
   clear(): void {
     this.release();
     this.select(null);
-    this.history.change({ traces: [], drawing: null, sizes: this.state().sizes, gone: [] });
+    this.history.change({ traces: [], drawing: null, sizes: this.state().sizes, gone: [], splits: [] });
   }
 
   /** A suggested route, in place of what joined the same ends. */
@@ -698,7 +870,7 @@ export class Sketch {
   }
 
   private nextId(): number {
-    const id = Math.max(TAKEN, ...this.state().traces.map((trace) => trace.id)) + 1;
+    const id = Math.max(TAKEN, ...this.state().traces.flatMap(({ id, end }) => (end?.startsWith(TIP) ? [id, +end.slice(TIP.length)] : [id]))) + 1;
     // It may have been of a trace that was deleted.
     this.seen.update((seen) => new Map([...seen].filter(([known]) => known !== id)));
     this.turns.update((turns) => new Map([...turns].filter(([known]) => known !== id)));
@@ -743,9 +915,36 @@ export class Sketch {
   }
 }
 
+/** Of N in a leg. */
+const endsOf = ([n]: readonly [Point[], Point[]]) => [n[0], n[n.length - 1]];
+const isSame = (one: Point, other: Point) => distance(one, other) < SAME_MM;
+
+/** The ways out that the user arranged: the one that is held counts, and one that had to change does not anymore. */
+function arrangedAfter({ exit, trace: { arranged = [] } }: Held, { paths, ways }: Moved): Point[] {
+  const ends = endsOf(paths);
+  const left = arranged.filter((at) => !ways?.some((way, i) => way && !isAsItWas(way) && isSame(at, ends[i])));
+  const own = exit && ends[exit.isEnd ? 1 : 0];
+  return own && !left.some((at) => isSame(at, own)) ? [...left, own] : left;
+}
+
+/** Whether each track moves without the other one, even if they are side by side. With several legs, only some may be so. */
+function isAlone({ isApart, end }: Trace, { legs }: Shape): boolean {
+  return !!isApart && !!end && legs.length === 1;
+}
+
+/** Whether it is left half way there. If it ends in vias, those stay in their place. */
+function isLooseLeg({ end }: Pick<Trace, 'end'>, { legs, vias }: Shape, leg: number): boolean {
+  return end === null && leg === legs.length - 1 && !vias[leg];
+}
+
 /** If they end in vias, those lead to this layer. */
 function endingOn(stops: readonly Stop[], layer: number): Stop[] {
   return stops.map((stop, i) => (i === stops.length - 1 && stop.layer !== undefined ? { ...stop, layer } : stop));
+}
+
+/** What ended at it is left half way there. */
+function tracesWithout(traces: readonly Trace[], id: number, tip?: Ends): Trace[] {
+  return traces.filter((trace) => trace.id !== id).map((trace) => (trace.end === `${TIP}${id}` ? leftAt(trace, tip) : trace));
 }
 
 /** Half way, where what it ended at was. */
@@ -755,47 +954,4 @@ function leftAt(trace: Trace, tip?: Ends): Trace {
 
 function openingKey({ points, heading }: Ends, layer: number, { width, gap }: Measures): string {
   return JSON.stringify([points, heading, layer, width(layer), gap(layer)]);
-}
-
-function pathsOf({ legs }: Shape, { ways, picks }: Measured): Frame['paths'] {
-  // Without any way, what is already placed stays there.
-  return legs.map(({ options, around }, i) => ways[i] ?? (options[picks[i]] ?? options.at(0))?.paths ?? around?.head ?? null);
-}
-
-/** The trace with what was measured placed as it is. If it is left half way, its last corner goes to where the pair gets. */
-function placed({ trace: drawn, shape, paths, measured }: Frame): Trace {
-  if (drawn.fixed) return drawn;
-  // Without a way to those pads, it is one more corner on the way there.
-  const trace = measured.is_far ? { ...drawn, end: null, stops: [...drawn.stops, { at: middleOf(tipOf(shape, paths)!.points) }] } : drawn;
-  const isLoose = !trace.end && trace.stops.length > 0 && trace.stops.at(-1)!.layer === undefined && !!paths.at(-1);
-  const tip = isLoose ? middleOf(tipOf(shape, paths)!.points) : null;
-  let via = 0;
-  const stops = trace.stops.map((stop, i): Stop => {
-    if (stop.layer !== undefined) return { ...stop, across: turnOf(shape.vias[via++]) };
-    return tip && i === trace.stops.length - 1 && distance(tip, stop.at) > 1e-6 ? { at: tip } : stop;
-  });
-  const added = shape.legs.flatMap((leg, i) => {
-    if (!leg.source || !leg.around || !paths[i]) return [];
-    const isLast = tip && i === shape.legs.length - 1;
-    return [[isLast ? sourceOf(leg, [...(measured.is_far ? leg.around.stops : leg.around.stops.slice(0, -1)), tip]) : leg.source, paths[i]] as const];
-  });
-  const isApart = !!measured.is_apart || (!!trace.isApart && shape.legs.some(({ isHeld, around }) => isHeld || around?.head));
-  return { ...trace, stops, held: { ...trace.held, ...Object.fromEntries(added) }, isApart };
-}
-
-function isPlaced({ legs }: Shape, { ways }: Measured): boolean {
-  return legs.every(({ around, isHeld }, i) => !around || (isHeld && !ways[i]));
-}
-
-function formsOf({ shape, measured }: { shape: Shape; measured: Measured }): (string | undefined)[] {
-  return shape.legs.map(({ options }, i) => (measured.ways[i] ? undefined : options[measured.picks[i]]?.form));
-}
-
-export function keyOf(place: Place): string {
-  return place.keys.join();
-}
-
-function targetOf(place: Place, pair: BoardPair): Target {
-  const { points, heading, label, layers } = place;
-  return { points, heading, label, layers, pair, key: keyOf(place) };
 }

@@ -35,8 +35,13 @@ class AppTool(Tool):
         return self.host.settings["refill"]
 
     @command
+    def refill_notice(self) -> bool:
+        """Whether it is off in every tool because it was in one, and the user has not chosen since."""
+        return self.host.settings["refillNotice"]
+
+    @command
     def set_refill(self, mode: str) -> None:
-        self.host.settings.update(refill=mode)
+        self.host.settings.update(refill=mode, refillNotice=False)
 
     @poll
     def board(self) -> dict:

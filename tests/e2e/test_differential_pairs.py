@@ -158,6 +158,10 @@ class DifferentialPairs(KiCadTestCase):
         self.assertEqual(self.tool.draw(drawn(2), [], False, "all", go_on)["tracks"], 10)
         self.assertEqual(self.new_violations(violations), {})
         self.undo(2)
+        # Nobody saw this board in red yet.
+        with self.assertRaisesRegex(UserError, "too close"):
+            self.tool.draw(drawn(0.2), [], True, "all", go_on)
+        self.preview(ends=[])
         self.assertEqual(self.tool.draw(drawn(0.2), [], True, "all", go_on)["tracks"], 10)
         self.assertIn("hole_clearance", self.new_violations(violations))
         self.undo(2)

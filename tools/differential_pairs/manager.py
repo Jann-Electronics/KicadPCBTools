@@ -1,5 +1,6 @@
 """Reads the board and the selection, finds the ways of the pair and places the chosen one."""
 from dataclasses import dataclass, field
+from threading import RLock
 
 from kipy.board_types import Track, Via
 from kipy.geometry import Vector2
@@ -25,7 +26,7 @@ from .connection import Connection, Pair, connect, find_connection, find_pairs, 
 from .router import Router, Search
 from .sections import Section, couples_of, find_sections, without
 from .sketch import Measured, Sketch, Trace, with_sketch
-from .surroundings import Surroundings
+from .surroundings import Surroundings, net_clearance, pair_clearance
 
 TITLE = "Differential Pairs"
 CONSTRAINTS = ("hole_clearance",)
@@ -72,6 +73,7 @@ class PairRules:
     drill: float
     via_gap: float
     clearance: float
+    pair_clearance: float  # Between N and P.
     hole_to_hole: float
     least_width: float
     least_via: float
@@ -99,6 +101,28 @@ def _changes(snapshot: BoardSnapshot, items: list, gone: set[str]) -> list[tuple
             found.append(([item.layer], LineString([(item.start.x, item.start.y), (item.end.x, item.end.y)]).buffer(item.width / 2)))
     found += [(None, Point(via.position).buffer(via.diameter / 2)) for via in snapshot.vias if via.id in gone]
     return found + [([track.layer], LineString([p for p in (track.start, track.mid, track.end) if p]).buffer(track.width / 2)) for track in snapshot.tracks if track.id in gone]
+
+
+def _spots_of(measured: Measured) -> set[tuple]:
+    """Each place where it is too close to something."""
+    return {(clash.what, repr(at)) for clash in measured.clashes for at in (*clash.parts, *clash.spots)}
+
+
+def settings_of(rules: PairRules, nets: tuple[str, str], layers: list[int], values: Values) -> Settings:
+    width = values.width if values.width is not None else rules.width
+    gap = values.gap if values.gap is not None else rules.gap
+    settings = Settings(nets, rules.net_classes, width, gap, values.layer if values.layer in layers else layers[0], layers)
+    if width <= 0 or gap <= 0:
+        settings.problem = "The net class has no width or gap for differential pairs. Type them here."
+    elif width < rules.least_width - 1e-9:
+        settings.problem = f"The width must be at least {rules.least_width:g} mm, the minimum of the board."
+    elif gap < rules.pair_clearance - 1e-9:
+        settings.problem = f"The gap must be at least {rules.pair_clearance:g} mm, the clearance of the board."
+    return settings
+
+
+def _read(board) -> tuple[BoardSnapshot, CustomRules]:
+    return BoardReader(board).read(read_board_rules(board)), read_custom_rules(board, CONSTRAINTS)
 
 
 def read_selected(board) -> set[str]:
@@ -133,6 +157,8 @@ class PairManager:
         self._selected: set[str] = set()
         self.rules: list[PairRules] = []  # Of each pair.
         self._sketch: Sketch | None = None
+        # What is drawn is checked while the board is read, against the one from before.
+        self._lock = RLock()
 
     def read(self, reload: bool) -> tuple[BoardSnapshot, set[str], bool]:
         """The board, what is selected, and whether the board was read now."""
@@ -141,15 +167,22 @@ class PairManager:
         old, is_same, self._selected = self._snapshot, selected == self._selected, selected
         if old is not None and not reload and (is_same or selected <= {i.id for i in (*old.pads, *old.vias, *old.tracks)}):
             return old, selected, False
-        self._sketch = None
-        self._snapshot = None  # If the read fails, the next one must not use the old board.
-        snapshot = BoardReader(board).read(read_board_rules(board))
-        self._custom = read_custom_rules(board, CONSTRAINTS)
-        self.sections = find_sections(snapshot)
-        self.pairs = find_pairs(snapshot, couples_of(self.sections))
-        self.rules = self._read_rules(board, snapshot)
-        self._snapshot = snapshot
-        return self._snapshot, selected, True
+        try:
+            snapshot, custom = _read(board)
+            sections = find_sections(snapshot)
+            pairs = find_pairs(snapshot, couples_of(sections))
+            rules = self._read_rules(board, snapshot, pairs)
+        except Exception:
+            self._forget()  # The next one must not use the old board.
+            raise
+        with self._lock:
+            self._snapshot, self._custom, self._sketch = snapshot, custom, None
+            self.sections, self.pairs, self.rules = sections, pairs, rules
+        return snapshot, selected, True
+
+    def _forget(self) -> None:
+        with self._lock:
+            self._snapshot = self._sketch = None
 
     def current(self) -> BoardSnapshot:
         """The board as it was last read."""
@@ -159,9 +192,10 @@ class PairManager:
 
     def pairs_without(self, removed: list[str]) -> list[tuple[Pair, PairRules]]:
         """The pairs once those sections are gone, in the same order."""
-        changed = {section.nets for section in self.sections if section.id in removed}
-        new = {pair.nets: pair for pair in find_pairs(self._without(removed), couples_of(self.sections), changed)}
-        return [(new.get(pair.nets, pair), rules) for pair, rules in zip(self.pairs, self.rules) if pair.nets in new or pair.nets not in changed]
+        with self._lock:
+            changed = {section.nets for section in self.sections if section.id in removed}
+            new = {pair.nets: pair for pair in find_pairs(self._without(removed), couples_of(self.sections), changed)}
+            return [(new.get(pair.nets, pair), rules) for pair, rules in zip(self.pairs, self.rules) if pair.nets in new or pair.nets not in changed]
 
     def _without(self, removed: list[str]) -> BoardSnapshot:
         return without(self.current(), self._items_in(removed))
@@ -188,8 +222,10 @@ class PairManager:
     def plan(self, ends: list[str], values: Values, drawn: list[Trace], removed: list[str], go_on) -> Plan:
         """'ends' has the keys of N and P at each end; the way keeps away from what is 'drawn'. Raises UserError if they cannot be joined."""
         snapshot = self._without(removed)
-        connection = connect([pair for pair, _ in self.pairs_without(removed)], ends)
-        settings = self.settings(snapshot, connection.nets, connection.layers, values)
+        pairs = self.pairs_without(removed)
+        connection = connect([pair for pair, _ in pairs], ends)
+        rules = next(rules for pair, rules in pairs if pair.nets == connection.nets)
+        settings = settings_of(rules, connection.nets, connection.layers, values)
         plan = Plan(connection, settings, problem=settings.problem)
         if not plan.problem:
             router = Router(Surroundings(with_sketch(snapshot, drawn), settings.layer, settings.nets, settings.width, self._custom), settings.gap, go_on)
@@ -197,51 +233,35 @@ class PairManager:
             plan.problem = _explain(plan)
         return plan
 
-    def _read_rules(self, board, snapshot: BoardSnapshot) -> list[PairRules]:
-        names = {net for pair in self.pairs for net in pair.nets}
+    def _read_rules(self, board, snapshot: BoardSnapshot, pairs: list[Pair]) -> list[PairRules]:
+        names = {net for pair in pairs for net in pair.nets}
         classes = board.get_netclass_for_nets([net for net in board.get_nets() if net.name in names]) if names else {}
         rules, found = snapshot.rules, []
-        for pair in self.pairs:
+        for pair in pairs:
             net_class = classes[pair.nets[1]]
-            clearance = max(rules.min_clearance, *(snapshot.net_clearance.get(net, 0) for net in pair.nets))
+            clearance = net_clearance(snapshot, *pair.nets)
             drill = max(net_class.via_drill or 0, rules.min_through_drill)
             via = max(net_class.via_diameter or 0, rules.min_via_diameter, drill + 2 * rules.min_via_annular_width)
+            # A net with several classes gets them joined under a made up name.
             found.append(PairRules(net_class.constituents or [net_class.name], *map(nm_to_mm, (
                 net_class.diff_pair_track_width or 0, net_class.diff_pair_gap or 0, via, drill, net_class.diff_pair_via_gap or 0, clearance,
-                rules.hole_to_hole, rules.min_track_width, rules.min_via_diameter, rules.min_through_drill, rules.min_via_annular_width))))
+                pair_clearance(snapshot, pair.nets), rules.hole_to_hole, rules.min_track_width, rules.min_via_diameter, rules.min_through_drill, rules.min_via_annular_width))))
         return found
-
-    def settings(self, snapshot: BoardSnapshot, nets: tuple[str, str], layers: list[int], values: Values) -> Settings:
-        board = self._get_board()
-        classes = board.get_netclass_for_nets([net for net in board.get_nets() if net.name in nets])
-        net_class = classes.get(nets[1]) or next(iter(classes.values()))
-        width = values.width if values.width is not None else nm_to_mm(net_class.diff_pair_track_width or 0)
-        gap = values.gap if values.gap is not None else nm_to_mm(net_class.diff_pair_gap or 0)
-        layer = values.layer if values.layer in layers else layers[0]
-        # A net with several classes gets them joined under a made up name.
-        settings = Settings(nets, net_class.constituents or [net_class.name], width, gap, layer, layers)
-        least = nm_to_mm(snapshot.rules.min_track_width)
-        clearance = nm_to_mm(max(snapshot.rules.min_clearance, *(snapshot.net_clearance.get(net, 0) for net in nets)))
-        if width <= 0 or gap <= 0:
-            settings.problem = "The net class has no width or gap for differential pairs. Type them here."
-        elif width < least - 1e-9:
-            settings.problem = f"The width must be at least {least:g} mm, the minimum of the board."
-        elif gap < clearance - 1e-9:
-            settings.problem = f"The gap must be at least {clearance:g} mm, the clearance of the board."
-        return settings
 
     def check(self, traces: list[Trace], removed: list[str]) -> list[Measured]:
         """Which option of each leg to use, and what each trace is too close to."""
-        return self._sketch_without(removed).measure(traces)
+        with self._lock:
+            return self._sketch_without(removed).measure(traces)
 
     def openings(self, asks: list[dict], removed: list[str]) -> list[list]:
         """Which openings of some pads are free, or which turns of some vias."""
-        sketch, answers = self._sketch_without(removed), []
-        for ask in asks:
-            nets = tuple(ask["nets"])
-            answers.append(sketch.open_ways(nets, ask["layer"], ask["width"], ask["ways"]) if "ways" in ask else
-                           sketch.open_turns(nets, ask["couples"], ask["diameter"], ask["drill"]))
-        return answers
+        with self._lock:
+            sketch, answers = self._sketch_without(removed), []
+            for ask in asks:
+                nets = tuple(ask["nets"])
+                answers.append(sketch.open_ways(nets, ask["layer"], ask["width"], ask["ways"]) if "ways" in ask else
+                               sketch.open_turns(nets, ask["couples"], ask["diameter"], ask["drill"]))
+            return answers
 
     def _sketch_without(self, removed: list[str]) -> Sketch:
         snapshot = self.current()
@@ -251,21 +271,21 @@ class PairManager:
         return self._sketch
 
     def draw(self, traces: list[Trace], removed: list[str], accepted: bool, refill: str, progress) -> Placed:
-        """Places everything as it was drawn, and deletes those sections. 'accepted' says that the user already knows that something is too close."""
+        """Places everything as it was drawn, and deletes those sections. 'accepted' says that the user already knows what is too close on the board as it was last read."""
+        seen = self.check(traces, removed) if accepted and self._snapshot else [Measured([], [], [], []) for _ in traces]
         progress("Reading the board...")
         board = self._get_board()
-        snapshot = BoardReader(board).read(read_board_rules(board))
-        self._custom = read_custom_rules(board, CONSTRAINTS)
+        snapshot, custom = _read(board)
         now = {section.id: section.items for section in find_sections(snapshot)} if removed else {}
         if not now.keys() >= set(removed):
             raise UserError("Some of the tracks to change or delete are different in KiCad now. Nothing was done: look at them again.")
         gone = [item for section in set(removed) for item in now[section]]
-        sketch = Sketch(snapshot, self._custom)
+        sketch = Sketch(snapshot, custom)
         sketch.remove(set(gone))
         if not all(map(sketch.is_attached, traces)):
             raise UserError("The pads of a pair moved in KiCad. It is drawn again from where they are now: check it and place it.")
         measured = sketch.measure(traces)
-        if not accepted and any(one.clashes for one in measured):
+        if any(_spots_of(now) - _spots_of(before) for now, before in zip(measured, seen)):
             raise UserError("The board changed, and what you drew is now too close to something. It is marked in red.")
         if not progress("Placing the pairs...", can_cancel=False):
             raise UserError("Cancelled. The board was not changed.")
@@ -275,7 +295,7 @@ class PairManager:
                 delete_items(board, gone)
             if items:
                 create_items(board, [item.proto for item in items])
-        self._snapshot = self._sketch = None
+        self._forget()
         vias = sum(isinstance(item, Via) for item in items)
         placed = Placed(len({trace.nets for trace in traces}), len(items) - vias, vias, deleted=len(gone))
         if snapshot.zones:

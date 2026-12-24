@@ -30,6 +30,8 @@ export interface PairRules {
   drill: number;
   via_gap: number;
   clearance: number;
+  /** Between N and P: KiCad lets them be as close as the gap of the net class. */
+  pair_clearance: number;
   hole_to_hole: number;
   least_width: number;
   least_via: number;
@@ -99,12 +101,12 @@ export function isOnRoute(paths: readonly (readonly Point[])[], at: Point, reach
 
 /** Where a new point goes among the others, by how far along the route each one is. */
 export function orderOf(path: readonly Point[], through: readonly Point[], at: Point): number {
-  const here = along(path, at);
-  const next = through.findIndex((point) => along(path, point) > here);
+  const here = progressOf(path, at);
+  const next = through.findIndex((point) => progressOf(path, point) > here);
   return next < 0 ? through.length : next;
 }
 
-function along(path: readonly Point[], at: Point): number {
+function progressOf(path: readonly Point[], at: Point): number {
   let travelled = 0;
   let best = { far: Infinity, along: 0 };
   for (let i = 1; i < path.length; i++) {

@@ -1,5 +1,6 @@
 import { distance, Point } from '../../core/geometry';
 import { BLOCKED, Drawing, drawPair } from './draw';
+import { headingOf, minus } from './lines';
 import { Ends, middleOf, PairRules } from './pairs';
 
 /** A corner or, with a layer, a couple of vias to go on there. */
@@ -32,6 +33,8 @@ export interface Trace {
   held?: Record<string, [Point[], Point[]]>;
   /** Whether N and P go on their own somewhere in what is held. */
   isApart?: boolean;
+  /** The pads and vias of N whose ways out the user arranged, for them to stay when the piece after them moves. */
+  arranged?: Point[];
 }
 
 export type Style = '' | 'diagonal' | 'straight';
@@ -149,7 +152,8 @@ export function shapeOf(trace: Trace, start: Ends, end: Ends | null, measures: M
       const source = sourceTo(corners.length, to?.points);
       const kept = trace.kept?.[source];
       const leg = { layer, width: measures.width(layer), source };
-      if (kept) return { ...leg, options: [{ paths: kept, cost: 0 }] };
+      // Moving only one track leaves no corner to tell it from what is on the board.
+      if (kept && !trace.held?.[source]) return { ...leg, options: [{ paths: kept, cost: 0 }] };
       const around = { first: endOf(from), second: to && endOf(to), stops: corners, gap: measures.gap(layer), style: trace.style ?? '' };
       const whole = trace.held?.[source];
       if (whole) return { ...leg, options: [{ paths: whole, cost: 0 }], around, isHeld: true };
@@ -170,10 +174,10 @@ export function shapeOf(trace: Trace, start: Ends, end: Ends | null, measures: M
 
 /** Without the noise of the last decimals, which would make two equal ones different. */
 const rounded = (_: string, value: unknown) => (typeof value === 'number' ? Math.round(value * 1e6) / 1e6 : value);
-/** What a leg left half way would be drawn from with those corners. */
-export function sourceOf({ source }: Leg, corners: Point[]): string {
-  const [points, , ...rest] = JSON.parse(source!);
-  return JSON.stringify([points, corners, null, ...rest.slice(1)], rounded);
+/** What a leg would be drawn from with those corners, and without an end if it is left half way. */
+export function sourceOf({ source }: Leg, corners: Point[], isLoose: boolean): string {
+  const [points, , end, ...rest] = JSON.parse(source!);
+  return JSON.stringify([points, corners, isLoose ? null : end, ...rest], rounded);
 }
 
 const endOf = ({ points, heading, keep }: Ends): AroundEnd => ({ points, heading, is_pad: !heading && !keep });
@@ -184,7 +188,7 @@ function withFirst(options: Drawing[], form?: string): Drawing[] {
   return first && first.cost <= options[0].cost + STAY ? [first, ...options.filter((one) => one !== first)] : options;
 }
 
-export const turnOf = ({ points: [n, p] }: Ends): Point => [p[0] - n[0], p[1] - n[1]];
+export const turnOf = ({ points: [n, p] }: Ends): Point => minus(p, n);
 const isTurned = (couple: Ends, turn?: Point) => !!turn && distance(turnOf(couple), turn) < 1e-6;
 
 /** From the center of a via to the other one. Never less than the pair, which then goes straight through. */
@@ -232,8 +236,7 @@ export function tipOf({ vias }: Shape, paths: readonly ([Point[], Point[]] | nul
   const last = paths[paths.length - 1];
   if (!last) return vias[vias.length - 1] ?? null;
   const [a, b] = last[0].slice(-2);
-  const size = distance(a, b);
-  return { points: [last[0][last[0].length - 1], last[1][last[1].length - 1]], heading: [(b[0] - a[0]) / size, (b[1] - a[1]) / size] };
+  return { points: [last[0][last[0].length - 1], last[1][last[1].length - 1]], heading: headingOf(a, b) };
 }
 
 /** Without that stop. Vias take with them the ones that would lead to the layer it is already in; null if the trace needs them. */

@@ -17,15 +17,27 @@ Draws both tracks of a pair at once, from pad to pad, with the width and the gap
 |---|---|
 | V | Vias to the other layer. Again, to the next one. The layer buttons and the keys 1, 2, 3... choose one. |
 | Enter, or a click on the last corner | Leaves the pair there. Click its last corner to go on, or end another one at its tips. It can be placed half way. |
+| / | Changes how the pair leaves the pads. |
 | Backspace | Goes one step back. |
 | Esc | Takes the vias away from the pointer, or cancels what is being drawn. |
 | Ctrl+Z, Ctrl+Y | Undo and redo what is drawn. |
-| Click a drawn pair | Selects it, to change its sizes or delete it. |
-| Drag a corner, the vias or the pair | Moves it. Dragging the pair makes a new corner. |
+| Click a drawn pair | Selects it, also beside its pads, to change its sizes or delete it. |
+| Drag one of the tracks | Moves that straight piece of both tracks, or only of that one if N and P go on their own. It keeps its angle, and the pieces beside it follow. |
+| Drag the vias | Moves them. |
+| Right-click one of the tracks | Opens a menu to split that piece in two, take a split away, separate N and P or bring them together, or delete the pair. |
+| Click a corner | Chooses it. Then the arrows move it and Delete takes it away. |
 | Delete | Takes away the chosen corner or vias, or the whole pair. |
 | Drag the board, wheel | Moves the view and zooms, also while drawing. |
 
 How the tracks open towards the pads and the vias is not drawn by hand, because those are farther apart than the pair.
+
+N and P go together wherever there is room for it, also if that makes them a bit longer. Only when they would hardly be side by side, in a short way between pads that are far apart, each track goes straight to its own pad. While you draw, the plugin shows the better of both. To keep them together, click corners on the way: those are for the pair.
+
+A drag never separates them or brings them together: that is your choice, in the menu of the right button. Separate N and P sends each track straight to its own pad, and then a drag moves only the one you hold. Bring N and P together makes them a pair again. It is not for ends more than 15 mm apart. In a pair with vias it is only for the part you click, and there the pieces that are still side by side move together.
+
+Split a piece to move only one half: a small gap marks the split, in N and P. Drag one half and the other stays, joined to it at 45 degrees. Until then the pair does not change. Take the half back in line and they are one piece again. Splits are not sent to KiCad.
+
+The piece that will move is marked when the pointer is over it. Pads and vias stay in their place. The tracks only go apart next to them, and the plugin chooses that way out while you drag, for the pair to be together as long as it can. It keeps the one on screen unless it does not fit or another one is clearly better. Drag one of those ways out to arrange them: both tracks move, and the pair closes closer to the pads or farther from them. It stays like that when you move the piece after it, unless it does not fit anymore or touches something. Once the pair is on the board, the plugin chooses again. If only one track has the piece you hold, the other one goes beside it. Hold Shift to move only one way out. A piece stops where it does not fit anymore. Close to being in line with another one, it snaps to it and both become one. The small steps left in the rest of that part join by themselves while you drag. What you drag does not go around what is in the middle: it stays where you leave it, and turns red if it is too close.
 
 What is drawn and not placed is kept in the project, in `pcb_tools.json`. It is there after closing the window.
 
@@ -33,15 +45,15 @@ What is drawn and not placed is kept in the project, in `pcb_tools.json`. It is 
 
 They are in the list as In KiCad, and in the drawing in the colors of N and P. Click one to see its lengths and their difference.
 
-- **Change it:** drag the track, a corner or its vias, or type another width or gap. It keeps the sizes it had. To go on with one left half way, click its last corner.
-- **Delete it:** press Delete. It is seen dashed, and its pads can be drawn again.
+- **Change it:** drag one of its tracks or its vias, or type another width or gap. It keeps the sizes it had. To go on with one left half way, click its last corner.
+- **Delete it:** press Delete. It goes away from the drawing and stays in the list as Deleted. Its pads can be drawn again.
 - **Go back:** Ctrl+Z, Keep the one in KiCad, or Do not delete it. Reload board does it with all of them, and keeps the new ones you drew.
 
 Nothing changes in KiCad until you press Apply to KiCad. What is new, changed and deleted goes in one step.
 
-What you change is drawn again with straight tracks in steps of 45 degrees, up to the next vias. The rest stays exactly as it was. If it can lose its curves, its meanders or its different widths, or if its tracks go far apart and would be brought together, the plugin says so when you select it, before you change it.
+Dragging a track only moves that piece and those beside it. Any other change draws the pair again with straight tracks in steps of 45 degrees, up to the next vias. The rest stays exactly as it was. If it can lose its curves, its meanders or its different widths, or if its tracks go far apart and would be brought together, the plugin says so when you select it, before you change it.
 
-A pair whose tracks branch, or whose N and P do not go together, can be seen and deleted but not dragged. The plugin says why. The ground vias beside a pair always stay: move or delete them in KiCad.
+A pair whose tracks branch, or whose N and P do not go together in a long way, can be seen and deleted but not dragged. The plugin says why. The ground vias beside a pair always stay: move or delete them in KiCad.
 
 If you change or delete those tracks in KiCad meanwhile, what you did with them here is discarded, and the plugin tells you.
 
@@ -53,7 +65,9 @@ The size comes from the net class. They are through vias, measured against the c
 
 ## What is too close
 
-The pair goes around what is in the middle, through the corners you fixed. If N and P are mixed, as in a USB-C connector, each one goes on its own track. If there is no way on that layer, the part that breaks a clearance turns red, and the line below says what it is close to: something on the board, or another pair that is drawn. It does not stop you: the button changes to Place anyway.
+The pair goes around what is in the middle, through the corners you fixed. If N and P are mixed, as in a USB-C connector, each one goes on its own track. What follows the pointer takes the short way. If only a long detour gets to the pads, it stops as close as it can and the plugin says so: click there and go on with your own corners.
+
+If there is no way on that layer, the part that breaks a clearance turns red, and the line below says what it is close to: something on the board, or another pair that is drawn. It does not stop you: the button changes to Place anyway.
 
 ## Suggest a route
 

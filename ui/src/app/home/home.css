@@ -80,6 +80,8 @@ footer app-about { margin-left: auto; }
 .warnings { display: grid; gap: 4px; margin: 8px 16px 0; padding: 0; color: #f2cf82; font-size: 13px; list-style: none; }
 .warnings button { position: relative; z-index: 1; padding: 0 2px; border: 0; background: none; color: var(--silk); font-weight: 560; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .warnings button:focus-visible { outline-color: var(--gold); }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; border: 1px solid var(--warn); border-radius: 8px; background: var(--surface); }
+.notice p { flex: 1 1 360px; max-width: 80ch; }
 .problem { color: var(--danger); white-space: pre-line; overflow-wrap: anywhere; }
 
 /* The last board takes whatever is left in its row. */

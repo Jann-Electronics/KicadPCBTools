@@ -152,11 +152,12 @@ def find_pairs(snapshot: BoardSnapshot, couples: dict[tuple[str, str], set[tuple
 
 
 def places_of(n_ends: list[Candidate], p_ends: list[Candidate], known: set[tuple[str, str]] = frozenset()) -> list[Place]:
-    """Those known to go together, and then the closest ones, each one once."""
+    """Those known to go together, and then the closest ones, each one once. A routed pad can have a different partner in each section."""
     places, used = [], set()
     for place in sorted((Place(n, p) for n, p in product(n_ends, p_ends)), key=lambda place: ((place.n.key, place.p.key) not in known, place.width)):
-        if not {place.n.key, place.p.key} & used:
-            used |= {place.n.key, place.p.key}
+        keys = place.n.key, place.p.key
+        if keys in known or not used & {*keys}:
+            used |= {*keys}
             places.append(place)
     return places
 

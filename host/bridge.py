@@ -12,7 +12,8 @@ class Bridge:
     """pywebview exposes the public methods to JavaScript and runs each call in its own thread.
 
     The KiCad connection serves one request at a time, so commands are
-    queued. Polls have their own queue and their own connection.
+    queued. Polls have their own queue and their own connection, and what
+    does not use KiCad has its own queue.
     """
 
     def __init__(self, host: Host, tools: list[type[Tool]]):
@@ -20,7 +21,7 @@ class Bridge:
         self._types = {tool.id: tool for tool in tools}
         self._tools: dict[str, Tool] = {}
         self._create_lock = threading.Lock()
-        self._locks = {"command": threading.Lock(), "poll": threading.Lock()}
+        self._locks = {"command": threading.Lock(), "poll": threading.Lock(), "local": threading.Lock()}
         self._jobs: dict[str, Job] = {}
         self._on_idle = None
 

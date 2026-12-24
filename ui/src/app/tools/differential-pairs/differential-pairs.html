@@ -151,6 +151,7 @@
       <div class="stage">
         <svg
           class="canvas"
+          [class.over]="pieceLines().length > 0"
           role="img"
           [attr.aria-label]="sketch.ready().length || way() ? 'The board with the new pairs' : 'The board'"
           [attr.viewBox]="zoom.viewBox()"
@@ -160,12 +161,13 @@
           (pointerup)="release($event)"
           (pointerleave)="leave()"
           (pointercancel)="cancelDrag()"
+          (contextmenu)="$event.preventDefault()"
         >
           @if (board(); as b) {
             <g [appBoardCopper]="b.drawing" [dim]="sketch.pairs().length > 0" [focus]="side()" />
           }
           @for (one of routed(); track one.id) {
-            <g class="routed" [class.gone]="one.isGone" [class.over]="one.isCurrent || hovered() === one.id" [class.other]="ends() || one.isOther">
+            <g class="routed" [class.over]="one.isCurrent || hovered() === one.id" [class.other]="ends() || one.isOther">
               @for (line of one.lines; track $index) {
                 <path class="line" [class.n]="!line.net" [class.p]="line.net" [class.away]="line.away" [attr.d]="line.d" [attr.stroke-width]="line.width" />
               }
@@ -241,12 +243,14 @@
                 <circle class="target away" [attr.cx]="point[0]" [attr.cy]="point[1]" [attr.r]="mark()" />
               }
             }
-            @for (corner of stops(); track $index) {
-              @if (corner.layer === undefined) {
-                <circle class="handle" [class.on]="$index === stop()" [attr.cx]="corner.at[0]" [attr.cy]="corner.at[1]" [attr.r]="mark() * 0.6" />
-              } @else {
-                <circle class="handle via" [class.on]="$index === stop()" [attr.cx]="corner.at[0]" [attr.cy]="corner.at[1]" [attr.r]="mark() * 0.6" />
-              }
+            @for (line of pieceLines(); track $index) {
+              <path class="line piece" [class.n]="!$index" [class.p]="$index" [attr.d]="line" [attr.stroke-width]="mark() * 1.2" />
+            }
+            @for (line of splits(); track $index) {
+              <path class="split" [attr.d]="line" />
+            }
+            @for (corner of marks(); track $index) {
+              <circle class="handle" [class.via]="corner.isVia" [class.on]="corner.isOn" [attr.cx]="corner.at[0]" [attr.cy]="corner.at[1]" [attr.r]="mark() * 0.6" />
             }
           }
         </svg>
@@ -272,6 +276,9 @@
           }
         </div>
         <app-zoom-controls [view]="zoom" />
+        @for (shown of menu() ? [menu()!] : []; track shown) {
+          <app-context-menu label="Pair" [groups]="shown.groups" [at]="shown.at" [frame]="shown.frame" (closed)="menu.set(null)" />
+        }
         <p class="canvas-note">
           @if (way() || sketch.ready().length || routed().length) {
             <span class="key" aria-hidden="true"></span> N
@@ -303,12 +310,12 @@
           It is still in KiCad, and will be deleted when you apply. Click its pads to draw another one.
         } @else if (section(); as routed) {
           @if (routed.route) {
-            Drag the pair, a corner or its vias to change it.
+            Drag any of its tracks to move that piece of both, or drag its vias. With <kbd>Shift</kbd>, only one way out of the pads moves. Right-click a track to split the piece in two, or to separate N and P.
           }
           <kbd>Delete</kbd> marks it to be deleted. KiCad keeps it as it is until you apply.
         } @else if (current(); as chosen) {
           @if (!chosen.trace.fixed) {
-            Drag the pair, a corner or its vias to change it. <kbd>/</kbd> changes how it leaves the pads.
+            Drag any of its tracks to move that piece of both, or drag its vias. With <kbd>Shift</kbd>, only one way out of the pads moves. Right-click a track to split the piece in two, or to separate N and P. Click a corner to choose it. <kbd>/</kbd> changes how it leaves the pads.
           }
           @if (!chosen.trace.end) {
             Click its last corner to go on.
@@ -341,6 +348,12 @@
           <p>Looking for the route...</p>
         }
       } @else {
+        @if (checker.failure()) {
+          <p class="warn">What is drawn could not be checked: {{ checker.failure() }}</p>
+        }
+        @if (unsaved()) {
+          <p class="warn">What you draw is not being saved in the project: {{ unsaved() }}</p>
+        }
         @if (clashText()) {
           <p class="warn">{{ clashText() }}</p>
         }
@@ -350,7 +363,7 @@
         @if (summary()) {
           <p class="hint">{{ summary() }}</p>
         }
-        @if (!clashText() && !lengths() && !summary()) {
+        @if (!checker.failure() && !unsaved() && !clashText() && !lengths() && !summary()) {
           <p [class.warn]="preview().problem">{{ preview().problem || (board() ? '' : 'Reading the board...') }}</p>
         }
       }

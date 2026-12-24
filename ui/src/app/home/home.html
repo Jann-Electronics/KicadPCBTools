@@ -42,6 +42,14 @@
   <p class="problem" role="alert">No tool can use what it saved in this project. {{ problem }}</p>
 }
 
+@if (refill.isCarried()) {
+  <div class="notice" role="status">
+    <p>Refilling zones is off in every tool, because you had turned it off in one and now it is a single choice. While it is off, press B in KiCad before the DRC or the fabrication files.</p>
+    <button type="button" class="btn small" (click)="refill.set('all')">Turn it on</button>
+    <button type="button" class="btn small" (click)="refill.set('none')">Keep it off</button>
+  </div>
+}
+
 <nav class="panel" aria-label="Tools">
   <span class="hole"></span><span class="hole"></span><span class="hole"></span><span class="hole"></span>
   <div class="boards">

@@ -4,7 +4,7 @@ import { cornersOf, couplesOf, layersOf, measuresOf, orderIn, shapeOf, tipOf, Tr
 
 const [F, B] = [3, 34];
 const RULES: PairRules = {
-  net_classes: ['Default'], width: 0.2, gap: 0.2, via: 0.6, drill: 0.3, via_gap: 0.25, clearance: 0.15, hole_to_hole: 0.25,
+  net_classes: ['Default'], width: 0.2, gap: 0.2, via: 0.6, drill: 0.3, via_gap: 0.25, clearance: 0.15, pair_clearance: 0.15, hole_to_hole: 0.25,
   least_width: 0.15, least_via: 0.5, least_drill: 0.3, least_ring: 0.1,
 };
 const J: Ends = { points: [[0, -1], [0, 1]], heading: null };

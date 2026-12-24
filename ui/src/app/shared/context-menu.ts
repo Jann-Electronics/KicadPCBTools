@@ -1,7 +1,7 @@
 import { afterNextRender, Component, computed, ElementRef, inject, input, output } from '@angular/core';
 
-import { Point } from '../../core/geometry';
-import { elementSize, Size } from '../../shared/element-size';
+import { Point } from '../core/geometry';
+import { elementSize, Size } from './element-size';
 
 export interface MenuEntry {
   label: string;

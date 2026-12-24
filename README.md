@@ -4,7 +4,13 @@ Eleven tools for the KiCad 10 PCB editor, in one window. Select something in KiC
 
 ![The home page lists the eleven tools](docs/images/home.png)
 
-The home page also warns when something a tool made no longer matches the board, such as a shield whose track moved.
+The home page also has what is common to all the tools:
+
+- **Warnings:** what a tool made and no longer matches the board, such as a shield whose track moved. Ignore hides one until it changes.
+- **Refill zones:** what happens to the zones after a tool changes the copper: all of them are refilled, only those the change touches, or none.
+- **Import from another project:** brings its export settings, impedance profiles, silkscreen templates and saved views.
+- **Theme:** light, dark, or the same as KiCad.
+- **About:** the version of the plugin and the website of Jann Electronics.
 
 PCB Tools talks to KiCad through its IPC API, so it runs next to the editor: you can keep working in KiCad while the window is open.
 

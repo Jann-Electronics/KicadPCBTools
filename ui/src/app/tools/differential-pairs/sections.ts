@@ -1,4 +1,5 @@
 import { distance, distanceToPath, Point } from '../../core/geometry';
+import { lengthOf } from './lines';
 import { BoardPair, Ends, middleOf } from './pairs';
 import { Measures, measuresOf, Shape, shapeOf, Sizes, Stop, Trace } from './trace';
 
@@ -65,14 +66,20 @@ const APART = 3;
 const DIFFERENCE_MM = 0.5;
 const DIFFERENCE = 0.05;
 
+/** Whether its tracks have to be drawn again to change them: they have curves or several widths, or are far apart. */
+export function isRough({ is_curved, is_uneven, legs }: Route, { rules }: BoardPair): boolean {
+  return is_curved || is_uneven || legs.some(({ gap }) => isApart(gap, rules.gap));
+}
+
+const isApart = (gap: number | null, usual: number) => gap !== null && usual > 0 && gap > APART * usual;
+
 /** With the corners that leave it closest to what is on the board. */
 export function takenOf(section: BoardSection, pair: BoardPair, start: Ends, end: Ends | null): Taken | null {
   const { route } = section;
   if (!route) return null;
   const base: Sizes = { layers: {}, via: route.via || undefined, drill: route.drill || undefined };
-  const isApart = (gap: number | null) => gap !== null && pair.rules.gap > 0 && gap > APART * pair.rules.gap;
-  for (const { layer, width, gap } of route.legs) base.layers[layer] ??= gap === null || isApart(gap) ? { width } : { width, gap };
-  const apart = route.legs.find(({ gap }) => isApart(gap))?.gap;
+  for (const { layer, width, gap } of route.legs) base.layers[layer] ??= gap === null || isApart(gap, pair.rules.gap) ? { width } : { width, gap };
+  const apart = route.legs.find(({ gap }) => isApart(gap, pair.rules.gap))?.gap;
   const measures = measuresOf(pair.rules, base);
   const traceWith = (extra: readonly number[]): Trace => ({
     id: TAKEN, nets: section.nets, start: section.ends[0], layer: route.legs[0].layer, stops: stopsOf(route, extra, section), end: section.ends[1] || null, base, replaces: section.id,
@@ -134,8 +141,3 @@ function lossOf(route: Route, shape: Shape): string {
   if (route.is_uneven) lost.push('its different widths or gaps');
   return lost.filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
 }
-
-export function lengthOf(path: readonly Point[]): number {
-  return path.reduce((sum, point, i) => sum + (i ? distance(path[i - 1], point) : 0), 0);
-}
-

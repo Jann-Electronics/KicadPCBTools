@@ -8,6 +8,8 @@ export type RefillMode = 'all' | 'touched' | 'none';
 @Injectable({ providedIn: 'root' })
 export class Refill {
   readonly mode = signal<RefillMode>('all');
+  /** It is off in every tool because an earlier version had it off in one. Choosing any takes this away. */
+  readonly isCarried = signal(false);
   private readonly bridge = inject(Bridge);
 
   constructor() {
@@ -15,10 +17,15 @@ export class Refill {
       (mode) => mode && this.mode.set(mode),
       () => undefined,
     );
+    this.bridge.call<boolean>('app', 'refill_notice').then(
+      (isCarried) => this.isCarried.set(isCarried === true),
+      () => undefined,
+    );
   }
 
   set(mode: RefillMode): void {
     this.mode.set(mode);
+    this.isCarried.set(false);
     void this.bridge.call('app', 'set_refill', { mode }).catch(() => undefined);
   }
 }

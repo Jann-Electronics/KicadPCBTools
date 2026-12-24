@@ -10,7 +10,7 @@ Fills copper zones with stitching vias of one net, usually GND.
 2. Set the via size, the grid and the pattern. The preview shows the new vias and the ones already on the board, and the bottom line says how many will be placed and how many spots were skipped.
 3. Press Place vias.
 
-Open Advanced to choose the zones, let vias cross zones of other nets, and change the pattern, the extra clearance or the refill. While it is closed, a line says if a zone gets no vias, and the button counts the advanced options that are not the usual ones: they still apply.
+Open Advanced to choose the zones, let vias cross zones of other nets, and change the pattern, the extra clearance or the refill. While it is closed, a line says if a zone gets no vias, and the button counts the advanced options that are not the usual ones, except the refill: they still apply.
 
 ## Options
 

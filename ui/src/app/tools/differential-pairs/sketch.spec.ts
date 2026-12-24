@@ -1,10 +1,11 @@
 import { Point } from '../../core/geometry';
+import { Measured } from './frame';
 import { BoardPair, PairRules } from './pairs';
 import { BoardSection } from './sections';
-import { Measured, Sketch } from './sketch';
+import { Sketch } from './sketch';
 
 const [F, B] = [3, 34];
-const RULES = { net_classes: ['Default'], width: 0.2, gap: 0.2, via: 0.6, drill: 0.3, via_gap: 0.25, clearance: 0.15, hole_to_hole: 0.25 } as PairRules;
+const RULES = { net_classes: ['Default'], width: 0.2, gap: 0.2, via: 0.6, drill: 0.3, via_gap: 0.25, clearance: 0.15, pair_clearance: 0.15, hole_to_hole: 0.25 } as PairRules;
 const place = (label: string, x: number, layers: number[]) => ({
   label, keys: [`n${x}`, `p${x}`] as [string, string], points: [[x, -1], [x, 1]] as [Point, Point], layers, parts: [x, x] as [number, number], heading: null,
 });
@@ -91,6 +92,40 @@ describe('Sketch', () => {
     expect(sketch.drawn().map(({ trace }) => trace.id)).toEqual([1]);
   });
 
+  it('leaves nothing joined to what was cancelled', () => {
+    const { sketch, click, measure, begin } = open();
+    const other = [0, 10].map((x) => ({ ...place(`Q${x}`, x, [F]), keys: [`a${x}`, `b${x}`] as [string, string], points: [[x, 19], [x, 21]] as [Point, Point] }));
+    sketch.pairs.set([PAIR, { ...PAIR, nets: ['XN', 'XP'], places: other, missing: [[0, 1]] }]);
+    begin(0);
+    click([3, 0]);
+    sketch.finish();
+    begin(10);
+    click([7, 0]);
+    sketch.finish();
+    sketch.resume(1);
+    click([7, 0]);
+    expect(sketch.state().traces[0].end).toBe('~2');
+    sketch.resume(2);
+    sketch.cancel();
+    expect(sketch.state().traces.map(({ end, stops }) => [end, stops.at(-1)!.at])).toEqual([[null, [7, 0]]]);
+    sketch.begin(sketch.targets().find(({ label }) => label === 'Q0')!);
+    click([5, 20]);
+    sketch.finish();
+    measure();
+    expect(sketch.drawn()[0].paths[0]![0].at(-1)![1]).toBeCloseTo(-0.2);
+  });
+
+  it('does not give the number of a trace that something still ends at', () => {
+    const { sketch, click, measure } = open();
+    // As a file of the project could have it.
+    sketch.reset({ traces: [{ id: 1, nets: ['N', 'P'], start: 'n0,p0', layer: F, stops: [{ at: [3, 0] }], end: '~2' }] });
+    sketch.begin(sketch.targets().find(({ label }) => label === 'D')!);
+    click([7, 0]);
+    sketch.finish();
+    measure();
+    expect(sketch.drawn().map(({ trace }) => [trace.id, trace.end])).toEqual([[1, null], [3, null]]);
+  });
+
   it('keeps what lost its pads or was routed in KiCad out of the way', () => {
     const { sketch, click, begin } = open();
     begin(0);
@@ -137,6 +172,121 @@ describe('Sketch', () => {
     expect(states()).toEqual(['done', '']);
   });
 
+  it('moves a piece between vias, and the rest stays as it was', () => {
+    const { sketch, click, measure, begin } = open();
+    sketch.pairs.set([{ ...PAIR, missing: [[0, 2]] }]);
+    begin(0);
+    click([5, 0]);
+    sketch.toggleVia();
+    click([10, 0]);
+    click([14, 3]);
+    click([20, 0]);
+    measure();
+    const [before] = sketch.drawn();
+    expect(before.trace.end).toBe('n20,p20');
+    let held = sketch.grab(before, 0, [5, 0.2])!;
+    for (const y of [0.5, 1, 1.5]) ({ held } = sketch.drag(held, [5, 0.2], [5, 0.2 + y], 0)!);
+    // It is there at once, before it is measured.
+    const [after] = sketch.drawn();
+    expect(Math.max(...after.paths[0]![0].map(([, y]) => y), ...after.paths[0]![1].map(([, y]) => y))).toBeCloseTo(1.7);
+    expect([after.paths[1], after.shape.vias]).toEqual([before.paths[1], before.shape.vias]);
+    measure();
+    expect(sketch.drawn()[0].paths[0]).toEqual(after.paths[0]);
+    held = sketch.grab(sketch.drawn()[0], 1, [18, 0.2])!;
+    expect(sketch.drag(held, [18, 0.2], [18, 1], 0)).toBeTruthy();
+    expect(sketch.drawn()[0].paths[0]).toEqual(after.paths[0]);
+    sketch.undo();
+    sketch.undo();
+    expect(sketch.drawn()[0].paths).toEqual(before.paths);
+  });
+
+  it('separates N and P only when it is asked, and brings them together again', () => {
+    const { sketch, click, measure, begin } = open();
+    begin(0);
+    click([4, 2]);
+    click([10, 0]);
+    const one = () => sketch.drawn()[0];
+    let held = sketch.grab(one(), 0, [2, 0.2])!;
+    for (const y of [0.3, 0.6, 0.9]) ({ held } = sketch.drag(held, [2, 0.2], [2, y], 0)!);
+    measure();
+    expect([one().trace.isApart, one().trace.stops.length > 0]).toEqual([false, true]);
+    const before = one().paths;
+    const parting = sketch.partingAt(one(), 0, [5, 0]);
+    expect([parting.isApart, parting.why]).toEqual([false, '']);
+    parting.change!();
+    measure();
+    expect([one().trace.isApart, one().paths[0]]).toEqual([true, [[[0, -1], [10, -1]], [[0, 1], [10, 1]]]]);
+    // Now only the one that is held moves.
+    ({ held } = sketch.drag(sketch.grab(one(), 0, [5, 1])!, [5, 1], [5, 2], 0)!);
+    measure();
+    expect(one().paths[0]![0]).toEqual([[0, -1], [10, -1]]);
+    expect(Math.max(...one().paths[0]![1].map(([, y]) => y))).toBeCloseTo(2);
+    const together = sketch.partingAt(one(), 0, [5, -1]);
+    expect(together.isApart).toBe(true);
+    together.change!();
+    measure();
+    expect([one().trace.isApart, sketch.partingAt(one(), 0, [5, -1]).isApart]).toEqual([false, false]);
+    for (let i = 0; i < 3; i++) sketch.undo();
+    expect(one().paths).toEqual(before);
+  });
+
+  it('moves both ways out of the pads from one of them, and only that one if it is asked', () => {
+    const { sketch, click, measure, begin } = open();
+    begin(0);
+    click([4, 2]);
+    click([10, 0]);
+    measure();
+    const one = () => sketch.drawn()[0];
+    const before = one().paths;
+    const [a, b] = before[0]![0];
+    const at: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    for (const isSingle of [false, true]) {
+      expect(sketch.pieceAt(one(), 0, at, isSingle)!.map((line) => line.length)).toEqual(isSingle ? [2, 0] : [2, 2]);
+      sketch.drag(sketch.grab(one(), 0, at, isSingle)!, at, [at[0] + 0.2, at[1]], 0);
+      measure();
+      expect(one().paths[0]!.map((path, net) => JSON.stringify(path) !== JSON.stringify(before[0]![net]))).toEqual([true, !isSingle]);
+      expect(one().trace.isApart).toBe(false);
+      sketch.undo();
+      expect(one().paths).toEqual(before);
+    }
+  });
+
+  it('keeps a way out that was arranged when the piece after it moves, also in another drag', () => {
+    const { sketch, click, measure, begin } = open();
+    begin(0);
+    click([4, 2]);
+    click([10, 0]);
+    measure();
+    const one = () => sketch.drawn()[0];
+    const [[a, b]] = one().paths[0]!;
+    const at: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    sketch.drag(sketch.grab(one(), 0, at)!, at, [at[0] + 0.3, at[1]], 0);
+    measure();
+    expect(one().trace.arranged).toEqual([a]);
+    const formOf = () => one().paths[0]!.map((path) => path.slice(1, 3).map(([x, y], i) => Math.round((Math.atan2(y - path[i][1], x - path[i][0]) * 4) / Math.PI)));
+    const form = formOf();
+    for (const y of [0.05, -0.05, 0.04]) {
+      const [from, to] = one().paths[0]![0].slice(2, 4);
+      const middle: Point = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+      const { held } = sketch.drag(sketch.grab(one(), 0, middle)!, middle, [middle[0], middle[1] + y], 0)!;
+      expect(held.grip!.arranged).toEqual([true, false]);
+      measure();
+      expect(formOf()).toEqual(form);
+    }
+    expect(one().trace.arranged).toEqual([a]);
+    for (let i = 0; i < 4; i++) sketch.undo();
+    expect(one().trace.arranged).toBeUndefined();
+  });
+
+  it('remembers the way out on screen during a drag', () => {
+    const { sketch, click, begin } = open();
+    begin(0);
+    click([4, 2]);
+    click([10, 0]);
+    const held = sketch.grab(sketch.drawn()[0], 0, [1.5, 0.2])!;
+    expect(sketch.drag(held, [1.5, 0.2], [1.5, 0.4], 0)!.held.ways).toHaveLength(2);
+  });
+
   /** Left half way: from J to (5, 0). */
   const half = (id = 'r'): BoardSection => ({
     id, nets: ['N', 'P'], label: 'J, half way', tracks: [], vias: [], lengths: [5, 5], ends: ['n0,p0', ''], tip: 'n5,p5', reason: '', locked: false, grounds: 0,
@@ -171,6 +321,67 @@ describe('Sketch', () => {
     sketch.select(null, 'r');
     sketch.moveStop(0, sketch.selected()!.trace.stops.length - 1, [5, 1]);
     expect(sketch.drawn().map(({ trace }) => [trace.start, trace.end, trace.replaces])).toEqual([['n0,p0', 'n10,p10', 'r']]);
+  });
+
+  for (const isJoined of [false, true]) {
+    it(`keeps what was drawn from its loose end while the piece moves, ${isJoined ? 'up to the pads' : 'half way'}`, () => {
+      const { sketch, click, measure } = open();
+      sketch.pairs.set([{ ...PAIR, places: [...PAIR.places, place('loose tracks', 5, [F])], missing: [[1, 3], [1, 2]] }]);
+      sketch.sections.set([half()]);
+      sketch.begin(sketch.targets().find(({ label }) => label === 'loose tracks')!);
+      click([7, 3]);
+      if (isJoined) click([10, 0]);
+      else sketch.finish();
+      sketch.select(null, 'r');
+      let held = sketch.grab(sketch.selected()!, 0, [3, 0.275])!;
+      for (const y of [0.8, 0.9, 1.1]) {
+        held = sketch.drag(held, [3, 0.275], [3, y], 0)!.held;
+        measure();
+        const [{ trace, paths }] = sketch.drawn();
+        expect(trace.stops.slice(-2).map(({ at }) => at)).toEqual([[5, expect.closeTo(y - 0.275)], [7, 3]]);
+        // It gets to the corner, and to the end.
+        expect(Math.max(...paths[0]![0].map((at) => at[1]))).toBeGreaterThan(1.9);
+        const [n, p] = paths[0]!.map((path) => path.at(-1)!);
+        expect([(n[0] + p[0]) / 2, (n[1] + p[1]) / 2]).toEqual((isJoined ? [10, 0] : [7, 3]).map((value) => expect.closeTo(value)));
+      }
+      sketch.undo();
+      expect([sketch.removed(), sketch.drawn().length]).toEqual([[], 1]);
+    });
+  }
+
+  it('moves a piece that ends in vias without a kink beside them', () => {
+    const { sketch, measure } = open();
+    const one = half();
+    const [leg] = one.route!.legs;
+    leg.paths = [[[0, -1], [0.7, -0.275], [4.775, -0.275], [5, -0.5]], [[0, 1], [0.7, 0.275], [4.775, 0.275], [5, 0.5]]];
+    one.route = { ...one.route!, vias: [[[5, -0.5], [5, 0.5]]], via: 0.6, drill: 0.3 };
+    sketch.sections.set([one]);
+    sketch.select(null, 'r');
+    let held = sketch.grab(sketch.selected()!, 0, [3, 0.275])!;
+    for (const y of [0.8, 0.9, 1.1]) {
+      held = sketch.drag(held, [3, 0.275], [3, y], 0)!.held;
+      measure();
+      const [{ paths, trace }] = sketch.drawn();
+      expect(trace.stops.at(-1)!.at).toEqual([5, 0]);
+      expect(paths[0]!.map((path) => path.at(-1))).toEqual([[5, -0.5], [5, 0.5]]);
+      // Neither goes back.
+      for (const path of paths[0]!) path.slice(1).forEach(([x], i) => expect(x).toBeGreaterThan(path[i][0] - 1e-6));
+    }
+  });
+
+  it('moves a loose end with its piece, and it can go on from there', () => {
+    const { sketch, click, measure } = open();
+    sketch.sections.set([half()]);
+    sketch.select(null, 'r');
+    const held = sketch.grab(sketch.selected()!, 0, [3, 0.275])!;
+    sketch.drag(held, [3, 0.275], [3, 1.275], 0);
+    measure();
+    const [one] = sketch.drawn();
+    expect(one.trace.stops.at(-1)!.at).toEqual([5, 1]);
+    expect(one.paths[0]!.map((path) => path.at(-1))).toEqual([[5, 0.725], [5, 1.275]]);
+    sketch.resume(one.trace.id);
+    click([10, 0]);
+    expect(sketch.drawn()[0].trace.end).toBe('n10,p10');
   });
 
   it('forgets what changed in KiCad', () => {

@@ -9,7 +9,6 @@ They write to temporary folders; nothing in the repository. Reading the board ov
 IPC and the comparison with kicad-cli are in test_ipc_e2e.py.
 """
 
-import json
 import math
 import os
 import shutil
@@ -22,6 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+from host.project_file import OLD_FILES, write_sections  # noqa: E402
 from tools.project_exporter.managers.bom_manager import BOMManager  # noqa: E402
 from tools.project_exporter.managers.pnp_manager import PickAndPlaceManager  # noqa: E402
 from tools.project_exporter.managers.project_manager import ProjectManager  # noqa: E402
@@ -29,9 +29,11 @@ from tools.project_exporter.models.board import BoardSnapshot  # noqa: E402
 from tools.project_exporter.models.components import (  # noqa: E402
     MOUNTING_SMD, MOUNTING_THROUGH_HOLE, Angle, Attributes, Component, Position,
 )
-from tools.project_exporter.models.configs import BOM_CONFIG_FILENAME, PNP_CONFIG_FILENAME  # noqa: E402
+from tools.project_exporter.models.configs import BOM_SECTION, PNP_SECTION  # noqa: E402
 from tools.project_exporter.models.origin import ORIGIN_DRILL, ORIGIN_GRID, BoardOrigins, Coordinates  # noqa: E402
+from tools.project_exporter.models.table_data import TableData  # noqa: E402
 from tools.project_exporter.utils.errors import ExportError  # noqa: E402
+from tools.project_exporter.utils.table_data_exporter import export_table  # noqa: E402
 
 
 def component(ref, value, x, y, rot=0.0, smd=True, bottom=False, dnp=False,
@@ -93,12 +95,6 @@ class ManagerTestCase(unittest.TestCase):
                 bom.modify_item_from_config_table(item.index, True, "")
         return bom
 
-    def write_json(self, name, data):
-        path = os.path.join(self.tmp, name)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        return path
-
 
 class ProjectManagerTests(ManagerTestCase):
     def test_fields_default_first_then_alphabetical(self):
@@ -107,25 +103,25 @@ class ProjectManagerTests(ManagerTestCase):
 
     def test_config_path_empty_for_unsaved_board(self):
         project = ProjectManager(make_snapshot(self.tmp, saved=False))
-        self.assertEqual(project.get_config_path(BOM_CONFIG_FILENAME), "")
+        self.assertEqual(project.get_config_path("x.json"), "")
 
 
 class PickAndPlaceTests(ManagerTestCase):
     def test_origins_are_not_swapped(self):
         pnp = PickAndPlaceManager(self.project)
 
-        pnp.set_selected_origin(ORIGIN_GRID)          # (50, 50)
+        pnp.set_option("selected_origin", ORIGIN_GRID)          # (50, 50)
         r1 = self.pnp_rows(pnp)["R1"]                 # at (110, 90); Y up
         self.assertEqual((r1[2], r1[3]), ("60.00000", "-40.00000"))
 
-        pnp.set_selected_origin(ORIGIN_DRILL)         # (100, 100)
+        pnp.set_option("selected_origin", ORIGIN_DRILL)         # (100, 100)
         r1 = self.pnp_rows(pnp)["R1"]
         self.assertEqual((r1[2], r1[3]), ("10.00000", "10.00000"))
 
     def test_default_is_drill_origin_with_y_up(self):
         pnp = PickAndPlaceManager(self.project)
-        self.assertEqual(pnp.get_selected_origin(), ORIGIN_DRILL)
-        self.assertFalse(pnp.get_invert_y())
+        self.assertEqual(pnp.get_options()["selected_origin"], ORIGIN_DRILL)
+        self.assertFalse(pnp.get_options()["invert_y"])
 
     def test_uses_exclude_from_position_files_not_bom(self):
         rows = self.pnp_rows(PickAndPlaceManager(self.project))
@@ -136,19 +132,26 @@ class PickAndPlaceTests(ManagerTestCase):
     def test_smd_only_and_side(self):
         pnp = PickAndPlaceManager(self.project)
         self.assertEqual(self.pnp_rows(pnp)["C1"][5], "Bottom")
-        pnp.set_smd_only(True)
+        pnp.set_option("smd_only", True)
         self.assertNotIn("J1", self.pnp_rows(pnp))
+
+    def test_warns_when_the_gerbers_have_another_origin(self):
+        pnp = PickAndPlaceManager(self.project)
+        self.assertEqual(pnp.get_notes(gerbers_from_drill=True), [])
+        self.assertIn("page corner", pnp.get_notes(gerbers_from_drill=False)[0])
+        pnp.set_option("selected_origin", ORIGIN_GRID)
+        self.assertIn("drill/place", pnp.get_notes(gerbers_from_drill=True)[0])
 
     def test_the_total_ignores_the_filters(self):
         pnp = PickAndPlaceManager(self.project)
-        pnp.set_include_top_components(False)
+        pnp.set_option("include_top_components", False)
         self.assertEqual(pnp.get_total_components_count(), 10)
         self.assertEqual(len(pnp.get_table_data().components), 1)
 
     def test_rows_in_natural_order_and_no_negative_zero(self):
         pnp = PickAndPlaceManager(self.project)
-        pnp.set_invert_x(True)
-        pnp.set_invert_y(True)
+        pnp.set_option("invert_x", True)
+        pnp.set_option("invert_y", True)
         rows = pnp.get_table_data().components
         refs = [r[0] for r in rows]
         self.assertLess(refs.index("R2"), refs.index("R10"))
@@ -157,32 +160,31 @@ class PickAndPlaceTests(ManagerTestCase):
 
     def test_legacy_config_keeps_previous_coordinates(self):
         # Format 1: "selected": 0 actually used the drill origin and Y was not negated
-        path = self.write_json("old_pnp.json", {
+        pnp = PickAndPlaceManager(self.project)
+        pnp.import_data({
             "parameters": [{"field": "Reference", "rename": "Designator"}],
             "config": {"include_top": True, "include_bottom": True, "smd_only": False,
                        "exclude_dnp": True, "coordinate_units": 0, "rotation_format": 0},
             "output": {"format": 0, "name": "x", "path": "", "name_modified": True},
             "origin": {"selected": 0, "invert_x": False, "invert_y": False},
         })
-        pnp = PickAndPlaceManager(self.project)
-        pnp.import_configs(path)
 
         r1 = self.pnp_rows(pnp)["R1"]
         self.assertEqual((r1[2], r1[3]), ("10.00000", "-10.00000"))  # what the previous version gave
-        self.assertEqual(pnp.get_selected_origin(), ORIGIN_DRILL)
-        self.assertTrue(pnp.get_invert_y())
+        self.assertEqual(pnp.get_options()["selected_origin"], ORIGIN_DRILL)
+        self.assertTrue(pnp.get_options()["invert_y"])
         self.assertEqual(pnp.get_table_data().headers[0], "Designator")
 
     def test_invalid_config_is_rejected_without_changes(self):
         pnp = PickAndPlaceManager(self.project)
         before = pnp.get_table_data()
-        path = self.write_json("bad.json", {
+        bad = {
             "version": 2,
             "config": {"coordinate_units": 7, "smd_only": "yes"},
             "output": {"format": 9},
-        })
+        }
         with self.assertRaises(ExportError) as ctx:
-            pnp.import_configs(path)
+            pnp.import_data(bad)
         message = str(ctx.exception)
         for key in ("config.coordinate_units", "config.smd_only", "output.format"):
             self.assertIn(key, message)
@@ -190,11 +192,10 @@ class PickAndPlaceTests(ManagerTestCase):
 
     def test_roundtrip_and_autoload(self):
         pnp = PickAndPlaceManager(self.project)
-        pnp.set_selected_origin(ORIGIN_GRID)
-        pnp.set_coordinate_units(1)
+        pnp.set_option("selected_origin", ORIGIN_GRID)
+        pnp.set_option("coordinate_units", 1)
         pnp.modify_rename_from_preview_table(0, "Designator")
-        saved = pnp.save_to_project()
-        self.assertEqual(saved, os.path.join(self.tmp, PNP_CONFIG_FILENAME))
+        write_sections(self.tmp, {PNP_SECTION: pnp.export_data()})
 
         reloaded = PickAndPlaceManager(self.project)
         self.assertEqual(reloaded.load_errors, [])
@@ -202,14 +203,14 @@ class PickAndPlaceTests(ManagerTestCase):
 
     def test_set_project_keeps_configuration(self):
         pnp = PickAndPlaceManager(self.project)
-        pnp.set_selected_origin(ORIGIN_GRID)
+        pnp.set_option("selected_origin", ORIGIN_GRID)
         pnp.modify_rename_from_preview_table(0, "Designator")
 
         moved = make_snapshot(self.tmp)
         moved.components["uuid-0"].position.x = 111.0
         pnp.set_project(ProjectManager(moved))
 
-        self.assertEqual(pnp.get_selected_origin(), ORIGIN_GRID)
+        self.assertEqual(pnp.get_options()["selected_origin"], ORIGIN_GRID)
         self.assertEqual(pnp.get_table_data().headers[0], "Designator")
         self.assertEqual(self.pnp_rows(pnp)["R1"][2], "61.00000")
 
@@ -229,6 +230,52 @@ class BOMTests(ManagerTestCase):
         bom.set_grouping(values.index("MPN") + 1)
         rows = {row[3]: row for row in bom.get_table_data().components}
         self.assertEqual(rows["RC0402-10K"][:2], ["2", "R1, R10"])
+
+    def test_components_without_the_grouping_value_keep_their_row(self):
+        bom = self.bom_with_columns("Reference", "Value", "MPN")
+        bom.set_grouping([f.parameter for f in bom.get_visible_fields()].index("MPN") + 1)
+        alone = [row for row in bom.get_table_data().components if not row[3]]
+        self.assertGreater(len(alone), 1)
+        self.assertTrue(all(row[0] == "1" for row in alone))
+        self.assertEqual(bom.get_notes(), [f"{len(alone)} components have no MPN, so each one has its own row."])
+        bom.set_grouping(0)
+        self.assertEqual(bom.get_notes(), [])
+
+    def test_warns_when_a_group_joins_different_values(self):
+        bom = self.bom_with_columns("Reference", "Value", "Footprint")
+        names = [f.parameter for f in bom.get_visible_fields()]
+        bom.set_grouping(names.index("Value") + 1)
+        self.assertEqual(bom.get_notes(), ["Same Value but different values in other columns: 10k (Footprint). "
+                                           "Check that they are the same part."])
+        footprint = next(f for f in bom.get_available_fields() if f.parameter == "Footprint")
+        bom.modify_item_from_config_table(footprint.index, False, "")
+        self.assertEqual(bom.get_notes(), [])
+
+    def test_a_saved_column_that_is_not_on_the_board_is_kept(self):
+        saved = {"version": 2, "grouped_by": "LCSC", "parameters": [
+            {"field": "Reference", "rename": ""}, {"field": "LCSC", "rename": "Part"}]}
+        bom = BOMManager(self.project)
+        bom.import_data(saved)
+        bom.set_project(ProjectManager(self.snapshot))
+        self.assertEqual(bom.get_table_data().headers, ["Qty", "Reference", "Part"])
+        self.assertTrue(all(row[0] == "1" and row[2] == "" for row in bom.get_table_data().components))
+        self.assertEqual(bom.get_notes()[0], "No component has the field LCSC, so its column is empty.")
+        saved = bom.export_data()
+        self.assertEqual((saved["grouped_by"], saved["parameters"][1]), ("LCSC", {"field": "LCSC", "rename": "Part"}))
+        lcsc = next(f for f in bom.get_available_fields() if f.parameter == "LCSC")
+        bom.modify_item_from_config_table(lcsc.index, False, "")
+        self.assertEqual(bom.get_notes(), [])
+
+    def test_xlsx_values_are_always_text(self):
+        try:
+            import openpyxl
+        except ImportError:
+            self.skipTest("openpyxl is not installed")
+        path = os.path.join(self.tmp, "a.xlsx")
+        export_table(path, TableData(["A"], [["=5V"], ["x\x0bz"]]), "xlsx")
+        book = openpyxl.load_workbook(path)
+        self.assertEqual([(c.value, c.data_type) for c in book.active["A"]][1:], [("=5V", "s"), ("xz", "s")])
+        book.close()
 
     def test_hiding_grouped_field_removes_grouping(self):
         bom = self.bom_with_columns("Reference", "Value", "MPN")
@@ -259,18 +306,18 @@ class BOMTests(ManagerTestCase):
     def test_invalid_config_is_rejected_without_changes(self):
         bom = self.bom_with_columns("Reference")
         before = bom.get_table_data()
-        path = self.write_json("bad.json", {"parameters": [{"field": "Value"}], "output": {"format": 9}})
+        bad = {"parameters": [{"field": "Value"}], "output": {"format": 9}}
         with self.assertRaises(ExportError) as ctx:
-            bom.import_configs(path)
+            bom.import_data(bad)
         self.assertIn("output.format", str(ctx.exception))
         self.assertEqual(bom.get_table_data(), before)
 
     def test_broken_project_config_is_reported(self):
-        with open(os.path.join(self.tmp, BOM_CONFIG_FILENAME), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.tmp, OLD_FILES[BOM_SECTION]), "w", encoding="utf-8") as f:
             f.write("{ not json")
         bom = BOMManager(self.project)
         self.assertEqual(len(bom.load_errors), 1)
-        self.assertIn("JSON", bom.load_errors[0])
+        self.assertIn("bom_config.json", bom.load_errors[0])
 
     def test_generate_without_columns_explains_why(self):
         with self.assertRaises(ExportError) as ctx:
@@ -317,8 +364,6 @@ class UnsavedBoardTests(unittest.TestCase):
             self.assertEqual(bom.default_output_name(), "BOM")
             with self.assertRaises(ExportError):
                 bom.generate_file()
-            with self.assertRaises(ExportError):
-                bom.save_to_project()
             self.assertEqual(set(os.listdir(tmp)), before)
         finally:
             os.chdir(cwd)

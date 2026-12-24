@@ -8,16 +8,13 @@ from typing import Callable
 from shapely.geometry import Polygon
 
 from .geometry import MAX_CHORD_ERROR_NM, flatten_arc, mm_to_nm, nm_to_mm
-from .obstacles import ArcObstacle, CircleObstacle, ObstacleIndex, SegmentObstacle, ShapeObstacle, ZoneObstacle
-from .snapshot import BoardSnapshot
+from .obstacles import ArcObstacle, CircleObstacle, Obstacle, ObstacleIndex, SegmentObstacle, ShapeObstacle, ZoneObstacle
+from .snapshot import BoardSnapshot, TrackData, ViaData
 from .types import DesignRules, ViaSpec
 
 
 # Candidates examined between two progress calls.
 PROGRESS_EVERY = 500
-
-# BoardLayer values of F.Cu and B.Cu. Importing them would need kipy here.
-_OUTER_LAYERS = (3, 34)
 
 # Receives a status message, and can_cancel=False once stopping is no longer possible.
 # Returns False to stop.
@@ -79,23 +76,60 @@ def check_board_minimums(via: ViaSpec, rules: DesignRules) -> None:
 
 
 def via_rules(snapshot: BoardSnapshot, via: ViaSpec, net_name: str) -> ViaRules:
-    clearance = mm_to_nm(via.clearance_mm)
     rules = snapshot.rules
     return ViaRules(
         radius=mm_to_nm(via.copper_diameter_mm) // 2,
         drill_radius=mm_to_nm(via.drill_diameter_mm) // 2,
-        clearance=max(clearance, snapshot.net_clearance.get(net_name, 0), rules.min_clearance),
-        edge_clearance=max(clearance, rules.copper_edge_clearance),
-        hole_to_hole=max(clearance, rules.hole_to_hole),
-        hole_clearance=max(clearance, rules.hole_clearance),
+        clearance=max(snapshot.net_clearance.get(net_name, 0), rules.min_clearance),
+        edge_clearance=rules.copper_edge_clearance,
+        hole_to_hole=rules.hole_to_hole,
+        hole_clearance=rules.hole_clearance,
     )
 
 
-def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "") -> ObstacleIndex:
+def check_spacing(name: str, spacing: int, rules: ViaRules) -> None:
+    if spacing < rules.via_to_via:
+        raise ValueError(f"The {name} must be at least {nm_to_mm(rules.via_to_via):g} mm: "
+                         "the via plus the clearance of the board.")
+
+
+def via_distance(rules: ViaRules, via: ViaData) -> int:
+    """Centre-to-centre distance from a new via to one on the board."""
+    return max(
+        rules.required_from_copper(via.diameter // 2, max(rules.clearance, via.clearance)),
+        rules.required_from_hole(via.drill // 2),
+    )
+
+
+def existing_vias(snapshot: BoardSnapshot, rules: ViaRules, net_name: str, spacing: int) -> ObstacleIndex:
+    """The vias the net already has: one closer than the spacing does the work of a new one."""
+    index = ObstacleIndex()
+    for via in snapshot.vias:
+        if via.net == net_name:
+            index.add(CircleObstacle(*via.position, max(via_distance(rules, via), spacing)))
+    return index
+
+
+def track_obstacle(track: TrackData, required: int) -> Obstacle:
+    """Points within `required` of the centerline of a track."""
+    if track.mid is None:
+        return SegmentObstacle(*track.start, *track.end, required)
+    points = flatten_arc(track.start, track.mid, track.end)
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    # The chords cut inside the curve by at most MAX_CHORD_ERROR_NM.
+    e = MAX_CHORD_ERROR_NM + 1
+    box = (min(xs) - e, min(ys) - e, max(xs) + e, max(ys) + e)
+    return ArcObstacle(track.start, track.mid, track.end, box, required)
+
+
+def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "", extra: int = 0,
+                    near_nets: frozenset[str] = frozenset()) -> ObstacleIndex:
     """Everything a new via must keep away from.
 
     Copper of own_net needs no clearance: its tracks do not block, and its pads
     only must not be touched. Without own_net, every net blocks the same.
+    `extra` is added to the distance to copper, except the one of near_nets.
     Zones are apart, in build_zone_obstacles.
     """
     def same_net(net: str) -> bool:
@@ -107,8 +141,9 @@ def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "")
             copper_required = rules.radius
             hole_required = rules.drill_radius + pad.hole_radius + rules.hole_to_hole
         else:
-            copper_required = rules.required_from_copper(0, max(rules.clearance, pad.clearance))
-            hole_required = rules.required_from_hole(pad.hole_radius)
+            added = 0 if pad.net in near_nets else extra
+            copper_required = rules.required_from_copper(0, max(rules.clearance, pad.clearance)) + added
+            hole_required = rules.required_from_hole(pad.hole_radius) + added
         hole = CircleObstacle(*pad.position, hole_required) if pad.hole_radius > 0 else None
         if not pad.copper.is_empty:
             index.add(ShapeObstacle(pad.copper, copper_required, hole))
@@ -117,27 +152,15 @@ def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "")
 
     # Vias of any net: two holes must not be stacked.
     for via in snapshot.vias:
-        clearance = max(rules.clearance, via.clearance)
-        required = max(
-            rules.required_from_copper(via.diameter // 2, clearance),
-            rules.required_from_hole(via.drill // 2),
-        )
-        index.add(CircleObstacle(*via.position, required))
+        index.add(CircleObstacle(*via.position, via_distance(rules, via) + extra))
 
     for track in snapshot.tracks:
         if same_net(track.net):
             continue
         required = rules.required_from_copper(track.width // 2, max(rules.clearance, track.clearance))
-        if track.mid is None:
-            index.add(SegmentObstacle(*track.start, *track.end, required))
-        else:
-            points = flatten_arc(track.start, track.mid, track.end)
-            xs = [p[0] for p in points]
-            ys = [p[1] for p in points]
-            # The chords cut inside the curve by at most MAX_CHORD_ERROR_NM.
-            e = MAX_CHORD_ERROR_NM + 1
-            box = (min(xs) - e, min(ys) - e, max(xs) + e, max(ys) + e)
-            index.add(ArcObstacle(track.start, track.mid, track.end, box, required))
+        if track.net not in near_nets:
+            required += extra
+        index.add(track_obstacle(track, required))
 
     for keepout in snapshot.via_keepouts:
         index.add(ShapeObstacle(keepout, rules.radius))
@@ -146,26 +169,27 @@ def build_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str = "")
     for edge in snapshot.edges:
         index.add(ShapeObstacle(edge, edge_required))
 
-    graphic_required = rules.required_from_copper(0, rules.clearance)
+    graphic_required = rules.required_from_copper(0, rules.clearance) + extra
     for graphic in snapshot.copper_graphics:
         index.add(ShapeObstacle(graphic, graphic_required))
     return index
 
 
-def build_zone_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str) -> tuple[ObstacleIndex, ObstacleIndex]:
-    """The zones of other nets, on the outer layers and on the inner ones."""
+def build_zone_obstacles(snapshot: BoardSnapshot, rules: ViaRules, own_net: str, extra: int = 0) -> ObstacleIndex:
+    """The zones of other nets."""
     own_fills: dict[int, list] = {}
     for zone in snapshot.zones:
         if zone.net == own_net:
             for layer, fill in zone.fills.items():
                 own_fills.setdefault(layer, []).append(fill)
 
-    outer, inner = ObstacleIndex(), ObstacleIndex()
+    index = ObstacleIndex()
     for zone in snapshot.zones:
         if zone.net == own_net or zone.outline.is_empty:
             continue
-        required = rules.required_from_copper(0, max(rules.clearance, zone.clearance))
+        required = rules.required_from_copper(0, max(rules.clearance, zone.clearance)) + extra
         for layer in zone.layers:
-            index = outer if layer in _OUTER_LAYERS else inner
-            index.add(ZoneObstacle(zone.outline, zone.fills.get(layer, Polygon()), own_fills.get(layer, []), required))
-    return outer, inner
+            index.add(ZoneObstacle(
+                zone.id, zone.outline, zone.fills.get(layer, Polygon()), own_fills.get(layer, []), required,
+            ))
+    return index

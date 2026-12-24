@@ -1,9 +1,13 @@
-import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 
+import { amongBoxes, BoardPicker } from '../../core/board-picker';
 import { Bridge } from '../../core/bridge';
 import { ComponentScope } from '../../core/component-scope';
+import { checkedOf } from '../../core/events';
 import { Job, Outcome } from '../../core/job';
 import { boardLoader } from '../../core/loader';
+import { Losses, lossWarnings } from '../../core/losses';
+import { Refill } from '../../core/refill';
 import { ZoomView } from '../../core/zoom-view';
 import { JobStatus } from '../../shared/job-status';
 import { NumberField } from '../../shared/number-field';
@@ -12,7 +16,7 @@ import { Option, Segmented } from '../../shared/segmented';
 import { Split } from '../../shared/split';
 import { ToolPage } from '../../shared/tool-page';
 import { ZoomControls } from '../../shared/zoom-controls';
-import { isIncluded, newRadius, Options, Pad } from './rounding';
+import { gainsCopper, isIncluded, newRadius, OBSTACLES, Options, Pad } from './rounding';
 
 type Side = 'front' | 'back';
 
@@ -21,6 +25,8 @@ interface Drawing {
   outline: string;
   /** What the board edge covers: min x, min y, max x, max y. */
   bounds: number[] | null;
+  losses: Losses;
+  zones: boolean;
 }
 
 interface Result {
@@ -29,6 +35,8 @@ interface Result {
   unchanged: number;
   /** The ones with corners less round than before. */
   grown: number;
+  refilled: boolean;
+  refill_error: string;
 }
 
 const ID = 'pad-rounding';
@@ -42,6 +50,7 @@ const CLOSE_UP_MM = 30;
   styleUrl: './pad-rounding.css',
 })
 export class PadRounding {
+  protected readonly checkedOf = checkedOf;
   protected readonly sides: Option<Side>[] = [
     { value: 'front', label: 'Front' },
     { value: 'back', label: 'Back' },
@@ -53,6 +62,8 @@ export class PadRounding {
   protected readonly scope = new ComponentScope(ID, this.bridge, this.job, () => this.refresh());
   protected readonly pads = signal<Pad[]>([]);
   protected readonly outline = signal('');
+  private readonly losses = signal<Losses>({});
+  protected readonly hasZones = signal(false);
   protected readonly side = signal<Side>('front');
 
   protected readonly percent = signal(25);
@@ -62,6 +73,7 @@ export class PadRounding {
   protected readonly smd = signal(true);
   protected readonly through = signal(false);
   protected readonly rounded = signal(false);
+  protected readonly refill = inject(Refill);
 
   protected readonly loader = boardLoader(async () => {
     await this.draw();
@@ -92,6 +104,14 @@ export class PadRounding {
       rounded: this.inScope().filter((p) => p.corners === 'round' && isIncluded(p, kinds)).length,
     };
   });
+  protected readonly obstacles = computed(() => {
+    const pads = this.inScope().filter((p) => p.obstacle);
+    const rows = Object.entries(OBSTACLES).map(([obstacle, text]) => ({
+      text,
+      count: pads.filter((p) => p.obstacle === obstacle).length,
+    }));
+    return { count: pads.length, rows: rows.filter((r) => r.count) };
+  });
   /** New radius of the pads that change. */
   private readonly radii = computed(() => {
     const radii = new Map<string, number>();
@@ -103,6 +123,13 @@ export class PadRounding {
     return radii;
   });
   protected readonly changes = computed(() => this.radii().size);
+  protected readonly warnings = computed(() => {
+    const radii = this.radii();
+    const changed = this.inScope().filter((p) => radii.has(p.id));
+    const grown = changed.filter((p) => gainsCopper(p, radii.get(p.id)!)).length;
+    const copper = `${grown === 1 ? '1 pad gets' : `${grown} pads get`} more copper than now, closer to what is around.`;
+    return [...(grown ? [copper] : []), ...lossWarnings(changed.map((p) => p.component), this.losses())];
+  });
   protected readonly drawn = computed(() =>
     this.pads()
       .filter((pad) => pad[this.side()])
@@ -112,23 +139,18 @@ export class PadRounding {
         selected: this.scope.selectedIds().has(pad.id),
       })),
   );
+  protected readonly picker = new BoardPicker(this.zoom, this.scope, amongBoxes(() => this.drawn().map(({ pad }) => pad)));
   protected readonly closeUp = computed(() => this.zoom.view().width < CLOSE_UP_MM);
   protected readonly hasBack = computed(() => this.pads().some((p) => p.back));
   protected readonly busy = computed(() => this.job.state().kind === 'running');
 
-  constructor() {
-    // A Ctrl+Z in KiCad changes the pads without notice: when coming back to this window they are read again.
-    const refresh = () => this.refresh();
-    window.addEventListener('focus', refresh);
-    inject(DestroyRef).onDestroy(() => window.removeEventListener('focus', refresh));
-  }
-
   protected apply(): void {
-    const args = { options: this.options(), scope: this.scope.value() };
+    const args = { options: this.options(), scope: this.scope.value(), refill: this.refill.mode() };
     void this.job.run('Updating the pads...', async (job) => {
+      await this.scope.settled();
       const result = await this.bridge.call<Result>(ID, 'apply', args, job);
       await this.draw().catch(() => undefined);
-      return describe(result);
+      return describe(result, this.hasZones());
     });
   }
 
@@ -139,17 +161,13 @@ export class PadRounding {
     });
   }
 
-  protected checkedOf(event: Event): boolean {
-    return (event.target as HTMLInputElement).checked;
-  }
-
   private refresh(): void {
     if (this.busy() || !this.loader.ready()) return;
     void this.draw().catch(() => undefined);
   }
 
   private async draw(): Promise<void> {
-    const { pads, outline, bounds } = await this.bridge.call<Drawing>(ID, 'drawing');
+    const { pads, outline, bounds, losses, zones } = await this.bridge.call<Drawing>(ID, 'drawing');
     const [x0, y0, x1, y1] = [[], [], [], []] as number[][];
     for (const pad of pads) {
       const reach = Math.hypot(pad.width, pad.height) / 2;
@@ -165,19 +183,23 @@ export class PadRounding {
     if (corners.every(Number.isFinite)) this.zoom.show(corners);
     this.pads.set(pads);
     this.outline.set(outline);
+    this.losses.set(losses);
+    this.hasZones.set(zones);
   }
 }
 
-function describe({ rounded, squared, grown }: Result): Outcome {
+function describe({ rounded, squared, grown, refilled, refill_error }: Result, hasZones: boolean): Outcome {
   const count = rounded + squared;
   if (!count) return { title: 'Nothing to change', detail: 'The pads already had these corners.' };
   const pads = count === 1 ? '1 pad' : `${count} pads`;
   return {
     title: rounded ? `Corners changed on ${pads}` : `${pads} made square`,
     detail: [
-      grown ? `${grown === count ? 'They' : `${grown} of them`} have more copper now: refill the zones with B in KiCad and run the DRC.` : '',
-      'Press Ctrl+Z in KiCad to undo.',
+      refill_error ? `The zones were not refilled: ${refill_error}` : '',
+      hasZones && !refilled ? 'Press B in KiCad to refill the zones.' : '',
+      grown ? `${grown === count ? 'They' : `${grown} of them`} have more copper now: run the DRC.` : '',
+      refilled ? 'To undo, press Ctrl+Z in KiCad twice.' : 'Press Ctrl+Z in KiCad to undo.',
     ].filter(Boolean).join('\n'),
-    tone: grown ? 'warn' : 'ok',
+    tone: grown || refill_error ? 'warn' : 'ok',
   };
 }

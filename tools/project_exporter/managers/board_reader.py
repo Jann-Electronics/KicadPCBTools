@@ -75,6 +75,16 @@ def _coordinates(vector) -> Coordinates:
     return Coordinates(x=nm_to_mm(vector.x), y=nm_to_mm(vector.y))
 
 
+def _expand(board: Board, texts: list[str]) -> list[str]:
+    """Replaces the text variables of the project. Unknown ones stay as they are."""
+    pending = [i for i, text in enumerate(texts) if "${" in text]
+    if pending:
+        texts = list(texts)
+        for i, text in zip(pending, board.expand_text_variables([texts[i] for i in pending])):
+            texts[i] = text
+    return texts
+
+
 def read_board(board: Board) -> BoardSnapshot:
     """Read the open board. API exceptions (ApiError, ConnectionError) are propagated."""
     snapshot = BoardSnapshot()
@@ -87,9 +97,8 @@ def read_board(board: Board) -> BoardSnapshot:
         snapshot.project_path = document.project.path
 
     title_block = board.get_title_block_info()
-    snapshot.title = title_block.title
-    snapshot.company = title_block.company
-    snapshot.revision = title_block.revision
+    snapshot.title, snapshot.company, snapshot.revision = _expand(
+        board, [title_block.title, title_block.company, title_block.revision])
 
     snapshot.origins = BoardOrigins(
         grid=_coordinates(board.get_origin(BoardOriginType.BOT_GRID)),
@@ -99,5 +108,8 @@ def read_board(board: Board) -> BoardSnapshot:
 
     for fp in read_footprints(board):
         snapshot.components[fp.id.value] = footprint_to_component(fp)
+    fields = [(c.fields, name) for c in snapshot.components.values() for name in c.fields]
+    for (values, name), text in zip(fields, _expand(board, [values[name] for values, name in fields])):
+        values[name] = text
 
     return snapshot

@@ -1,8 +1,18 @@
 # PCB Tools
 
-Ten tools for the KiCad 10 PCB editor, in one window. Select something in KiCad, open a tool, and see the result on your board before anything is written. Every change can be undone with Ctrl+Z in KiCad.
+Eleven tools for the KiCad 10 PCB editor, in one window. Select something in KiCad, open a tool, and see the result on your board before anything is written. Every change can be undone with Ctrl+Z in KiCad.
 
-![The home page lists the ten tools](docs/images/home.png)
+![The home page lists the eleven tools](docs/images/home.png)
+
+The bar at the top is the same on every screen, with what is common to all the tools:
+
+- **Import from another project:** brings its export settings, impedance profiles, silkscreen templates and saved views. It opens on the home page.
+- **Refill zones:** what happens to the zones after a tool changes the copper: all of them are refilled, only those the change touches, or none. It is remembered.
+- **Theme:** light, dark, or the same as KiCad.
+- **About:** the version of the plugin, the website of Jann Electronics, the source code and Report a bug.
+- **Padlock:** closed, the window stays on top of the others. Open, they can cover it. It is remembered.
+
+The home page also lists the warnings: what a tool made and no longer matches the board, such as a shield whose track moved. Ignore hides one until it changes.
 
 PCB Tools talks to KiCad through its IPC API, so it runs next to the editor: you can keep working in KiCad while the window is open.
 
@@ -10,7 +20,7 @@ PCB Tools talks to KiCad through its IPC API, so it runs next to the editor: you
 
 ### Via Stitching
 
-Fills copper zones with stitching vias, on a rectangular or concentric grid. Vias that would be too close to other copper are skipped, and the preview shows every new via before it is placed. Placed vias are kept in a group, so you can remove them later in one step.
+Fills copper zones with stitching vias, on a rectangular or concentric grid, or in a row along the edge. Vias that would be too close to other copper are skipped, and the preview shows every new via before it is placed. Placed vias are kept in a group, so you can remove them later in one step.
 
 ![Via Stitching fills the GND zone with a 1 mm grid](docs/images/via-stitching.png)
 
@@ -24,11 +34,19 @@ Lines one or both sides of a track with vias of a net you choose, usually GND, f
 
 [More about Route Shielding](docs/tools/route-shielding.md)
 
+### Differential Pairs
+
+Draws both tracks of a differential pair at once, with the width and gap of its net class. Click a pad, click each corner, press V to change layer with vias, and click the pads at the other end: the pair snaps to them. What is too close turns red. Draw all the pairs and place them in one step. The pairs already routed are there too, to change or delete them. It also lists what is missing in each pair, and can suggest a route.
+
+![Differential Pairs with three routed pairs, one of them being changed](docs/images/differential-pairs.png)
+
+[More about Differential Pairs](docs/tools/differential-pairs.md)
+
 ### Board Rotate
 
 Turns the whole board so any side is level, then turns it back. It is meant for boards with hexagonal, triangular or other odd outlines, so you can route at 0 and 45 degrees along a slanted side. You choose the turning point, save named views, and the board always returns to the same place.
 
-![Board Rotate previews the board turned 30 degrees around its center](docs/images/board-rotate.png)
+![Board Rotate previews the board turned 30 degrees around a component](docs/images/board-rotate.png)
 
 [More about Board Rotate](docs/tools/board-rotate.md)
 
@@ -64,13 +82,13 @@ Shows or hides the reference designators of the selected components, or of every
 
 [More about Toggle References](docs/tools/toggle-references.md)
 
-### Label Editor
+### Silkscreen Art
 
-Draws silkscreen labels with exact sizes: shapes, text and cut-out text. Select a connector and it starts from its pins, with one text for each net. Templates are saved in the project, and a label can be placed on the front or the back.
+Draws labels and other silkscreen art with exact sizes: shapes, curves, text and cut-out text. It also imports a logo from an SVG file. Select a connector and it starts from its pins, with one text for each net. The drawing is cut around pads and the silkscreen of the components, and the editor warns about what else it covers. Templates are kept for the project or for all of them, and a drawing can be placed on the front or the back.
 
-![Label Editor builds a label from the pins of a 4-pin connector](docs/images/label-editor.png)
+![Silkscreen Art builds a label from the pins of a 4-pin connector](docs/images/silkscreen-art.png)
 
-[More about Label Editor](docs/tools/label-editor.md)
+[More about Silkscreen Art](docs/tools/silkscreen-art.md)
 
 ### Detach Silkscreen
 
@@ -100,7 +118,21 @@ You can also download the ZIP from [Releases](https://github.com/Jann-Electronic
 
 ## Status
 
-Version 1.1.0. Tested with KiCad 10.0.9 on Windows 11. It has not been tested on Linux or macOS yet.
+Version 1.2.0. Tested with KiCad 10.0.9 on Windows 11. It has not been tested on Linux or macOS yet.
+
+New since 1.1.0:
+
+- Differential Pairs, a new tool.
+- Label Editor is now Silkscreen Art: it imports SVG files, has ellipses, curves and ready shapes, and cuts the drawing around pads and silkscreen.
+- The bar at the top, with the padlock, a single choice of which zones are refilled, and Import from another project.
+- Warnings about what no longer matches the board.
+- Pads, components and tracks can be selected in the previews, and Board Rotate turns around the pad or component you click.
+- Via Stitching places a row along the edge and lets you choose the zones. In both via tools a placed group can be edited, and the spacing can be checked against a frequency.
+- All the tools keep their data in one file, `pcb_tools.json`. What earlier versions saved is still read.
+
+## Report a bug
+
+Press About, then Report a bug: it opens a form on GitHub with the versions filled in. You need a GitHub account, and the report is public, so check that the screenshots show nothing private.
 
 ## Development
 
@@ -112,4 +144,4 @@ How it is built, how to change the interface, add a tool and run the tests: [doc
 
 ## Screenshots
 
-The screenshots use the RoyalBlue54L Feather demo board that comes with KiCad, under the CERN-OHL-P-2.0 license. The Route Shielding one uses a small test board.
+The screenshots use the RoyalBlue54L Feather demo board that comes with KiCad, under the CERN-OHL-P-2.0 license. The Impedance Profiles one uses the CM5 MINIMA demo board, and the Route Shielding, Differential Pairs and Silkscreen Art ones use small test boards.

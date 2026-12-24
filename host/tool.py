@@ -17,6 +17,12 @@ def poll(method: Callable) -> Callable:
     return method
 
 
+def local(method: Callable) -> Callable:
+    """Like command, but for what does not use KiCad: it does not wait for the running operation, which can be changing the same data."""
+    method.exposed = "local"
+    return method
+
+
 class Tool:
     """Receives and returns only data that can be written as JSON."""
 

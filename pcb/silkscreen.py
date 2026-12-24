@@ -9,6 +9,7 @@ from kipy.proto.common.types.base_types_pb2 import GraphicFillType
 
 from .board_reader import shape_paths
 from .geometry import nm_to_mm
+from .items import new_command
 
 FRONT, BACK = BoardLayer.BL_F_SilkS, BoardLayer.BL_B_SilkS
 HAIRLINE_MM = 0.05
@@ -27,10 +28,17 @@ def graphics_in(items) -> list:
 
 def read_loose(board) -> list:
     """Drawings and texts that belong to the board and not to a component, on any layer."""
-    command = GetItems()
-    command.header.document.CopyFrom(board.document)
+    command = new_command(board, GetItems)
     command.types.extend([KiCadObjectType.KOT_PCB_SHAPE, KiCadObjectType.KOT_PCB_TEXT])
     return graphics_in(board.client.send(command, GetItemsResponse).items)
+
+
+def straighten(item) -> None:
+    """Gives a text the angle KiCad draws it with inside a component; loose ones are not straightened."""
+    if isinstance(item, BoardText) and item.text.attributes.keep_upright:
+        angle = item.text.attributes.angle
+        if 90 < angle.value_degrees % 360 <= 270:
+            angle.value_degrees = (angle.value_degrees + 180) % 360
 
 
 def text_shapes(board, texts: list) -> list:
@@ -44,17 +52,27 @@ def text_shapes(board, texts: list) -> list:
     return [entry.shapes.shapes for entry in reply.text_with_shapes]
 
 
-def draw_groups(board, groups: list[list]) -> list[dict]:
-    """For each group, its strokes on each side."""
+def draw_items(board, groups: list[list]) -> list[list[tuple]]:
+    """For each group, its items with the shapes KiCad draws them with."""
     texts = [item for group in groups for item in group if isinstance(item, BoardText)]
     shapes_of = {id(item): shapes for item, shapes in zip(texts, text_shapes(board, [t.text for t in texts]))}
-    drawn = []
-    for group in groups:
-        sides = {FRONT: [], BACK: []}
-        for item in group:
-            sides[item.layer].extend([item.shape] if isinstance(item, BoardGraphicShape) else shapes_of[id(item)])
-        drawn.append({"front": strokes(sides[FRONT]), "back": strokes(sides[BACK])})
-    return drawn
+    return [
+        [(item, [item.shape] if isinstance(item, BoardGraphicShape) else shapes_of[id(item)]) for item in group]
+        for group in groups
+    ]
+
+
+def draw_groups(board, groups: list[list]) -> list[dict]:
+    """For each group, its strokes on each side."""
+    return [side_strokes(drawn) for drawn in draw_items(board, groups)]
+
+
+def side_strokes(drawn: list[tuple]) -> dict:
+    """'drawn' is one group of draw_items."""
+    sides = {FRONT: [], BACK: []}
+    for item, shapes in drawn:
+        sides[item.layer].extend(shapes)
+    return {"front": strokes(sides[FRONT]), "back": strokes(sides[BACK])}
 
 
 def strokes(shapes) -> list[dict]:

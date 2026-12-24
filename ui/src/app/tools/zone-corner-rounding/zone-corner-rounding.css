@@ -6,7 +6,7 @@
 .side { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
 .settings { padding: 16px 20px; }
 .notice { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--line); color: var(--warn); }
-.with-button { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; }
+.with-button { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; }
 summary { color: var(--muted); cursor: pointer; }
 details .group { margin-top: 10px; }
 
@@ -22,6 +22,8 @@ details .group { margin-top: 10px; }
 .line { stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 .dashed { stroke-dasharray: 5 4; }
 .corner { cursor: pointer; }
+.box { fill: var(--kc-silk); fill-opacity: 0.12; stroke: var(--kc-silk); }
+.clickable { user-select: none; }
 .canvas-note { position: absolute; bottom: 10px; left: 14px; pointer-events: none; }
 
 @media (max-width: 839px) {

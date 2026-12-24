@@ -1,99 +1,95 @@
-.heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.screen { display: grid; grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.profiles-pane { align-content: start; padding: 16px; border-right: 1px solid var(--line); overflow-y: auto; }
+.work { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.editor { min-height: 0; container-type: inline-size; padding: 16px 20px; overflow-y: auto; }
+/* It follows the layers and takes the space they leave, but always keeps a third of the window. */
+.board.group { flex: 1 0 36vh; max-height: max-content; margin: 0; padding: 12px 20px; border-top: 1px solid var(--line-strong); overflow-y: auto; }
+/* Wider than this, the eye loses the row. */
+:is(.setup, .design), .board > :not(.hint) { max-width: 980px; }
+
+.heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.heading h2 { margin-right: auto; }
+.board .heading h2 { margin-right: 8px; }
+.board .heading :is(.select, .input) { width: 150px; }
+.board .all { margin-left: auto; }
+
 .profiles { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.profiles button {
+.profiles li { position: relative; border: 1px solid var(--line); border-radius: var(--radius); }
+.profiles li:hover { background: var(--accent-soft); }
+.profiles li.on { border-color: var(--accent); background: var(--accent-soft); }
+.profiles .open {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 12px;
+  gap: 0 10px;
   width: 100%;
   padding: 7px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: 0;
+  border-radius: inherit;
   background: none;
   text-align: left;
   cursor: pointer;
 }
-.profiles button:hover { background: var(--accent-soft); }
-.profiles button.on { border-color: var(--accent); background: var(--accent-soft); }
+.trash { position: absolute; right: 5px; bottom: 4px; padding: 3px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.trash:hover:not(:disabled) { color: var(--danger); }
+.trash app-glyph { zoom: 0.75; }
+.confirm { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 10px; }
+.confirm p { width: 100%; overflow-wrap: anywhere; }
 .profiles .name { font-weight: 560; overflow-wrap: anywhere; }
-.profiles .class { grid-column: 1 / -1; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.starters { display: flex; flex-wrap: wrap; gap: 6px; }
+.profiles .state { grid-column: 1 / -1; padding-right: 24px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.fits { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .ok { color: var(--accent); }
 .bad { color: var(--danger); }
-.warn, .profiles .class.warn { color: var(--warn); }
+.warn, .profiles .state.warn { color: var(--warn); }
 
+.setup { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; padding-bottom: 16px; }
+.setup .name-field { flex: 1 1 150px; max-width: 260px; }
+.setup app-number-field { width: 92px; }
+.setup .check { margin-bottom: 6px; }
+
+.design { display: grid; grid-template-columns: minmax(0, 1fr) 250px; align-items: start; gap: 20px; }
+.design .group { margin: 0; }
+.layers .table :is(td, th) { padding-inline: 6px; }
+.layers .select { min-width: 134px; max-width: 200px; }
+.layers .table input[type='checkbox'] { display: block; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.layers .bare { width: 76px; }
+.layers .select + .select { margin-top: 4px; }
+.layers small { display: block; }
+.layers .unused { color: var(--muted); }
+.pick { padding: 0; border: 0; background: none; font-weight: 560; cursor: pointer; }
+.stackup { margin: 8px 0; }
+.follow { justify-self: start; }
+.right { text-align: right; }
 summary { color: var(--muted); cursor: pointer; }
 details .group { margin-top: 10px; }
-.follow { justify-self: start; }
-.fit-gap { justify-self: end; }
-.result { text-align: right; }
-.delete { margin-top: 22px; }
 
-.changes { width: 100%; border-collapse: collapse; }
-.changes th { padding: 4px 0; color: var(--muted); font-weight: 400; text-align: left; }
-.changes tbody th { color: inherit; }
-.changes td, .changes thead th:not(:first-child) { padding: 4px 0 4px 10px; text-align: right; }
-.changes tbody tr { border-top: 1px solid var(--line); }
-.routed :is(td, th) { vertical-align: top; white-space: nowrap; }
-.routed :is(td, thead th:not(:first-child)) { padding-left: 6px; }
-.routed .check { gap: 6px; }
-.routed small { display: block; white-space: nowrap; color: var(--muted); font-size: 12px; }
-.routed .show {
-  display: block;
-  margin-left: 22px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-.routed .show:hover:not(:disabled) { color: var(--accent); }
+app-cross-section, .side .blank { height: 200px; border-radius: var(--radius); }
+.readout { display: grid; gap: 2px; margin: 0; font-size: 13px; }
+.readout div { display: flex; justify-content: space-between; gap: 10px; }
+.readout dt { color: var(--muted); }
+.readout dd { margin: 0; text-align: right; }
+.blank { display: grid; place-items: center; margin: 0; padding: 20px; background: var(--kc-bg); color: #a9bbd0; text-align: center; }
+
+.changes tbody th { position: static; padding: 5px 10px; background: none; box-shadow: none; border-bottom: 1px solid var(--line); color: inherit; }
+.changes .check { display: inline-flex; margin-right: 8px; }
+.changes :is(.check, .show) { vertical-align: middle; }
 .changes .changed { color: var(--accent); font-weight: 640; }
+.show { padding: 0; border: 0; background: none; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.show:hover:not(:disabled) { color: var(--accent); }
 
-.preview { display: grid; grid-template-rows: auto minmax(200px, 1fr) auto; min-width: 0; min-height: 0; overflow-y: auto; }
-.readout {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 4px 26px;
-  margin: 0;
-  padding: 12px 18px 10px;
-  background: var(--kc-bg);
-  color: #e7efec;
+.clip { max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+
+@container (max-width: 760px) {
+  .design { grid-template-columns: minmax(0, 1fr); }
 }
-.readout dt { color: #a9bbd0; font-size: 12.5px; }
-.readout dd { margin: 0; }
-.readout .main dd { min-width: 6ch; font-size: 1.5rem; font-stretch: 112%; font-weight: 640; line-height: 1.15; }
-.blank { display: grid; place-items: center; padding: 20px; background: var(--kc-bg); color: #a9bbd0; text-align: center; }
-.blank.alone { grid-row: 1 / 3; }
-
-.stackup {
-  display: grid;
-  grid-row: 3;
-  grid-template-rows: minmax(0, 1fr) auto;
-  min-height: 0;
-  max-height: 46vh;
-  border-top: 1px solid var(--line);
+/* With little height the whole column scrolls, instead of leaving a sliver of each part. */
+@media (max-height: 699px), (max-width: 859px) {
+  .work { display: block; overflow-y: auto; }
+  .editor { overflow: visible; }
 }
-.source { max-width: none; padding: 7px 12px; border-top: 1px solid var(--line); }
-.table td { color: var(--muted); }
-.table tr.copper td { color: var(--text); }
-.table tr.copper td.ok { color: var(--accent); }
-.table tr.copper td.bad { color: var(--danger); }
-.table input { display: block; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
-.pick { padding: 0; border: 0; background: none; font-weight: 560; cursor: pointer; }
-
-.question { flex: 1; overflow-wrap: anywhere; }
-.clip { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
-
-/* With little height the whole column scrolls, instead of squashing the drawing. */
-@media (max-height: 679px) {
-  .preview { grid-template-rows: auto 200px max-content; }
-  .stackup { grid-template-rows: max-content auto; max-height: none; }
-}
-@media (max-width: 719px) {
-  .stackup { display: none; }
+@media (max-width: 859px) {
+  .screen { display: block; overflow-y: auto; }
+  .work { overflow: visible; }
+  .profiles-pane { border: 0; border-bottom: 1px solid var(--line); }
+  .profiles { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
 }

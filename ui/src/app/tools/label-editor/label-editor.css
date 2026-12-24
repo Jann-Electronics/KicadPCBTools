@@ -26,24 +26,33 @@
 }
 .use:hover:not(:disabled) { background: var(--accent-soft); }
 .use span { min-width: 0; overflow-wrap: anywhere; }
-.use svg { flex: none; width: 76px; height: 40px; padding: 4px; border-radius: 4px; background: var(--kc-bg); color: var(--kc-silk); }
+.rename { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; }
+.icon { display: grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer; }
+.icon:hover { background: var(--accent-soft); color: var(--text); }
+.icon app-glyph { zoom: 0.8; }
 .save { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 
-.labels { display: grid; gap: 4px; max-height: 260px; margin: 0; padding: 0; overflow: auto; list-style: none; }
-.labels button {
+.labels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: 260px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.labels li.on { border-radius: var(--radius); background: var(--accent-soft); }
+.labels li.on > button { border-color: var(--accent); }
+.labels li > button {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
   width: 100%;
   min-height: 32px;
-  padding: 4px 10px;
+  padding: 4px 10px 4px 4px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: none;
   text-align: left;
   cursor: pointer;
 }
-.labels button:hover:not(:disabled) { background: var(--accent-soft); }
-.labels button:focus-visible { outline-offset: -2px; }
-.labels button > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.labels li > button:hover:not(:disabled) { background: var(--accent-soft); }
+.labels li > button:focus-visible { outline-offset: -2px; }
+.labels svg { width: 56px; height: 30px; padding: 3px; }
+.labels span:not(.hint) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.labels .hint { flex: none; }
+
+/* Room for the warnings: if it grew with each one, the drawing would jump under the pointer. */
+app-job-status { display: grid; align-items: center; min-height: 84px; }

@@ -1,38 +1,8 @@
-"""Reading, writing and validation of the configuration JSON files."""
-
-import json
-import os
+"""Validation of what is kept of the BOM and the Pick and Place."""
 from typing import Sequence
 
 from tools.project_exporter.utils.errors import ExportError
 from tools.project_exporter.models.configs import CONFIG_VERSION, OUTPUT_FORMATS, Output, Parameter
-
-
-def write_config(path: str, data: dict) -> str:
-    try:
-        directory = os.path.dirname(path)
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4, ensure_ascii=False)
-    except OSError as e:
-        raise ExportError(f"Could not save the configuration in {path}: {e.strerror or e}") from e
-    return path
-
-
-def read_config(path: str) -> dict:
-    try:
-        with open(path, "r", encoding="utf-8-sig") as f:
-            data = json.load(f)
-    except OSError as e:
-        raise ExportError(f"Could not read {path}: {e.strerror or e}") from e
-    except (ValueError, UnicodeDecodeError) as e:
-        raise ExportError(f"{path} is not a valid JSON file: {e}") from e
-
-    if not isinstance(data, dict):
-        raise ExportError(f"{path} does not contain a configuration.")
-
-    return data
 
 
 class ConfigValidator:
@@ -45,11 +15,9 @@ class ConfigValidator:
     def __init__(self) -> None:
         self.errors: list[str] = []
 
-    def raise_if_errors(self, path: str) -> None:
+    def raise_if_errors(self, name: str) -> None:
         if self.errors:
-            raise ExportError(
-                f"The configuration in {path} is not valid:\n- " + "\n- ".join(self.errors)
-            )
+            raise ExportError(f"The saved configuration of the {name} is not valid:\n- " + "\n- ".join(self.errors))
 
     def version(self, data: dict) -> int:
         # Files without "version" are format 1 (before this fix)

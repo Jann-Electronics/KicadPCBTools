@@ -1,3 +1,4 @@
+import { itemAt, Pickable } from '../../core/board-picker';
 import { distance, Point } from '../../core/geometry';
 import { Side } from './turn';
 
@@ -11,12 +12,13 @@ export interface Target {
   component?: string;
 }
 
-export interface Component {
-  id: string;
+/** The rectangle around its pads. */
+export interface Component extends Pickable {
   name: string;
-  x: number;
-  y: number;
 }
+
+/** What the next click on the board chooses; '' if it is not waiting for one. */
+export type Picking = '' | 'any' | 'component' | 'pad';
 
 export interface Places {
   middle: Point | null;
@@ -54,13 +56,37 @@ export function targetsOf({ middle, grid, drill, components, pads, sides }: Plac
   ];
 }
 
-export function padName(number: string): string {
+function padName(number: string): string {
   return number ? `pad ${number}` : 'pad without number';
 }
 
-/** The place closest to the pointer, or a free point if none is within reach. */
-export function pick(at: Point, targets: readonly Target[], reach: number): Target {
-  return nearest(at, targets, reach) ?? free([toStep(at[0]), toStep(at[1])]);
+/** The pad that covers this point. */
+export function padUnder(at: Point, pads: readonly Pickable[], targets: readonly Target[]): Target | undefined {
+  const pad = itemAt(pads, at);
+  return pad && targets.find((t) => t.id === pad.id);
+}
+
+/** What a click chooses without asking for it first: a pad, or the component if it is between its pads. */
+export function objectUnder(at: Point, { components, pads }: Pick<Places, 'components'> & { pads: readonly Pickable[] }, targets: readonly Target[]): Target | undefined {
+  const component = itemAt(components, at);
+  return padUnder(at, pads, targets) ?? (component && targets.find((t) => t.id === component.id));
+}
+
+/** Only one kind, the one under the pointer or the closest within reach. */
+export function pickKind(kind: 'component' | 'pad', at: Point, places: Parameters<typeof objectUnder>[1], targets: readonly Target[], reach: number): Target | null {
+  const under = objectUnder(at, places, targets);
+  const found = kind === 'component' ? targets.find((t) => under && t.id === under.component) : under && kindOf(under) === 'pad' ? under : undefined;
+  return found ?? nearest(at, targets.filter((t) => kindOf(t) === kind), reach);
+}
+
+/** 'component', 'pad', the id of a fixed place, or '' for a place that is not an object. */
+export function kindOf({ id, component }: Target): string {
+  return component ? (id === component ? 'component' : 'pad') : id;
+}
+
+/** The place closest to the pointer, the pad under it if none is within reach, or a free point. */
+export function pick(at: Point, targets: readonly Target[], reach: number, pads: readonly Pickable[] = []): Target {
+  return nearest(at, targets, reach) ?? padUnder(at, pads, targets) ?? free([toStep(at[0]), toStep(at[1])]);
 }
 
 /** The chosen one, on the board as it is now. */

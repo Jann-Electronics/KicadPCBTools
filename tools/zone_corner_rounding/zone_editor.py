@@ -43,10 +43,18 @@ def read_outer_outline(zone) -> list:
     arcs this plugin generates, so it can be recognized as a rounded corner.
     """
     polygons = zone.proto.outline.polygons
-    if not polygons:
-        return []
+    return _points_of(polygons[0].outline) if polygons else []
+
+
+def read_holes(zone) -> list[list]:
+    """The holes of the outline that read_outer_outline returns."""
+    polygons = zone.proto.outline.polygons
+    return [_points_of(hole) for hole in polygons[0].holes] if polygons else []
+
+
+def _points_of(line) -> list:
     points: list = []
-    for node in polygons[0].outline.nodes:
+    for node in line.nodes:
         if node.HasField("arc"):
             arc = node.arc
             points.extend(flatten_arc(
@@ -99,6 +107,14 @@ def describe_zone(zone) -> str:
     layers = ", ".join(BoardLayer.Name(layer).removeprefix("BL_").replace("_", ".") for layer in zone.proto.layers)
     net = zone.proto.copper_settings.net.name if zone.proto.HasField("copper_settings") else ""
     return f"{net or 'No net'} on {layers}"
+
+
+def zone_side(zone) -> str:
+    """'front', 'back' or 'inner': the color of the zone in the preview."""
+    layers = zone.proto.layers
+    if BoardLayer.BL_F_Cu in layers:
+        return "front"
+    return "back" if BoardLayer.BL_B_Cu in layers else "inner"
 
 
 def find_zone_by_uuid(board, uuid: str):

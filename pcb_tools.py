@@ -12,9 +12,9 @@ WEB_INDEX = os.path.join(ROOT, "web", "index.html")
 ICON = os.path.join(ROOT, "resources", "icon.ico" if sys.platform == "win32" else "icon@2x.png")
 # Background while the page loads, so the window does not flash.
 BACKGROUND = {"light": "#eef3f1", "dark": "#1a2422"}
-JSON_FILES = ("JSON files (*.json)", "All files (*.*)")
 OPEN_FILES = {
     "sheet": ("Drawing sheets (*.kicad_wks)", "All files (*.*)"),
+    "svg": ("SVG drawings (*.svg)", "All files (*.*)"),
     "image": ("Images (*.png;*.jpg;*.jpeg)", "All files (*.*)"),
 }
 
@@ -65,17 +65,20 @@ class WindowDialogs:
         from webview import FileDialog
         return self._ask(FileDialog.FOLDER, start)
 
-    def open_json(self, start: str) -> str:
-        from webview import FileDialog
-        return self._ask(FileDialog.OPEN, start, file_types=JSON_FILES)
-
-    def save_json(self, start: str, name: str) -> str:
-        from webview import FileDialog
-        return self._ask(FileDialog.SAVE, start, save_filename=name, file_types=JSON_FILES)
-
     def open_file(self, start: str, kind: str) -> str:
         from webview import FileDialog
         return self._ask(FileDialog.OPEN, start, file_types=OPEN_FILES[kind])
+
+    def keep_on_top(self, on: bool) -> None:
+        def change():
+            self.window.on_top = on
+
+        if sys.platform == "win32":
+            # From another thread, pywebview holds Python while the window waits for it, and both hang.
+            from System import Action
+            self.window.native.Invoke(Action(change))
+        else:
+            change()
 
 
 def system_prefers_dark() -> bool:
@@ -97,10 +100,11 @@ def run() -> None:
     from host.bridge import Bridge
     from host.session import Host
     from tools import TOOLS
+    from tools.project_import import ImportTool
 
     dialogs = WindowDialogs()
     host = Host(dialogs)
-    bridge = Bridge(host, [AppTool, *TOOLS])
+    bridge = Bridge(host, [AppTool, ImportTool, *TOOLS])
 
     theme = host.settings["theme"]
     if theme == "kicad":
@@ -115,9 +119,9 @@ def run() -> None:
         js_api=bridge,
         width=host.settings["width"],
         height=host.settings["height"],
-        min_size=(720, 520),
+        min_size=(720, 560),
         # Stands in for having KiCad as the parent window, which another process cannot do.
-        on_top=True,
+        on_top=host.settings["onTop"],
         text_select=True,
         background_color=BACKGROUND[theme],
     )

@@ -6,17 +6,17 @@ import unittest
 from types import SimpleNamespace
 
 from kipy.board import BoardStackup
-from kipy.board_types import ArcTrack, Track
+from kipy.board_types import ArcTrack, Pad, Track, Via, Zone
 from kipy.geometry import Vector2
 from kipy.project_types import NetClass
-from kipy.proto.board import board_pb2
-from kipy.proto.board.board_types_pb2 import BoardLayer
+from kipy.proto.board import board_commands_pb2, board_pb2
+from kipy.proto.board.board_types_pb2 import BoardLayer, ZoneType
 from kipy.proto.common.commands.editor_commands_pb2 import AddToSelection, CreateItems, ItemStatusCode, UpdateItems
 from kipy.proto.common.types import DocumentSpecifier
 from kipy.proto.common.types.project_settings_pb2 import NetClass as NetClassProto, NetClassType
 
 from host.errors import UserError
-from tools.impedance_profiles.storage import FILENAME
+from host.project_file import FILENAME, OLD_FILES
 from tools.impedance_profiles.tool import ImpedanceProfilesTool
 
 PROFILE = {
@@ -25,6 +25,9 @@ PROFILE = {
     "lines": {"BL_F_Cu": {"used": True, "above": "", "below": "BL_B_Cu", "width": 0.173, "gap": 0.127,
                           "ground": 0.102, "etch": 0, "mask": True, "c1": 0.03, "c2": None, "flipped": False}},
 }
+
+
+FREE = {"locked": 0, "tuned": 0}
 
 
 def net_class(name: str, priority: int, **sizes) -> NetClassProto:
@@ -71,13 +74,17 @@ class FakeKiCad:
             net_class("USB", 3, diff_pair_track_width=200000, clearance=150000),
         )}
         self._client = SimpleNamespace(send=self._send)
-        project = SimpleNamespace(path=folder, get_net_classes=lambda: [NetClass(c) for c in self.classes.values()])
+        project = SimpleNamespace(path=folder, name="board", get_net_classes=lambda: [NetClass(c) for c in self.classes.values()])
         self.tracks = []
         self.selected = []
+        self.text = ""
+        self.zones = []
+        self.vias = []
+        self.pads = []
         self.nets = {}  # Net to its net classes, as KiCad returns them.
         self.board = SimpleNamespace(
             get_project=lambda: project, get_stackup=stackup, get_tracks=lambda: self.tracks, document=DocumentSpecifier(),
-            get_pads=lambda: [], get_vias=lambda: [], clear_selection=lambda: self.selected.clear(),
+            get_as_string=lambda: self.text, get_zones=lambda: self.zones, get_pads=lambda: self.pads, get_vias=lambda: self.vias, clear_selection=lambda: self.selected.clear(),
             get_netclass_for_nets=lambda nets: {n.name: self._effective(self.nets.get(n.name, ["Default"])) for n in nets},
             client=SimpleNamespace(send=self._send_to_board))
 
@@ -96,6 +103,14 @@ class FakeKiCad:
                 packed.Unpack(new.proto)
                 changed[new.id.value] = new
             self.tracks = [changed.get(t.id.value, t) for t in self.tracks]
+        if isinstance(command, board_commands_pb2.GetPadShapeAsPolygon):
+            for pad in (p for p in self.pads if p.id in command.pads):
+                reply.pads.append(pad.id)
+                outline = reply.polygons.add().outline
+                outline.closed = True
+                for dx, dy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                    point = outline.nodes.add().point
+                    point.x_nm, point.y_nm = pad.position.x + dx * 150000, pad.position.y + dy * 150000
         if isinstance(command, AddToSelection):
             self.selected += [i.value for i in command.items]
         if isinstance(command, CreateItems):
@@ -176,9 +191,9 @@ class ImpedanceProfiles(unittest.TestCase):
         arc.start, arc.mid, arc.end = (Vector2.from_xy_mm(*p) for p in ((1, 0), (0, 1), (-1, 0)))
         self.route(track("D+", 0.2), track("D-", 0.2, length=5), track("D-", 0.15, length=1), arc, track("GND", 0.2))
         self.assertEqual(self.tool.tracks("USB", "pairWidth"), [
-            {"layer": "BL_F_Cu", "width": 0.15, "gap": None, "count": 1, "length": 1},
-            {"layer": "BL_F_Cu", "width": 0.2, "gap": None, "count": 2, "length": 15},
-            {"layer": "BL_B_Cu", "width": 0.2, "gap": None, "count": 1, "length": 3.14}])
+            {"layer": "BL_F_Cu", "width": 0.15, "gap": None, "count": 1, "length": 1, **FREE},
+            {"layer": "BL_F_Cu", "width": 0.2, "gap": None, "count": 2, "length": 15, **FREE},
+            {"layer": "BL_B_Cu", "width": 0.2, "gap": None, "count": 1, "length": 3.14, **FREE}])
         self.assertEqual([t["count"] for t in self.tool.tracks("Default", "pairWidth")], [1])
 
     def test_a_net_with_several_classes_belongs_to_the_one_that_sets_its_width(self):
@@ -219,6 +234,123 @@ class ImpedanceProfiles(unittest.TestCase):
                          [(0.224, 0.15, 2), (0.2, None, 1), (0.224, None, 4)])
         self.assertEqual([t.start.y for t in self.kicad.tracks[:3]], [-22000, 352000, 3000000])
 
+    def test_the_short_ways_out_of_vias_and_pads_are_not_a_pair(self):
+        self.kicad.nets = {"D+": ["USB"], "D-": ["USB"]}
+
+        def via(net, y):
+            item = Via()
+            item.proto.net.name, item.position, item.diameter = net, Vector2.from_xy_mm(0, y), 450000
+            return item
+
+        def pad(net, y):
+            item = Pad()
+            item.proto.net.name, item.proto.id.value, item.position = net, net, Vector2.from_xy_mm(0, y)
+            item.proto.pad_stack.layers.append(BoardLayer.BL_F_Cu)
+            return item
+
+        # Across the centers of two vias 0.577 mm apart, and the pair itself farther on.
+        self.route(*(track(net, 0.224, length=length, y=y) for length, ys in ((0.1, (0, 0.577)), (10, (5, 5.375))) for net, y in zip(("D+", "D-"), ys)))
+        gaps = lambda: [(g["gap"], g["count"]) for g in self.tool.tracks("USB", "pairWidth")]
+        self.assertEqual(gaps(), [(0.151, 2), (0.353, 2)])
+        for name, make in (("vias", via), ("pads", pad)):
+            with self.subTest(name):
+                self.kicad.vias, self.kicad.pads = [], []
+                setattr(self.kicad, name, [make("D+", 0), make("D-", 0.577)])
+                self.assertEqual(gaps(), [(0.151, 2), (None, 2)])
+                # Those of another net do not count.
+                setattr(self.kicad, name, [make("GND", 0), make("GND", 0.577)])
+                self.assertEqual(gaps(), [(0.151, 2), (0.353, 2)])
+        # A long track that only starts in a via is still a pair.
+        self.kicad.pads, self.kicad.vias = [], [via("D+", 5), via("D-", 5.375)]
+        self.assertEqual(gaps(), [(0.151, 2), (0.353, 2)])
+
+    def route_two_pairs(self):
+        self.kicad.nets = {"D+": ["USB"], "D-": ["USB"]}
+        self.route(track("D+", 0.2), track("D-", 0.2, y=0.33), track("D+", 0.2, y=9), track("D-", 0.2, y=9.33))
+        self.kicad.classes["USB"].board.diff_pair_track_width.value_nm = 200000
+
+    def test_locked_tracks_and_their_partners_stay(self):
+        self.route_two_pairs()
+        self.kicad.tracks[1].locked = True
+        self.assertEqual([(g["count"], g["locked"]) for g in self.tool.tracks("USB", "pairWidth")], [(4, 2)])
+        done = self.apply("USB", False, {"pairWidth": 0.224}, [change(0.2, 0.224, 0.13, 0.15)])
+        self.assertEqual((done["resized"], done["stuck"]), (2, 0))
+        self.assertEqual([t.width for t in self.kicad.tracks[:4]], [200000, 200000, 224000, 224000])
+
+    def test_a_locked_track_does_not_follow_the_one_before_it(self):
+        self.kicad.nets = {"D+": ["USB"], "D-": ["USB"]}
+        ahead = track("D+", 0.2)
+        ahead.start, ahead.end = Vector2.from_xy_mm(10, 0), Vector2.from_xy_mm(12, -2)
+        ahead.locked = True
+        self.route(track("D+", 0.2), track("D-", 0.2, y=0.33), ahead)
+        self.apply("USB", False, {"pairWidth": 0.2}, [change(0.2, 0.2, 0.13, 0.2)])
+        self.assertEqual((self.kicad.tracks[0].start.y, self.kicad.tracks[2].start.y), (-35000, 0))
+
+    def test_tuning_patterns_only_change_when_asked(self):
+        self.route_two_pairs()
+        self.kicad.text = '(kicad_pcb\n\t(generated\n\t\t(type tuning_pattern)\n\t\t(members "2" "x"\n\t\t\t"y"\n\t\t)\n\t)\n\t(group ""\n\t\t(members "0")\n\t)\n)'
+        self.assertEqual([(g["count"], g["tuned"]) for g in self.tool.tracks("USB", "pairWidth")], [(4, 2)])
+        for tuned, resized in ((False, 2), (True, 2)):
+            done = self.tool.apply(self.folder, "USB", False, {"pairWidth": 0.224}, "pairWidth", [change(0.2, 0.224, 0.13, 0.15)], tuned)
+            self.assertEqual((done["resized"], self.kicad.tracks[2].width), (resized, 224000 if tuned else 200000))
+
+    def test_the_checks_of_the_board(self):
+        found = self.tool.checks()
+        self.assertEqual(found, {"minTrackWidth": 0.2, "hasStackup": False, "planes": []})
+        self.kicad.text = "(kicad_pcb\n\t(setup\n\t\t(stackup\n\t\t)\n\t)\n)"
+        for kind, net, layer in ((ZoneType.ZT_COPPER, "GND", "BL_In1_Cu"), (ZoneType.ZT_COPPER, "", "BL_In2_Cu"),
+                                 (ZoneType.ZT_TEARDROP, "A", "BL_F_Cu")):
+            zone = Zone()
+            zone.proto.type = kind
+            zone.proto.layers.append(BoardLayer.Value(layer))
+            zone.proto.copper_settings.net.name = net
+            self.kicad.zones.append(zone)
+        with open(os.path.join(self.folder, "board.kicad_pro"), "w", encoding="utf-8") as file:
+            json.dump({"board": {"design_settings": {"rules": {"min_track_width": 0.1}}}}, file)
+        self.assertEqual(self.tool.checks(), {"minTrackWidth": 0.1, "hasStackup": True, "planes": ["BL_In1_Cu"]})
+
+    def plane(self, *rectangles, hole=None, layer="BL_B_Cu"):
+        zone = Zone()
+        zone.proto.type = ZoneType.ZT_COPPER
+        zone.proto.layers.append(BoardLayer.Value(layer))
+        zone.proto.copper_settings.net.name = "GND"
+        if rectangles:
+            fill = zone.proto.filled_polygons.add(layer=BoardLayer.Value(layer))
+        for rectangle in rectangles:
+            polygon = fill.shapes.polygons.add()
+            for ring, box in ((polygon.outline, rectangle), *([(polygon.holes.add(), hole)] if hole else [])):
+                x0, y0, x1, y1 = box
+                ring.closed = True
+                for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+                    node = ring.nodes.add()
+                    node.point.x_nm, node.point.y_nm = round(x * 1e6), round(y * 1e6)
+        self.kicad.zones = [zone]
+
+    def test_tracks_off_their_plane_are_found(self):
+        self.kicad.nets = {"D+": ["USB"], "D-": ["USB"]}
+        self.route(track("D+", 0.2), track("D-", 0.2, y=5), track("GND", 0.2, y=5))
+
+        def uncovered(planes=("BL_B_Cu",)):
+            found = self.tool.uncovered("USB", "pairWidth", {"BL_F_Cu": list(planes), "BL_In1_Cu": ["BL_B_Cu"]})
+            return [(u["filled"], u["length"], u["tracks"]) for u in found]
+
+        self.plane((-1, -1, 11, 6))
+        self.assertEqual(uncovered(), [])
+        self.plane((-1, -1, 7, 1))
+        self.assertEqual(uncovered(), [(True, 13, ["0", "1"])])
+        # Crossing a split counts, the clearance of a via does not.
+        self.plane((-1, -1, 4, 6), (4.25, -1, 11, 6))
+        self.assertEqual(uncovered(), [(True, 0.5, ["0", "1"])])
+        self.plane((-1, -1, 11, 6), hole=(5, -0.5, 6, 0.5))
+        self.assertEqual(uncovered(), [])
+        self.plane((-1, -1, 11, 6), hole=(3, -0.5, 7, 0.5))
+        self.assertEqual(uncovered(), [(True, 4, ["0"])])
+        self.plane()
+        self.assertEqual(uncovered(), [(False, 0, [])])
+        self.assertEqual(uncovered(["BL_In1_Cu"]), [])
+        self.tool.select_tracks(["1"])
+        self.assertEqual(self.kicad.selected, ["1"])
+
     def test_a_pair_that_cannot_move_keeps_its_width(self):
         self.kicad.nets = {"D+": ["USB"], "D-": ["USB"]}
         self.route(track("D+", 0.2, length=0.03), track("D-", 0.2, length=0.03, y=0.33))
@@ -242,6 +374,7 @@ class ImpedanceProfiles(unittest.TestCase):
 
     def test_a_damaged_file_is_not_overwritten(self):
         line = {**PROFILE["lines"]["BL_F_Cu"], "width": "0.2"}
+        self.path = os.path.join(self.folder, OLD_FILES["impedance-profiles"])
         for content in ("{", "[]", json.dumps({"version": 2, "profiles": []}), '{"version": 1, "profiles": [3]}',
                         json.dumps({"version": 1, "profiles": [{**PROFILE, "lines": {"BL_F_Cu": line}}]}),
                         json.dumps({"version": 1, "profiles": [{**PROFILE, "target": float("nan")}]})):

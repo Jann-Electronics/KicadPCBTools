@@ -1,8 +1,14 @@
 """Routes as chains of track pieces, and the points that shield them. Pure geometry in nm."""
 import math
-from typing import Iterator
+from typing import Callable, Iterator
 
 from pcb.geometry import XY, arc_sweep, circle_through
+
+# In radians. Less than this is the rounding between an arc and its tangent.
+MIN_TURN = 0.01
+# A track that turns back on itself would cut the whole wall.
+MAX_CUT = math.radians(170)
+ROUNDING_NM = 2
 
 
 class PathPiece:
@@ -51,6 +57,19 @@ class PathPiece:
             y = self.start[1] + ty * s
         nx, ny = (ty, -tx) if left else (-ty, tx)
         return x + nx * offset_nm, y + ny * offset_nm
+
+    def wall_factor(self, offset_nm: int, left: bool) -> float:
+        """Length of a wall at this offset, per unit of length of the piece. 0 if it would cross the center of an arc."""
+        if self._center is None:
+            return 1.0
+        towards_center = left != (self._sweep > 0)
+        return max(0.0, 1 + (-offset_nm if towards_center else offset_nm) / self._radius)
+
+    def normal(self, s: float, left: bool) -> tuple[float, float]:
+        """Unit vector towards one side at distance s."""
+        ax, ay = self.offset_point(s, 0, left)
+        bx, by = self.offset_point(s, 1, left)
+        return bx - ax, by - ay
 
 
 def build_chains(pieces: list[PathPiece]) -> list[list[PathPiece]]:
@@ -105,19 +124,69 @@ def build_chains(pieces: list[PathPiece]) -> list[list[PathPiece]]:
 
 
 def iter_shielding_points(chain: list[PathPiece], pitch_nm: int, gap_nm: int, left: bool) -> Iterator[XY]:
-    """Yield via centers every pitch_nm along a whole route.
+    """Yield via centers along the wall of a whole route, pitch_nm apart in a straight line.
 
     gap_nm is the distance from the edge of the track to the via center, so the
-    width of each piece is taken into account.
+    width of each piece is taken into account. The wall turns around the outside of
+    the corners, and on the inside it is cut where both sides of it cross.
     """
     if pitch_nm <= 0:
         return
-    base = 0.0
-    next_s = 0.0
-    for piece in chain:
-        while next_s <= base + piece.length:
-            point = piece.offset_point(next_s - base, piece.half_width_nm + gap_nm, left)
-            if point is not None:
-                yield int(round(point[0])), int(round(point[1]))
-            next_s += pitch_nm
-        base += piece.length
+    last = None
+    missing = 0.0  # Length left to walk when the previous stretch ended.
+    for length, at in _wall(chain, gap_nm, left):
+        s = missing
+        while s <= length:
+            point = at(s)
+            short = pitch_nm - math.dist(point, last) if last is not None else 0.0
+            if short > ROUNDING_NM:
+                s += max(short, pitch_nm / 1000)
+                continue
+            last = (int(round(point[0])), int(round(point[1])))
+            yield last
+            s += pitch_nm
+        missing = s - length
+
+
+def _wall(chain: list[PathPiece], gap_nm: int, left: bool) -> list[tuple[float, Callable[[float], tuple[float, float]]]]:
+    """The stretches of the wall: the length of each one and its point at a distance."""
+    closed = len(chain) > 1 and chain[-1].end == chain[0].start
+    turns = [_turn(a, b, left) for a, b in zip(chain, chain[1:])]
+    after = turns + [_turn(chain[-1], chain[0], left) if closed else 0.0]
+    before = after[-1:] + turns
+    wall = []
+    for i, piece in enumerate(chain):
+        offset = piece.half_width_nm + gap_nm
+        factor = piece.wall_factor(offset, left)
+        # An inner turn is negative: both walls cross before the corner.
+        start, end = (offset * math.tan(min(-turn, MAX_CUT) / 2) if turn < 0 else 0.0 for turn in (before[i], after[i]))
+        length = piece.length * factor - start - end
+        if factor and length >= 0:
+            wall.append((length, lambda s, piece=piece, offset=offset, factor=factor, start=start:
+                         piece.offset_point(min((start + s) / factor, piece.length), offset, left)))
+        if after[i] > 0:
+            following = chain[(i + 1) % len(chain)]
+            wall.append(_round_corner(piece, max(offset, following.half_width_nm + gap_nm), after[i], left))
+    return wall
+
+
+def _round_corner(piece: PathPiece, offset: float, turn: float, left: bool):
+    nx, ny = piece.normal(piece.length, left)
+    # With Y down, a positive angle turns right, which is the way the left wall goes around.
+    sign = 1 if left else -1
+
+    def at(s: float) -> tuple[float, float]:
+        cos_a, sin_a = math.cos(s / offset), sign * math.sin(s / offset)
+        return piece.end[0] + offset * (nx * cos_a - ny * sin_a), piece.end[1] + offset * (nx * sin_a + ny * cos_a)
+
+    return turn * offset, at
+
+
+def _turn(piece: PathPiece, following: PathPiece, left: bool) -> float:
+    """Angle between two pieces: positive if this side is the outer one, negative if it is the inner one."""
+    ax, ay = piece.normal(piece.length, left)
+    bx, by = following.normal(0, left)
+    turn = math.atan2(ax * by - ay * bx, ax * bx + ay * by)
+    if abs(turn) < MIN_TURN:
+        return 0.0
+    return turn if left else -turn

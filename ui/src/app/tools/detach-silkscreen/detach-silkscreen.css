@@ -3,8 +3,8 @@
 .warn { color: var(--warn); }
 
 .preview { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--kc-bg); }
-.canvas { position: absolute; inset: 0; touch-action: none; cursor: grab; }
-.canvas:active { cursor: grabbing; }
+.canvas { position: absolute; inset: 0; touch-action: none; cursor: default; }
+.canvas.over { cursor: pointer; }
 .side { position: absolute; top: 12px; left: 14px; }
 
 .edge { fill: none; stroke: var(--kc-edge); stroke-width: 1px; vector-effect: non-scaling-stroke; }

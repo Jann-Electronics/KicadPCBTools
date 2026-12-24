@@ -2,7 +2,8 @@ import { angleFor, Contents, nearestLevel, normalize, notesFor, sameAngle, Side,
 
 const facing = (out: number): Side => ({ from: [0, 0], to: [1, 0], length: 1, out });
 const NOTHING: Contents = {
-  tuningPatterns: 0, tables: 0, barcodes: 0, images: 0, textBoxes: 0, footprintExtras: 0, zones: 0,
+  tuningPatterns: 0, tiltedTextBoxes: 0, tables: 0, barcodes: 0, points: 0, images: 0, textBoxes: 0, hatches: 0,
+  footprintExtras: 0, zones: 0, exclusions: 0,
 };
 
 describe('angles', () => {
@@ -38,8 +39,10 @@ describe('levelling a side', () => {
 
 it('warns only about what the board has', () => {
   expect(notesFor(NOTHING)).toEqual([]);
-  expect(notesFor({ ...NOTHING, zones: 1, tables: 2 })).toEqual([
+  expect(notesFor({ ...NOTHING, zones: 1, tables: 2, points: 1, hatches: 1 })).toEqual([
+    '1 shape will lose the hatch fill, and going back home does not restore it.',
     '1 zone will lose the lock or the hatch smoothing.',
-    '2 tables or barcodes will stay in place.',
+    '2 tables will stay in place.',
+    '1 reference point will stay in place, also inside components.',
   ]);
 });

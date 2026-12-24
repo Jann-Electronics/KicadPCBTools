@@ -16,7 +16,7 @@ class _Preview(KiCadTestCase):
 
     def open(self, tool_type) -> tuple:
         tool = tool_type(Host(connect=lambda timeout_ms: self.kicad))
-        options = {**tool.defaults()["options"], "net": "GND", "refill": False}
+        options = {**tool.defaults()["options"], "net": "GND", "refill": "none"}
         return tool, options
 
     def vias(self) -> set:
@@ -34,6 +34,7 @@ class Shielding(_Preview):
 
     def test_follows_the_selection_and_places_what_it_shows(self):
         tool, options = self.open(RouteShieldingTool)
+        options |= {"copper": 0.6, "drill": 0.3, "pitch": 1.27, "offset": 0.5, "side": "both"}
         board = self.kicad.get_board()
         board.clear_selection()
         empty = tool.preview("GND", options, True, keep_going)
@@ -42,7 +43,7 @@ class Shielding(_Preview):
 
         board.add_to_selection([t for t in board.get_tracks() if t.net.name == "SIG"])
         shown = tool.preview("GND", options, False, keep_going)
-        self.assertIsNone(shown["board"])
+        self.assertEqual((shown["board"], shown["problem"]), (None, ""))
         self.assertEqual(len(tool.selection()), len(board.get_selection(TRACK_TYPES)))
         self.assertGreater(len(shown["vias"]), 80)
         self.assert_places_what_it_shows(tool, options)
@@ -54,7 +55,7 @@ class Refilled(_Preview):
 
     def test_after_placing_it_shows_the_vias_and_proposes_no_more(self):
         tool, options = self.open(ViaStitchingTool)
-        options |= {"grid": 1.5, "refill": True}
+        options |= {"grid": 1.5, "pattern": "rectangular", "refill": "all"}
         placed = tool.apply(options, keep_going)["placed"]
         self.assertGreater(placed, 1000)
         shown = tool.preview("GND", options, False, keep_going)

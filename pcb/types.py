@@ -16,12 +16,10 @@ def check_size(name: str, value: float, minimum: float = _MIN_SIZE_MM) -> None:
 class ViaSpec:
     copper_diameter_mm: float = 0.45
     drill_diameter_mm: float = 0.20
-    clearance_mm: float = 0.127
 
     def validate(self) -> None:
         check_size("Copper diameter", self.copper_diameter_mm)
         check_size("Drill diameter", self.drill_diameter_mm)
-        check_size("Clearance", self.clearance_mm, minimum=0.0)
         if self.drill_diameter_mm >= self.copper_diameter_mm:
             raise ValueError("Drill must be smaller than copper diameter")
 
@@ -37,6 +35,7 @@ class DesignRules:
     hole_clearance: int
     hole_to_hole: int
     source: str = ""  # File the values came from, or "" for KiCad's defaults.
+    min_track_width: int = 0
 
 
 @dataclass
@@ -46,6 +45,8 @@ class ViaGroupInfo:
     net_name: str
     via_ids: list[str]
     created_timestamp: int  # 0 if name has no timestamp suffix
+    copper_diameter: int = 0  # Of its first via, in nm.
+    drill_diameter: int = 0
 
     @property
     def via_count(self) -> int:

@@ -1,10 +1,10 @@
 """Full Project Exporter: the tool against a real KiCad and kicad-cli."""
 import json
 import os
-import tempfile
 import zipfile
 
 from host.bridge import Bridge
+from host.project_file import FILENAME, OLD_FILES
 from host.session import Host, NoDialogs
 from kipy.geometry import Vector2
 from tools import TOOLS
@@ -17,8 +17,6 @@ class Dialogs(NoDialogs):
 
     def folder(self, *_) -> str:
         return self.answer
-
-    open_json = save_json = open_file = folder
 
 
 class ProjectExportTests(KiCadTestCase):
@@ -37,7 +35,7 @@ class ProjectExportTests(KiCadTestCase):
         return answer["value"]
 
     def export(self, config: dict, *ids: str, save: bool = False) -> dict:
-        answer = self.call("export", config=config, ids=list(ids), names={i: i for i in ids}, save=save)
+        answer = self.call("export", folder=self.state["folder"], config=config, ids=list(ids), names={i: i for i in ids}, save=save)
         return {**answer, "results": {result["id"]: result for result in answer["results"]}}
 
     def test_1_first_time(self):
@@ -65,8 +63,9 @@ class ProjectExportTests(KiCadTestCase):
             self.assertIn("demo.drl", archive.namelist())
         self.assertEqual(answer["warning"], "")
         self.assertEqual(self.call("open")["config"], config)
-        with open(os.path.join(self.folder, "bom_config.json"), encoding="utf-8") as file:
-            self.assertEqual(json.load(file)["output"]["path"], "release/${REVISION}/assembly")
+        with open(os.path.join(self.folder, FILENAME), encoding="utf-8") as file:
+            self.assertEqual(set(json.load(file)["tools"]), {"project-exporter", "bom", "pick-and-place"})
+        self.assertFalse(any(os.path.exists(os.path.join(self.folder, name)) for name in OLD_FILES.values()))
 
     def test_3_unsaved_board(self):
         board = self.kicad.get_board()
@@ -100,38 +99,32 @@ class ProjectExportTests(KiCadTestCase):
                 self.dialogs.answer = answer
                 self.assertEqual(self.call("pick_folder", base="outputs", current="doc", is_base=is_base), expected)
 
-    def test_5_broken_configuration_is_not_overwritten(self):
-        path = os.path.join(self.folder, "project_export.json")
+    def test_5_a_damaged_file_is_not_overwritten(self):
+        path = os.path.join(self.folder, FILENAME)
         with open(path, "w", encoding="utf-8") as file:
             file.write("{ broken")
         try:
             state = self.call("open")
             self.assertEqual(len(state["warnings"]), 1)
-            self.export(state["config"], "bom")
+            self.assertIn(FILENAME, self.export(state["config"], "bom")["warning"])
             with open(path, encoding="utf-8") as file:
                 self.assertEqual(file.read(), "{ broken")
-            self.call("save", config=state["config"])
-            self.assertEqual(self.call("open")["warnings"], [])
         finally:
             os.remove(path)
 
-    def test_6_configuration_of_another_project(self):
-        config = self.state["config"]
-        config["base"] = "fab"
-        self.call("set_field", row=0, show=True, rename="Designator")
-        with tempfile.TemporaryDirectory(prefix="pcbt-e2e-") as other:
-            self.dialogs.answer = os.path.join(other, "bom_config")
-            self.assertEqual(self.call("export_table_config", file="bom", config=config), self.dialogs.answer + ".json")
-            self.call("set_field", row=0, show=True, rename="")
-            self.dialogs.answer = other
-            copied = self.call("copy_config")
-            self.assertIn("Designator", copied["bom"]["headers"])
-            folders = {output["id"]: output["folder"] for output in copied["config"]["outputs"]}
-            self.assertEqual(folders["bom"], "${KIPRJMOD}/fab/assembly")
-            self.call("set_field", row=0, show=True, rename="")
-            self.dialogs.answer = os.path.join(other, "bom_config.json")
-            imported = self.call("import_table_config", file="bom")
-            self.assertIn("Designator", imported["headers"])
-            self.assertEqual(imported["format"], "csv")
-            self.dialogs.answer = ""
-            self.assertIsNone(self.call("copy_config"))
+    def test_6_changes_are_kept_and_an_old_damaged_file_is_no_obstacle(self):
+        old = os.path.join(self.folder, OLD_FILES["bom"])
+        with open(old, "w", encoding="utf-8") as file:
+            file.write("{ broken")
+        try:
+            state = self.call("open")
+            self.assertEqual(len(state["warnings"]), 1)
+            self.call("set_field", row=0, show=True, rename="Designator")
+            self.call("save", folder=state["folder"], config={**state["config"], "base": "fab"})
+            again = self.call("open")
+            self.assertEqual((again["warnings"], again["config"]["base"]), ([], "fab"))
+            self.assertIn("Designator", again["bom"]["headers"])
+            with open(old, encoding="utf-8") as file:
+                self.assertEqual(file.read(), "{ broken")
+        finally:
+            os.remove(old)

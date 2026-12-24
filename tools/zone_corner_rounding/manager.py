@@ -1,9 +1,11 @@
 from pcb.geometry import mm_to_nm, nm_to_mm
 
 from .geometry import (
+    Surroundings,
     collapse_fillets,
     fit_tangent_scales,
     interior_angle_deg,
+    largest_that_fits,
     round_corner,
     signed_area,
     tangent_distance,
@@ -16,14 +18,17 @@ from .zone_editor import (
     dedupe_consecutive,
     find_zone_by_uuid,
     get_selected_zones,
+    read_holes,
     read_outer_outline,
     read_unsendable_attributes,
     write_outer_outline,
+    zone_side,
     zone_uuid,
 )
 
 
 MIN_DETECTED_RADIUS_MM = 0.001
+IN_THE_WAY = "another side or a hole is in the way"
 
 
 class ZoneChangedError(RuntimeError):
@@ -56,6 +61,8 @@ class ZoneRoundingManager:
         self.options = RoundingOptions()
         self.zone_uuid: str | None = None
         self.zone_label = ""              # net and layers, to recognize it in the window
+        self.zone_side = "front"
+        self.holes: list = []             # their corners are not rounded
         self.loaded_outline: list = []    # outline as read from the zone
         self.original_points: list = []   # sharp corners [(x_nm, y_nm), ...]
         self.corners: list[CornerSpec] = []
@@ -72,6 +79,7 @@ class ZoneRoundingManager:
 
     def _clear(self) -> None:
         self.zone_uuid = None
+        self.holes = []
         self.loaded_outline = []
         self.original_points = []
         self.corners = []
@@ -92,7 +100,7 @@ class ZoneRoundingManager:
     def _require_unchanged_zone(self, board):
         """Returns the zone, or reloads it and fails if it changed in the editor."""
         zone = self._require_loaded_zone(board)
-        if read_outer_outline(zone) != self.loaded_outline:
+        if (read_outer_outline(zone), read_holes(zone)) != (self.loaded_outline, self.holes):
             self._load_zone(zone, keep_edits=True)
             raise ZoneChangedError(
                 "The zone was edited in the PCB editor since it was loaded, so it was "
@@ -100,9 +108,8 @@ class ZoneRoundingManager:
             )
         return zone
 
-    def selected_zone(self, board):
-        """The loaded zone if it is among the selected ones; if not, the first one. None if there is none."""
-        zones = get_selected_zones(board)
+    def choose(self, zones: list):
+        """The loaded zone if it is among them; if not, the first one. None if there is none."""
         return next((z for z in zones if zone_uuid(z) == self.zone_uuid), zones[0] if zones else None)
 
     def load_selected_zone(self) -> bool:
@@ -112,7 +119,7 @@ class ZoneRoundingManager:
         board: that is the usual case after editing it and clicking outside it.
         """
         board = self._get_board()
-        zone = self.selected_zone(board) or self._find_loaded_zone(board)
+        zone = self.choose(get_selected_zones(board)) or self._find_loaded_zone(board)
         if zone is None:
             self._clear()
             return False
@@ -123,6 +130,8 @@ class ZoneRoundingManager:
         pending = self.corners if keep_edits else []
         self.zone_uuid = zone_uuid(zone)
         self.zone_label = describe_zone(zone)
+        self.zone_side = zone_side(zone)
+        self.holes = read_holes(zone)
         self.loaded_outline = read_outer_outline(zone)
         self.original_points, radii_nm = collapse_fillets(self.loaded_outline)
         self._rebuild_corners(radii_nm)
@@ -153,10 +162,6 @@ class ZoneRoundingManager:
                 self.detected_rounded += 1
             self.corners.append(corner)
 
-    def set_all_radii(self, radius_mm: float) -> None:
-        for c in self.corners:
-            c.radius_mm = radius_mm
-
     def enable_all(self, enabled: bool) -> None:
         for c in self.corners:
             c.enabled = enabled
@@ -169,7 +174,8 @@ class ZoneRoundingManager:
 
         Each arc consumes d_i = R_i / tan(θ_i/2) of its two edges. If an edge
         cannot hold what its corners ask for, the arcs would cross: those corners use
-        options.overlap_fit_percent of the largest radius that fits.
+        options.overlap_fit_percent of the largest radius that fits. The same happens
+        when an arc would cut through another side or a hole.
         """
         result = RoundingResult()
         pts = self.original_points
@@ -192,6 +198,7 @@ class ZoneRoundingManager:
         # Step 2: compute how much fits on the edges where the arcs would cross.
         scales = fit_tangent_scales(pts, tangent_d_nm)
         fit_percent = self.options.overlap_fit_percent
+        surroundings = Surroundings(pts, self.holes) if tangent_d_nm else None
 
         # Step 3: build the outline.
         new_outline: list = []
@@ -217,13 +224,19 @@ class ZoneRoundingManager:
                     f"Reduced: {nm_to_mm(radius_nm):.3f} mm "
                     f"({fit_percent:g}% of {nm_to_mm(largest_nm):.3f})"
                 )
-            arc_pts, err = round_corner(
-                prev_xy,
-                vert,
-                next_xy,
-                radius_nm,
-                self.options.max_error_nm,
-            )
+
+            def arc(radius):
+                return round_corner(prev_xy, vert, next_xy, radius, self.options.max_error_nm)
+
+            arc_pts, err = arc(radius_nm)
+            if arc_pts and surroundings.blocks(i, arc_pts):
+                largest_nm = largest_that_fits(radius_nm, lambda r: not surroundings.blocks(i, arc(r)[0]))
+                # In whole µm, as it is read back: applying it again changes nothing.
+                radius_nm = largest_nm * min(fit_percent, 99.9) / 100.0 // 1000 * 1000
+                reduced_status = f"Reduced: {nm_to_mm(radius_nm):.3f} mm, {IN_THE_WAY}"
+                arc_pts, err = arc(radius_nm)
+                if nm_to_mm(radius_nm) < MIN_DETECTED_RADIUS_MM:
+                    err = IN_THE_WAY.capitalize()
             if err is not None or not arc_pts:
                 result.corners_skipped += 1
                 result.per_corner_status[corner.index] = err or "Unknown error"

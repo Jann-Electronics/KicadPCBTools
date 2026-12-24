@@ -1,10 +1,10 @@
-import { CENTER, frame, locate, pick, Places, targetsOf, turnPoint } from './anchor';
+import { CENTER, frame, kindOf, locate, objectUnder, padUnder, pick, pickKind, Places, targetsOf, turnPoint } from './anchor';
 
 const PLACES: Places = {
   middle: [10, 10],
   grid: [0, 0],
   drill: [0, 20],
-  components: [{ id: 'u1', name: 'U1', x: 5, y: 5 }],
+  components: [{ id: 'u1', name: 'U1', x: 5, y: 5, width: 6, height: 2 }],
   pads: [
     { id: 'p1', number: '1', component: 'u1', x: 4, y: 5 },
     { id: 'p2', number: '', component: 'u1', x: 5, y: 5 },
@@ -23,6 +23,22 @@ describe('picking the turning point', () => {
 
   it('prefers the component when a pad is at its center', () => {
     expect(pick([5.01, 5], targets, 1).id).toBe('u1');
+  });
+
+  it('takes a large pad anywhere inside it, also turned', () => {
+    const large = [{ id: 'p1', x: 4, y: 5, width: 1, height: 8, angle: 90 }];
+    expect(padUnder([7.5, 5.2], large, targets)?.id).toBe('p1');
+    expect(padUnder([4, 8], large, targets)).toBeUndefined();
+    expect(pick([7.5, 5.2], targets, 1, large).id).toBe('p1');
+  });
+
+  it('chooses a pad, or the component between its pads', () => {
+    const places = { components: PLACES.components, pads: [{ id: 'p1', x: 4, y: 5, width: 1, height: 1 }] };
+    const kinds = ([[4.2, 5], [6, 5], [12, 5]] as const).map(([x, y]) => objectUnder([x, y], places, targets)).map((t) => t && kindOf(t));
+    expect(kinds).toEqual(['pad', 'component', undefined]);
+    expect(pickKind('component', [4.2, 5], places, targets, 1)?.id).toBe('u1');
+    expect(pickKind('pad', [4.2, 5], places, targets, 1)?.id).toBe('p1');
+    expect(pickKind('pad', [12, 5], places, targets, 1)).toBeNull();
   });
 
   it('is a free point far from everything', () => {

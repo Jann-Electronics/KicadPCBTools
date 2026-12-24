@@ -17,8 +17,8 @@ from pcb.obstacles import ShapeObstacle
 from pcb.placement import build_obstacles, check_board_minimums, fit_default_via_to_board, via_rules
 from pcb.snapshot import BoardSnapshot, PadData, TrackData, ViaData, ZoneData
 from pcb.types import ViaSpec
-from tools.via_stitching.placement import _DOES_NOT_FIT, _connected_layers, _target_fills, plan_vias, target_zones
-from tools.via_stitching.types import StitchingOptions
+from tools.via_stitching.placement import _connections, _target_fills, plan_vias
+from tools.via_stitching.types import FillKind, StitchingOptions
 
 F, IN1, B = 3, 4, 34  # BoardLayer values of F.Cu, In1.Cu and B.Cu.
 
@@ -66,6 +66,58 @@ def options(copper=0.6, drill=0.3, grid=5.0, net="GND"):
 
 def rejects(s, o, x, y):
     return build_obstacles(s, via_rules(s, o.via, o.net_name)).collides(*nm(x, y))
+
+
+class Edge(unittest.TestCase):
+
+    def row(self, board, grid=2.0, gap=0.5):
+        o = options(grid=grid)
+        o.fill, o.edge_gap_mm = FillKind.EDGE, gap
+        return plan_vias(board, o)
+
+    def assert_closed(self, positions, longest):
+        for p in positions:
+            near = sorted(math.dist(p, q) for q in positions if q != p)[:2]
+            self.assertLessEqual(near[1], mm_to_nm(longest))
+            self.assertGreaterEqual(near[0], mm_to_nm(0.8))
+
+    def test_the_row_has_a_via_in_each_corner_and_no_openings(self):
+        board = snapshot(zone(area=(100, 100, 121, 110)), edges=[rect(100, 100, 121, 110).exterior])
+        plan = self.row(board)
+        self.assertEqual(plan.result.skipped, 0)
+        # 0.5 to the edge + 0.3 of radius + 0.01 of margin.
+        for corner in ((100.81, 100.81), (120.19, 100.81), (120.19, 109.19), (100.81, 109.19)):
+            self.assertIn(nm(*corner), plan.positions)
+        self.assert_closed(plan.positions, 2.0)
+
+    def test_a_zone_larger_than_the_board_follows_the_board(self):
+        edge = Point(*nm(120, 120)).buffer(mm_to_nm(10), 64).exterior
+        plan = self.row(snapshot(zone(area=(100, 100, 140, 140)), edges=[edge]))
+        for p in plan.positions:
+            self.assertAlmostEqual(math.dist(p, nm(120, 120)) / 1e6, 9.19, delta=0.01)
+        self.assert_closed(plan.positions, 2.0)
+
+    def test_the_distance_respects_the_edge_of_the_board_only_where_there_is_one(self):
+        edges = [rect(100, 100, 140, 140).exterior]
+        with self.assertRaisesRegex(ValueError, "at least 0.5 mm"):
+            self.row(snapshot(zone(area=(100, 100, 120, 120)), edges=edges), gap=0.2)
+        self.assertGreater(self.row(snapshot(zone(area=(110, 110, 120, 120)), edges=edges), gap=0).result.placed, 10)
+
+    def test_zones_with_almost_the_same_edge_share_the_row(self):
+        front, back = zone(layers=(F,), area=(100, 100, 130, 120)), zone(layers=(B,), area=(100.1, 100.1, 129.9, 119.9))
+        alone = self.row(snapshot(zone(area=(100, 100, 130, 120))), gap=0.7).result.placed
+        self.assertEqual(self.row(snapshot(front, back), gap=0.7).result.placed, alone)
+
+    def test_a_taken_spot_moves_along_the_edge(self):
+        # The pad covers the via that would be in the middle of the upper side.
+        pad = PadData(rect(109.9, 100.4, 110.1, 101.2), nm(110, 100.8), 0, 0, net="SIG")
+        plan = self.row(snapshot(zone(area=(100, 100, 120, 120)), pads=[pad]), grid=2.4)
+        self.assertEqual(plan.result.skipped, 0)
+        self.assert_closed(plan.positions, 3.4)
+
+    def test_vias_closer_than_the_clearance_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "spacing must be at least 0.8 mm"):
+            self.row(snapshot(zone()), grid=0.7)
 
 
 class Geometry(unittest.TestCase):
@@ -136,10 +188,21 @@ class Obstacles(unittest.TestCase):
         s = snapshot(zone(), rules=rules,
                      pads=[PadData(rect(119.5, 129.5, 120.5, 130.5), nm(120, 130), mm_to_nm(0.4), 0)])
         o = options(0.45, 0.2)
-        o.via.clearance_mm = 0
         # Copper needs 0.4 + 0.225 + 1.0 = 1.625 from the hole centre.
         self.assertTrue(rejects(s, o, 121.62, 130), "only the pad hole is too close here")
         self.assertFalse(rejects(s, o, 121.63, 130))
+
+    def test_extra_clearance_keeps_the_vias_farther_from_other_nets_only(self):
+        copper = rect(119.5, 129.5, 120.5, 130.5)
+        o = options(grid=1)
+        # Via radius 0.3 + clearance 0.2, plus 0.7 only for another net.
+        for net, extra, farther in (("SIG", 0, False), ("SIG", 0.7, True), ("GND", 0.7, False)):
+            with self.subTest(net=net, extra=extra):
+                o.extra_clearance_mm = extra
+                board = snapshot(zone(area=(110, 120, 130, 140)), pads=[PadData(copper, nm(120, 130), 0, 0, net=net)])
+                nearest = min(copper.distance(Point(*p)) for p in plan_vias(board, o).positions)
+                self.assertGreaterEqual(nearest, mm_to_nm(0.5))
+                self.assertEqual(nearest >= mm_to_nm(1.2), farther)
 
     def test_pad_clearance_override_is_used(self):
         pad = PadData(rect(119.5, 129.5, 120.5, 130.5), nm(120, 130), 0, mm_to_nm(1.0))
@@ -174,13 +237,13 @@ class Placement(unittest.TestCase):
         s = snapshot(zone(layers=(F,)), zone(layers=(B,), area=(100, 100, 150, 160)))
         plan = plan_vias(s, options())
         self.assertGreater(plan.result.placed, 0)
-        self.assertGreater(plan.result.skipped_single_layer, 0)
+        self.assertGreater(plan.result.reasons["oneLayer"], 0)
         self.assertTrue(all(x < mm_to_nm(150) for x, _ in plan.positions))
 
     def test_single_layer_net_places_nothing_and_says_why(self):
         plan = plan_vias(snapshot(zone(layers=(F,))), options())
         self.assertEqual(plan.result.placed, 0)
-        self.assertGreater(plan.result.skipped_single_layer, 0)
+        self.assertGreater(plan.result.reasons["oneLayer"], 0)
 
     def test_via_must_sit_fully_in_the_fill_or_clear_of_it(self):
         # B.Cu fill has a 4x4 void at 150,130. Via radius 0.3, zone gap 0.5.
@@ -190,11 +253,12 @@ class Placement(unittest.TestCase):
         radius = mm_to_nm(0.3)
 
         def layers_at(x, y):
-            return _connected_layers(Point(*nm(x, y)), fills, radius)
+            found = _connections(Point(*nm(x, y)), fills, radius)
+            return None if found is None else len(found)
 
         self.assertEqual(layers_at(140, 130), 2, "fully in both fills")
-        self.assertEqual(layers_at(147.8, 130), _DOES_NOT_FIT, "sticks out of the B.Cu fill into the void")
-        self.assertEqual(layers_at(148.5, 130), _DOES_NOT_FIT, "in the void but within radius + gap of the fill")
+        self.assertEqual(layers_at(147.8, 130), None, "sticks out of the B.Cu fill into the void")
+        self.assertEqual(layers_at(148.5, 130), None, "in the void but within radius + gap of the fill")
         self.assertEqual(layers_at(150, 130), 1, "clear of B.Cu: only F.Cu connects")
 
         plan = plan_vias(s, options(grid=0.6))
@@ -208,7 +272,7 @@ class Placement(unittest.TestCase):
         closest = min(math.dist(a, b) for i, a in enumerate(p) for b in p[i + 1:])
         self.assertGreaterEqual(closest, mm_to_nm(0.6 + 0.2))
 
-    def test_zones_of_other_nets_on_outer_layers_are_never_crossed(self):
+    def test_vias_keep_their_clearance_to_a_zone_of_another_net(self):
         power = rect(130, 120, 160, 140)
         ground_back = rect(100, 100, 200, 160).difference(power.buffer(mm_to_nm(0.2)))
         s = snapshot(
@@ -216,14 +280,11 @@ class Placement(unittest.TestCase):
             zone(layers=(B,), fills={B: ground_back}),
             zone(net="VCC", layers=(B,), area=(130, 120, 160, 140)),
         )
-        o = options(grid=1.0)
-        for o.cross_inner_zones in (False, True):
-            with self.subTest(cross=o.cross_inner_zones):
-                plan = plan_vias(s, o)
-                self.assertGreater(plan.result.placed, 1000)
-                # Via radius 0.3 + clearance 0.2.
-                self.assertGreaterEqual(min(Point(p).distance(power) for p in plan.positions), mm_to_nm(0.5))
-                self.assertEqual(plan.result.skipped_inner_zones, 0)
+        plan = plan_vias(s, options(grid=1.0))
+        self.assertGreater(plan.result.placed, 1000)
+        # Via radius 0.3 + clearance 0.2.
+        self.assertGreaterEqual(min(Point(p).distance(power) for p in plan.positions), mm_to_nm(0.5))
+        self.assertEqual(list(plan.result.blocked), [s.zones[2].id])
 
     def test_the_gap_of_a_deleted_via_is_still_part_of_the_zone(self):
         power = rect(130, 120, 160, 140)
@@ -246,16 +307,76 @@ class Placement(unittest.TestCase):
         self.assertGreater(len(inside), 50)
         self.assertTrue(all(island.contains(Point(p)) for p in inside))
 
-    def test_zones_of_other_nets_on_inner_layers_are_crossed_only_if_allowed(self):
+    def test_each_zone_of_another_net_is_crossed_only_if_allowed(self):
         s = snapshot(zone(), zone(net="VCC", layers=(IN1,), area=(100, 100, 150, 160)))
         o = options()
         plan = plan_vias(s, o)
         self.assertTrue(all(x > mm_to_nm(150) for x, _ in plan.positions))
-        self.assertGreater(plan.result.skipped_inner_zones, 50)
-        o.cross_inner_zones = True
+        power = s.zones[1].id
+        self.assertGreater(plan.result.blocked[power], 50)
+        o.cross_zones = frozenset({power})
         crossed = plan_vias(s, o)
-        self.assertEqual(crossed.result.skipped_inner_zones, 0)
+        self.assertEqual((crossed.result.blocked, crossed.result.crossed), ({}, plan.result.blocked))
         self.assertEqual(crossed.positions, plan_vias(snapshot(zone()), o).positions)
+
+    def test_inner_planes_are_stitched_under_zones_of_another_net(self):
+        whole = rect(100, 100, 200, 160)
+        for name, ground in (("own zones", zone(layers=(IN1, 5))),
+                             ("one zone on every layer", zone(layers=(F, IN1, 5, B), fills={IN1: whole, 5: whole}))):
+            with self.subTest(name):
+                front, back = zone(net="VCC", layers=(F,)), zone(net="VCC", layers=(B,))
+                s, o = snapshot(ground, front, back), options()
+                self.assertEqual(plan_vias(s, o).result.placed, 0)
+                o.cross_zones = frozenset({front.id})
+                self.assertEqual(plan_vias(s, o).result.placed, 0, "the back zone is still closed")
+                o.cross_zones = frozenset({front.id, back.id})
+                self.assertGreater(plan_vias(s, o).result.placed, 100)
+
+    def test_a_zone_that_is_not_marked_still_connects_the_others(self):
+        small, plane = zone(layers=(F,), area=(110, 110, 120, 120)), zone(layers=(B,), area=(100, 100, 140, 140))
+        s, o = snapshot(small, plane), options(grid=2.0)
+        o.skip_zones = frozenset({plane.id})
+        plan = plan_vias(s, o)
+        self.assertEqual(plan.result.placed, 25)
+        self.assertTrue(all(small.outline.contains(Point(p)) for p in plan.positions))
+        self.assertEqual(plan.result.zone_vias, {small.id: 25, plane.id: 25})
+        o.skip_zones = frozenset({small.id, plane.id})
+        with self.assertRaisesRegex(RuntimeError, "at least one"):
+            plan_vias(s, o)
+
+    def test_zones_that_overlap_share_one_grid(self):
+        s = snapshot(zone(layers=(F,), area=(100, 100, 140, 140)), zone(layers=(B,), area=(100, 100, 143, 142)))
+        p = plan_vias(s, options(grid=2.0)).positions
+        self.assertGreater(len(p), 300)
+        self.assertGreaterEqual(min(math.dist(a, b) for i, a in enumerate(p) for b in p[i + 1:]), mm_to_nm(2))
+
+    def test_the_grid_moves_to_fit_in_narrow_zones(self):
+        shape = rect(100, 100, 140, 101.4).union(rect(100, 100, 101.4, 140))
+        narrow = zone(fills={F: shape, B: shape})
+        narrow.outline = shape
+        s = snapshot(narrow)
+        first = plan_vias(s, options(grid=2.0)).positions
+        self.assertGreater(len(first), 35)
+        s.vias = [ViaData(str(i), p, mm_to_nm(0.6), mm_to_nm(0.3), "GND", 0) for i, p in enumerate(first)]
+        self.assertEqual(plan_vias(s, options(grid=2.0)).positions, [], "it must not move away from its own vias")
+
+    def test_the_grid_is_not_moved_in_vain(self):
+        calls = []
+        lone = zone(layers=(F,), area=(100, 100, 110, 110))
+        plan_vias(snapshot(lone), options(grid=0.6), lambda _message: calls.append(1) or True)
+        self.assertLess(len(calls), 3)
+
+    def test_one_layer_zones_are_filled_only_if_asked(self):
+        lone, both = zone(layers=(F,), area=(100, 100, 110, 110)), zone(area=(120, 100, 130, 110))
+        s, o = snapshot(lone, both), options(grid=2.0)
+        plan = plan_vias(s, o)
+        self.assertEqual(plan.result.zone_vias, {lone.id: 0, both.id: 25})
+        self.assertEqual(plan.result.zone_reasons, {lone.id: {"oneLayer": 25}})
+        o.single_zones = frozenset({lone.id})
+        self.assertEqual(plan_vias(s, o).result.zone_vias, {lone.id: 25, both.id: 25})
+
+    def test_spots_outside_the_zones_are_not_skipped_spots(self):
+        self.assertEqual(plan_vias(snapshot(zone(area=(100, 100, 110, 110))), options(grid=2.0)).result.skipped, 0)
 
     def test_existing_vias_are_respected(self):
         s = snapshot(zone())
@@ -273,18 +394,6 @@ class Placement(unittest.TestCase):
         for via in s.vias:
             via.net = "VCC"
         self.assertGreater(len(plan_vias(s, options(0.45, 0.2, grid=2.54)).positions), 100)
-
-    def test_selection_is_respected(self):
-        s = snapshot(
-            zone(area=(100, 100, 150, 160)),
-            zone(area=(150, 100, 200, 130)),
-            zone(net="VCC", area=(150, 130, 200, 160), selected=True),
-        )
-        with self.assertRaisesRegex(RuntimeError, "VCC"):
-            target_zones(s, "GND")
-        zones, used = target_zones(s, "VCC")
-        self.assertTrue(used)
-        self.assertEqual(len(zones), 1)
 
     def test_unfilled_zones_raise(self):
         with self.assertRaisesRegex(RuntimeError, "not filled"):

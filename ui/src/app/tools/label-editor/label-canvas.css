@@ -10,19 +10,16 @@
 .origin { fill: none; stroke: var(--gold); stroke-width: 1.5px; pointer-events: none; }
 .art { color: var(--kc-silk); pointer-events: none; }
 
-.placed { fill: transparent; stroke: transparent; stroke-width: 1.5px; }
-.canvas:not(.drawing) .placed { cursor: pointer; }
-.canvas:not(.drawing) .placed:hover { fill: rgb(43 149 255 / 16%); stroke: #7cc0ff; }
-.canvas.drawing .placed { pointer-events: none; }
-
 .shape { fill: transparent; stroke: transparent; stroke-width: 8px; pointer-events: all; }
 .shape.line { pointer-events: stroke; fill: none; stroke-width: 12px; }
 .canvas:not(.drawing) .shape { cursor: move; }
-.canvas:not(.drawing) .shape:hover { stroke: rgb(43 149 255 / 45%); stroke-width: 3px; }
+/* The whole piece is what a click takes, except in a group that was entered. */
+.canvas:not(.drawing) :is(.piece:not(.entered):hover .shape, .piece.entered .shape:hover) { stroke: rgb(43 149 255 / 45%); stroke-width: 3px; }
 .mark { fill: none; stroke-width: 1.5px; pointer-events: none; }
 .mark.crowded { stroke: #ff8a5c; stroke-dasharray: 5 3; }
 .mark.selected { stroke: #2b95ff; stroke-width: 2px; }
 .mark.selected.crowded { stroke: #ff6a2b; }
+.mark.clash { fill: #ff3b4e; stroke: #ff3b4e; }
 
 .handle { fill: var(--kc-bg); stroke: #7cc0ff; stroke-width: 1.5px; }
 .canvas:not(.drawing) .handle { cursor: crosshair; }

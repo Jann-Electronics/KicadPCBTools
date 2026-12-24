@@ -1,24 +1,26 @@
-import os
 from typing import List
 
 from tools.project_exporter.managers.project_manager import ProjectManager
+from tools.project_exporter.managers.table_manager import TableManager
 from tools.project_exporter.models.components import Component
-from tools.project_exporter.models.configs import BOM_CONFIG_FILENAME, CONFIG_VERSION, OUTPUT_FORMATS, Output
+from tools.project_exporter.models.configs import BOM_SECTION, CONFIG_VERSION
 from tools.project_exporter.models.field_item import FieldItem
 from tools.project_exporter.models.table_data import TableData
-from tools.project_exporter.utils.config_io import ConfigValidator, read_config, write_config
+from tools.project_exporter.utils.config_io import ConfigValidator
 from tools.project_exporter.utils.errors import ExportError
-from tools.project_exporter.utils.output_path import build_output_file
-from tools.project_exporter.utils.table_data_exporter import export_table
 from tools.project_exporter.utils.text import natural_key
 
 NO_GROUPING = -1
+MAX_MIXED = 3
 DEFAULT_COLUMNS = ("Reference", "Value", "Footprint")
 
 
-class BOMManager:
+class BOMManager(TableManager):
+    SECTION = BOM_SECTION
+    SUFFIX = "BOM"
+
     def __init__(self, project: ProjectManager):
-        self._project = project
+        super().__init__(project)
 
         # Special quantity column (always visible, first column)
         self._quantity_column = FieldItem(index=-1, parameter="Qty", show=True, rename="")
@@ -28,19 +30,8 @@ class BOMManager:
         self._available_fields: list[FieldItem] = [
             FieldItem(i, param, False, "") for i, param in enumerate(project.get_all_unique_fields())
         ]
-        self._output = Output(format=0, name=self.default_output_name(), path="")
-        self._table_data = TableData(headers=[], components=[])
 
-        # Errors when loading the configuration saved in the project (shown by the UI)
-        self.load_errors: list[str] = []
-
-        config_path = project.get_config_path(BOM_CONFIG_FILENAME)
-        if config_path and os.path.isfile(config_path):
-            try:
-                self.import_configs(config_path)
-            except ExportError as e:
-                self.load_errors.append(str(e))
-
+        self._load()
         self._update_table_data()
 
     def use_default_columns(self) -> None:
@@ -53,7 +44,7 @@ class BOMManager:
         """Switch to a new read of the board while keeping the configuration.
 
         Visible columns, renames and grouping are kept by field
-        name; fields that no longer exist on the board disappear.
+        name; a column whose field is no longer on the board stays, empty.
         """
         previous = {item.parameter: item for item in self._available_fields}
         grouping = (
@@ -65,7 +56,9 @@ class BOMManager:
         self._project = project
         self._available_fields = []
         self._grouping_index = NO_GROUPING
-        for i, param in enumerate(project.get_all_unique_fields()):
+        names = project.get_all_unique_fields()
+        names += [name for name, item in previous.items() if item.show and name not in names]
+        for i, param in enumerate(names):
             old = previous.get(param)
             item = FieldItem(i, param, old.show if old else False, old.rename if old else "")
             self._available_fields.append(item)
@@ -114,6 +107,21 @@ class BOMManager:
         components.sort(key=lambda c: natural_key(c.fields.get("Reference", "")))
         return components
 
+    def _groups(self, components: list[Component]) -> list[list[Component]]:
+        """The components of each row, in the order of their first reference."""
+        name = self._available_fields[self._grouping_index].parameter
+        groups: dict[object, list[Component]] = {}
+        for component in components:
+            # Without a value nothing says they are the same part, so each one keeps its row.
+            key = str(component.fields.get(name, "")).strip() or id(component)
+            groups.setdefault(key, []).append(component)
+        return list(groups.values())
+
+    @staticmethod
+    def _values(components: list[Component], name: str) -> list[str]:
+        values = {str(c.fields.get(name, "")).strip() for c in components}
+        return sorted((value for value in values if value), key=natural_key)
+
     def _update_table_data(self):
         """Recalculate the preview table data"""
         items = [self._quantity_column] + self.get_visible_fields()
@@ -128,23 +136,13 @@ class BOMManager:
         rows = []
 
         if self._grouping_index != NO_GROUPING:
-            group_param = self._available_fields[self._grouping_index].parameter
-
-            # dict keeps insertion order: groups come out sorted by their
-            # first reference, because the components are already sorted
-            grouped: dict[str, list[Component]] = {}
-            for component in components:
-                key = str(component.fields.get(group_param, ""))
-                grouped.setdefault(key, []).append(component)
-
-            for comps in grouped.values():
+            for comps in self._groups(components):
                 row = []
                 for item in items:
                     if item is self._quantity_column:
                         row.append(str(len(comps)))
                     else:
-                        values = {str(c.fields.get(item.parameter, "")) for c in comps}
-                        row.append(", ".join(sorted((v for v in values if v), key=natural_key)))
+                        row.append(", ".join(self._values(comps, item.parameter)))
                 rows.append(row)
         else:
             for comp in components:
@@ -158,9 +156,29 @@ class BOMManager:
 
         self._table_data = TableData(headers=headers, components=rows)
 
-    def get_table_data(self) -> TableData:
-        """Get the current preview table data"""
-        return self._table_data
+    def get_notes(self) -> list[str]:
+        known = self._project.get_all_unique_fields()
+        absent = [f.parameter for f in self.get_visible_fields() if f.parameter not in known]
+        notes = [f"No component has the field {name}, so its column is empty." for name in absent]
+        if self._grouping_index == NO_GROUPING:
+            return notes
+        name = self._available_fields[self._grouping_index].parameter
+        components = self._bom_components()
+        count = sum(not self._values([component], name) for component in components)
+        if count:
+            notes.append(f"{count} components have no {name}, so each one has its own row." if count > 1
+                         else f"1 component has no {name}, so it has its own row.")
+        columns = [f.parameter for f in self.get_visible_fields() if f.parameter not in ("Reference", name)]
+        mixed = []
+        for group in self._groups(components):
+            different = [column for column in columns if len(self._values(group, column)) > 1]
+            if different:
+                mixed.append(f"{self._values(group, name)[0]} ({', '.join(different)})")
+        if mixed:
+            more = f" and {len(mixed) - MAX_MIXED} more" if len(mixed) > MAX_MIXED else ""
+            notes.append(f"Same {name} but different values in other columns: {', '.join(mixed[:MAX_MIXED])}{more}. "
+                         "Check that they are the same part.")
+        return notes
 
     def modify_rename_from_preview_table(self, column: int, rename: str):
         """Rename from the preview header.
@@ -202,74 +220,40 @@ class BOMManager:
         return ["No grouping"] + [item.rename if item.rename else item.parameter for item in self.get_visible_fields()]
 
     # ---------------------------------------------------------------------------- #
-    #                                 Output format                                #
-    # ---------------------------------------------------------------------------- #
-    def set_output_format(self, file_format: int):
-        if 0 <= file_format < len(OUTPUT_FORMATS):
-            self._output.format = file_format
-
-    def get_output_format(self) -> int:
-        return self._output.format
-
-    def set_output_name(self, name: str):
-        self._output.name = name
-
-    def get_output_name(self) -> str:
-        return self._output.name
-
-    def set_output_path(self, path: str):
-        self._output.path = path
-
-    def get_output_path(self) -> str:
-        return self._output.path
-
-    # ---------------------------------------------------------------------------- #
     #                                Utility methods                               #
     # ---------------------------------------------------------------------------- #
-    def default_output_name(self) -> str:
-        name = self._project.get_project_name()
-        return f"{name}-BOM" if name else "BOM"
-
-    def export_configs(self, path: str) -> str:
-        """Save the current configuration to path and return the path written."""
+    def export_data(self) -> dict:
+        """What is kept in the project. The format, the name and the folder are in the list of outputs."""
         grouping = self._available_fields[self._grouping_index].parameter if self._grouping_index != NO_GROUPING else ""
 
-        data = {
+        return {
             "version": CONFIG_VERSION,
             "parameters": [{"field": item.parameter, "rename": item.rename} for item in self.get_visible_fields()],
             "grouped_by": grouping,
             "quantity_rename": self._quantity_column.rename,
-            "output": {
-                "format": self._output.format,
-                "name": self._output.name,
-                "path": self._output.path,
-                "name_modified": self._output.name != self.default_output_name(),
-            },
         }
-        return write_config(path, data)
 
-    def save_to_project(self) -> str:
-        path = self._project.get_config_path(BOM_CONFIG_FILENAME)
-        if not path:
-            raise ExportError("The board is not saved. Save it before keeping the configuration in the project.")
-        return self.export_configs(path)
-
-    def import_configs(self, path: str) -> None:
+    def import_data(self, data) -> bool:
         """Load a configuration. If it is not valid nothing changes and ExportError is raised."""
-        data = read_config(path)
-
+        if not isinstance(data, dict):
+            raise ExportError("The saved configuration of the BOM is not valid.")
         validator = ConfigValidator()
         validator.version(data)
         parameters = validator.parameters(data)
         grouped_by = validator.string(data, "grouped_by", "")
         quantity_rename = validator.string(data, "quantity_rename", "")
         output = validator.output(data, self._output, self.default_output_name())
-        validator.raise_if_errors(path)
+        validator.raise_if_errors("BOM")
 
         # Apply: the JSON is the only source of truth for columns and renames
         self._quantity_column.rename = quantity_rename
 
         by_param = {item.parameter: item for item in self._available_fields}
+        for param in parameters:
+            # If it were dropped, the next export would delete it from the file too.
+            if param.field not in by_param:
+                by_param[param.field] = FieldItem(len(self._available_fields), param.field)
+                self._available_fields.append(by_param[param.field])
         for item in self._available_fields:
             item.show = False
             item.rename = ""
@@ -285,6 +269,7 @@ class BOMManager:
 
         self._output = output
         self._update_table_data()
+        return True
 
     def generate_file(self) -> str:
         """Write the BOM and return the file path. Raises ExportError."""
@@ -297,8 +282,4 @@ class BOMManager:
                 "DNP components and those marked 'Exclude from bill of materials' are left out."
             )
 
-        file_format = OUTPUT_FORMATS[self._output.format]
-        file_path = build_output_file(
-            self._project, self._output.path, self._output.name, self.default_output_name(), file_format
-        )
-        return export_table(file_path, self._table_data, file_format)
+        return self._write_table()

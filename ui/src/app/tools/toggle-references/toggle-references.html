@@ -4,9 +4,33 @@
       <section class="group">
         <h2>Action</h2>
         <app-segmented label="Action" [options]="actions" [(value)]="action" />
+        <p class="hint">{{ hints[action()] }}</p>
       </section>
 
       <app-scope-picker class="group" [scope]="scope" [total]="parts().length" />
+
+      @if (types().length > 1) {
+        <details>
+          <summary>
+            Advanced: types of component
+            @if (leftOut(); as count) {
+              <span class="warn num">({{ count }} left out)</span>
+            }
+          </summary>
+          <div class="types">
+            @for (row of types(); track row.type) {
+              <label class="check">
+                <input type="checkbox" [checked]="row.chosen" (change)="choose(row.type, $any($event.target).checked)" />
+                <span class="num">{{ row.type || 'No letters' }} ({{ row.count }})</span>
+              </label>
+            }
+          </div>
+          <div class="row">
+            <button class="btn small" type="button" (click)="chooseAll(true)">All</button>
+            <button class="btn small" type="button" (click)="chooseAll(false)">None</button>
+          </div>
+        </details>
+      }
     </div>
 
     <div preview class="preview">
@@ -16,48 +40,74 @@
         aria-label="The board with the result"
         [attr.viewBox]="zoom.viewBox()"
         (wheel)="zoom.wheel($event)"
-        (pointerdown)="zoom.startPan($event)"
-        (pointermove)="zoom.pan($event)"
-        (pointerup)="zoom.endPan()"
-        (pointercancel)="zoom.endPan()"
+        [class.over]="picker.isOver()"
+        (pointerdown)="picker.press($event)"
+        (pointermove)="picker.move($event)"
+        (pointerup)="picker.release($event)"
+        (pointercancel)="picker.cancel()"
+        (contextmenu)="$event.preventDefault()"
       >
         <path class="edge" [attr.d]="outline()" />
         @for (part of drawn(); track part.id) {
           <g [class.back]="part.back" [class.selected]="part.selected">
             <rect [attr.x]="part.box[0]" [attr.y]="part.box[1]" [attr.width]="part.box[2]" [attr.height]="part.box[3]" />
-            <text
-              [class.off]="!part.after"
-              [attr.x]="part.box[0] + part.box[2] / 2"
-              [attr.y]="part.box[1] + part.box[3] / 2"
-              [attr.font-size]="part.textSize"
-            >{{ part.reference }}</text>
           </g>
+        }
+        <g class="pads" [class.back]="back()">
+          @for (pad of pads(); track $index) {
+            <rect
+              [attr.x]="pad.x - pad.width / 2"
+              [attr.y]="pad.y - pad.height / 2"
+              [attr.width]="pad.width"
+              [attr.height]="pad.height"
+              [attr.rx]="pad.radius"
+              [attr.transform]="pad.angle ? 'rotate(' + pad.angle + ' ' + pad.x + ' ' + pad.y + ')' : null"
+            />
+          }
+        </g>
+        @for (part of references(); track part.id) {
+          <g class="reference" [class]="part.fate">
+            <title>{{ part.reference }}</title>
+            @for (stroke of part.strokes; track $index) {
+              <path [class.filled]="stroke.filled" [attr.d]="stroke.d" [attr.stroke-width]="stroke.width" />
+            }
+          </g>
+        }
+        @if (picker.box(); as b) {
+          <path class="pick-box" [attr.d]="'M' + b[0] + 'H' + b[1][0] + 'V' + b[1][1] + 'H' + b[0][0] + 'Z'" />
         }
       </svg>
       @if (hasBack()) {
         <app-segmented class="side" label="Side shown" [options]="sides" [(value)]="back" />
       }
       <app-zoom-controls [view]="zoom" />
-      <p class="canvas-note">Result of applying: bright references stay visible, dim ones are hidden.</p>
+      <ul class="canvas-note legend" aria-label="What happens to each reference">
+        @for (row of legend(); track row.fate) {
+          <li [class]="row.fate">{{ row.text }}</li>
+        }
+      </ul>
     </div>
   </app-split>
 
   <ng-container actions>
     <app-job-status [job]="job">
       @if (scope.value() === 'selection' && !scope.selectedCount()) {
-        <p>Select components in KiCad.</p>
+        <p>Select components in KiCad or in the preview.</p>
       } @else {
-        <p class="num">{{ changes().shown }} references will be shown, {{ changes().hidden }} hidden.</p>
+        <p class="num">{{ changes().text || 'No reference changes with these options.' }}</p>
+        @for (warning of warnings(); track warning) {
+          <p class="hint warn">{{ warning }}</p>
+        }
       }
     </app-job-status>
-    <button class="btn" type="button" [disabled]="job.state().kind === 'running'" (click)="reload()">Reload board</button>
+    <button class="btn" type="button" [disabled]="busy()" (click)="reload()">Reload board</button>
     <button
       class="btn primary"
       type="button"
-      [disabled]="!targets().length || job.state().kind === 'running'"
+      [disabled]="!changes().total || busy()"
       (click)="apply()"
     >
-      Apply
+      {{ applyLabel() }}
     </button>
   </ng-container>
 </app-tool-page>

@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  height: 100dvh;
+  height: 100%;
 }
 
 nav {
@@ -13,19 +13,26 @@ nav {
   padding: 10px 0;
   background: var(--mask);
   color: var(--silk);
+  overflow-y: auto;
+  scrollbar-width: none;
 }
+nav span { display: none; }
 nav a {
+  position: relative;
+  flex: none;
   display: grid;
   place-items: center;
   width: 42px;
   height: 42px;
   border-radius: var(--radius);
   color: inherit;
+  text-decoration: none;
 }
 nav a:hover { background: var(--mask-copper); }
 nav a:focus-visible { outline-color: var(--silk); outline-offset: -2px; }
 nav a.active { background: var(--silk); color: var(--mask); }
 nav .home { margin-bottom: 10px; }
+.badge { position: absolute; top: 2px; right: 2px; }
 
 main {
   display: grid;
@@ -57,6 +64,20 @@ footer {
   border-top: 1px solid var(--line);
 }
 
+@media (min-width: 1360px) {
+  :host { grid-template-columns: 204px minmax(0, 1fr); }
+  nav { padding-inline: 8px; }
+  nav a { grid-template-columns: 24px minmax(0, 1fr); gap: 10px; width: 100%; padding: 0 9px; place-items: center start; }
+  .badge { position: static; }
+  nav a:has(.badge) { grid-template-columns: 24px minmax(0, 1fr) auto; }
+  nav span { display: block; font-size: 13.5px; font-weight: 560; white-space: nowrap; }
+}
+/* All the tools have to fit in the lowest window. */
+@media (max-height: 639px) {
+  nav { gap: 2px; padding-block: 6px; }
+  nav a { height: 36px; }
+  nav .home { margin-bottom: 4px; }
+}
 @media (max-width: 719px) {
   :host { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   nav { flex-direction: row; justify-content: center; padding: 4px 8px; }

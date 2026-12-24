@@ -1,7 +1,15 @@
 """Detach Silkscreen against a fake KiCad. Needs kipy, but not KiCad."""
 import unittest
 
-from kipy.proto.board.board_types_pb2 import BoardGraphicShape, BoardLayer, BoardText, FootprintInstance, Pad
+from kipy.proto.board.board_types_pb2 import (
+    BoardGraphicShape,
+    BoardLayer,
+    BoardText,
+    BoardTextBox,
+    FootprintInstance,
+    Group,
+    Pad,
+)
 from kipy.proto.common.commands import editor_commands_pb2
 from kipy.proto.common.types import DocumentSpecifier, KiCadObjectType
 
@@ -50,8 +58,13 @@ class FakeKiCad:
         self.loose = {}
         self.selected = []
         self.commits = 0
-        self.reject_create = False
+        self.reject_create = self.reject_groups = False
+        self.groups = []
+        self.text = ""
         self._pending = None
+
+    def get_as_string(self):
+        return self.text
 
     def get_shapes(self):
         return []
@@ -70,6 +83,13 @@ class FakeKiCad:
             reply.items.add().Pack(self.footprints[uid])
         return reply
 
+    def _GetBoundingBox(self, command, reply):
+        for uid in command.items:
+            reply.items.add().value = uid.value
+            box = reply.boxes.add()
+            box.size.x_nm, box.size.y_nm = 2 * MM, MM
+        return reply
+
     def _GetTextAsShapes(self, command, reply):
         for _ in command.text:
             reply.text_with_shapes.add().shapes.shapes.add().CopyFrom(line("t").shape)
@@ -81,10 +101,17 @@ class FakeKiCad:
 
     def _CreateItems(self, command, reply):
         for packed in command.items:
+            code = editor_commands_pb2.ItemStatusCode
+            group = Group()
+            if packed.Unpack(group):
+                created = reply.created_items.add()
+                created.item.CopyFrom(packed)
+                created.status.code = code.ISC_INVALID_DATA if self.reject_groups else code.ISC_OK
+                self.groups.append((group.name, len(group.items)))
+                continue
             item = BoardGraphicShape() if packed.Is(BoardGraphicShape.DESCRIPTOR) else BoardText()
             packed.Unpack(item)
             self._pending[0][item.id.value] = item
-            code = editor_commands_pb2.ItemStatusCode
             reply.created_items.add().status.code = code.ISC_INVALID_DATA if self.reject_create else code.ISC_OK
         return reply
 
@@ -130,8 +157,8 @@ class Detaching(unittest.TestCase):
         )
         self.manager = DetachSilkscreenManager(lambda: self.board)
 
-    def detach(self, scope=Scope.ALL, keep_copy=True):
-        result = self.manager.detach(scope, keep_copy)
+    def detach(self, scope=Scope.ALL, keep_copy=True, group=False):
+        result = self.manager.detach(scope, keep_copy, group)
         return result.components, result.copied, result.deleted
 
     def items_left(self, uid):
@@ -190,6 +217,29 @@ class Detaching(unittest.TestCase):
         self.board.loose.clear()
         self.board.update_from_library(U1, line("new"))
         self.assertEqual(self.detach(), (1, 1, 0))
+
+    def test_each_component_gets_a_group_in_another_commit(self):
+        self.board.footprints[U1].reference_field.text.text.text = "U1"
+        self.assertEqual(self.detach(group=True), (2, 3, 0))
+        self.assertEqual(self.board.groups, [("U1 silkscreen", 2)])  # R1 has one drawing.
+        self.assertEqual(self.board.commits, 2)
+
+    def test_the_drawings_stay_on_the_board_without_their_group(self):
+        self.board.reject_groups = True
+        result = self.manager.detach(Scope.ALL, True, True)
+        self.assertEqual((result.copied, result.grouped, bool(result.group_error)), (3, False, True))
+        self.assertEqual(len(self.board.loose), 3)
+
+    def test_components_that_kicad_would_damage_are_not_touched(self):
+        self.board.text = f'\t(footprint "a"\n\t\t(uuid "{U1}")\n\t\t(fp_poly\n\t\t\t(fill hatch)\n'
+        self.assertTrue(self.part(U1)["fragile"])
+        self.assertEqual(self.detach(), (1, 1, 0))
+        self.assertEqual(self.items_left(U1), ["a", "b", "c"])
+
+    def test_what_stays_is_counted(self):
+        boxes = [BoardTextBox(layer=layer) for layer in (BoardLayer.BL_F_SilkS, BoardLayer.BL_F_Fab)]
+        self.board.footprints[U1] = footprint(U1, *boxes, text("r", "${REFERENCE}"), text("h", "${VALUE}", visible=False))
+        self.assertEqual(self.part(U1)["fixed"], {"variables": 1, "boxes": 1})
 
     def test_nothing_to_do_writes_nothing(self):
         self.detach()

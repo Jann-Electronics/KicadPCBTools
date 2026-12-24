@@ -4,12 +4,12 @@ import { vi } from 'vitest';
 
 import { Bridge } from '../core/bridge';
 import { ViaPreview } from './via-preview';
-import { describeVias, INNER_ZONES_BLOCK, ViaResult, ViaSession } from './via-session';
+import { describeVias, ViaResult, ViaSession } from './via-session';
 
 const BOARD = { outline: '', bounds: [0, 0, 10, 10], zones: [], tracks: [], pads: [], vias: [], holes: [] };
-const PLAN = { vias: [[1, 1]], skipped: 0, skipped_inner_zones: 0, problem: '', route: [], arrows: '', zones: [], focus: null };
+const PLAN = { vias: [[1, 1]], skipped: 0, reason: '', problem: '', route: [], arrows: '', zones: [], focus: null };
 const RESULT: ViaResult = {
-  placed: 1, skipped: 0, skipped_inner_zones: 0, cancelled: false, group_error: '', refilled: true, refill_error: '',
+  placed: 1, skipped: 0, reason: '', cancelled: false, group_error: '', refilled: true, refill_error: '', settings_error: '',
 };
 
 @Component({ selector: 'app-screen', imports: [ViaPreview], template: '<app-via-preview [session]="session" />' })
@@ -24,7 +24,7 @@ describe('ViaSession', () => {
       board: () => ({ file: 'a.kicad_pcb', project: 'a', kicad: '10' }),
       defaults: () => ({
         nets: ['GND'],
-        options: { net: 'GND', copper: 0.5, drill: 0.3, clearance: 0.1, refill: true, cross: false },
+        options: { net: 'GND', copper: 0.5, drill: 0.3, extraClearance: 0.1 },
       }),
       nets: () => ['GND'],
       selection: () => [],
@@ -49,7 +49,7 @@ describe('ViaSession', () => {
     const text = () => fixture.nativeElement.textContent as string;
     await vi.waitFor(() => expect(session.plan().vias.length).toBe(1));
 
-    await session.place((result) => describeVias(result, 'Placed', [], ''));
+    await session.place((result) => describeVias(result, 'Placed', []));
     await vi.waitFor(() => expect(text()).toContain('could not be updated. KiCad is busy.'));
     expect(session.board()).toBeNull();
     expect(session.job.state()).toMatchObject({ kind: 'done', title: 'Placed' });
@@ -62,8 +62,8 @@ describe('ViaSession', () => {
 });
 
 describe('describeVias', () => {
-  it('says when inner planes leave no room', () => {
-    const none = describeVias({ ...RESULT, placed: 0, skipped: 5, skipped_inner_zones: 5 }, '', [], 'Other reason.');
-    expect(none.detail).toBe(INNER_ZONES_BLOCK);
+  it('says why no via was placed', () => {
+    const none = describeVias({ ...RESULT, placed: 0, skipped: 5, reason: 'Zones in the way.' }, '', []);
+    expect(none.detail).toBe('Zones in the way.');
   });
 });

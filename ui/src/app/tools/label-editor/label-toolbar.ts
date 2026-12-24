@@ -1,8 +1,11 @@
-import { afterNextRender, Component, computed, ElementRef, inject, Injector, signal } from '@angular/core';
+import { afterNextRender, Component, computed, ElementRef, inject, Injector, output, signal } from '@angular/core';
 
 import { Glyph } from '../../shared/glyph';
 import { Option, Segmented } from '../../shared/segmented';
 import { Editor, ToolName } from './editor';
+import { pathOf, rect, Shape } from './design';
+import { READY_SHAPES, ReadyShape } from './ready-shapes';
+import { toPath } from '../../core/geometry';
 
 interface Entry {
   name: ToolName;
@@ -31,6 +34,30 @@ const LARGEST_STEP = 25;
           <app-glyph [path]="entry.glyph" />
         </button>
       }
+      <div class="ready" (focusout)="leaveShapes($event)" (keydown.escape)="shapesAreOpen.set(false)">
+        <button
+          type="button"
+          aria-label="Shapes"
+          title="Shapes: star, arrow, plus and others"
+          [class.on]="editor.tool() === 'shape'"
+          [attr.aria-expanded]="shapesAreOpen()"
+          (click)="shapesAreOpen.set(!shapesAreOpen())"
+        >
+          <app-glyph path="M12 3l2.600 5.700 6.200.700-4.600 4.200 1.300 6.100L12 16.600l-5.500 3.100 1.300-6.100L3.200 9.400l6.200-.700Z" />
+        </button>
+        @if (shapesAreOpen()) {
+          <div class="shapes" role="group" aria-label="Shapes">
+            @for (entry of shapes; track entry.shape.name) {
+              <button type="button" [attr.aria-label]="entry.shape.name" [title]="entry.shape.name" (click)="useShape(entry.shape)">
+                <app-glyph [path]="entry.glyph" />
+              </button>
+            }
+          </div>
+        }
+      </div>
+      <button type="button" aria-label="Import an SVG file" title="Import an SVG file, such as a logo. You can also paste it with Ctrl+V" (click)="importSvg.emit()">
+        <app-glyph path="M4 14v6h16v-6M12 3v12M7.500 10.500L12 15l4.500-4.500" />
+      </button>
     </div>
     <div class="tools" role="group" aria-label="Edit">
       <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" [disabled]="!editor.canUndo()" (click)="editor.undo()">
@@ -52,7 +79,7 @@ const LARGEST_STEP = 25;
         type="button"
         aria-label="Rotate left"
         title="Rotate left (Space or R)"
-        [disabled]="!editor.items().length"
+        [disabled]="!editor.selected().length"
         (click)="editor.turn(90)"
       >
         <app-glyph path="M4 4v5h5M4.500 9A8 8 0 1 1 4 13" />
@@ -61,7 +88,7 @@ const LARGEST_STEP = 25;
         type="button"
         aria-label="Rotate right"
         title="Rotate right (Shift+Space or Shift+R)"
-        [disabled]="!editor.items().length"
+        [disabled]="!editor.selected().length"
         (click)="editor.turn(-90)"
       >
         <app-glyph path="M20 4v5h-5M19.500 9A8 8 0 1 0 20 13" />
@@ -84,6 +111,9 @@ const LARGEST_STEP = 25;
       >
         <app-glyph path="M3 12h18M7 8.500h10V3ZM7 15.500h10V21Z" />
       </button>
+      <button type="button" aria-label="Merge" title="Merge the selected shapes into one, with a single outline" [disabled]="!editor.canMerge()" (click)="merge.emit()">
+        <app-glyph path="M4 4h11v5h5v11H9v-5H4Z" />
+      </button>
       <button type="button" aria-label="Delete" title="Delete (Del)" [disabled]="!editor.selected().length" (click)="editor.remove()">
         <app-glyph path="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" />
       </button>
@@ -92,7 +122,7 @@ const LARGEST_STEP = 25;
       <button
         type="button"
         aria-label="Snap to centers"
-        title="Snap to the centers of pads, components and labels"
+        title="Snap to the centers of pads, components and other drawings"
         [class.on]="editor.aligns()"
         [attr.aria-pressed]="editor.aligns()"
         (click)="editor.aligns.set(!editor.aligns())"
@@ -129,15 +159,15 @@ const LARGEST_STEP = 25;
         }
       </div>
     </div>
-    <app-segmented label="Side of the board" title="Move the label to the other side (F)" [options]="sides" [value]="editor.design().back" (valueChange)="editor.flip($event)" />
+    <app-segmented label="Side of the board" title="Side you are looking at. F moves what is selected to the other side" [options]="sides" [value]="editor.design().back" (valueChange)="editor.view($event)" />
   `,
   styles: `
-    :host { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
-    .tools { display: flex; gap: 2px; }
+    :host { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+    .tools { display: flex; gap: 1px; }
     button {
       display: grid;
       place-items: center;
-      width: 34px;
+      width: 30px;
       height: 34px;
       padding: 0;
       border: 0;
@@ -148,9 +178,23 @@ const LARGEST_STEP = 25;
     button:hover:not(:disabled) { background: var(--accent-soft); }
     button:disabled { opacity: 0.4; cursor: default; }
     button.on { background: var(--accent); color: var(--on-accent); }
+    .ready { position: relative; }
+    .shapes {
+      position: absolute;
+      z-index: 3;
+      top: calc(100% + 6px);
+      left: 0;
+      display: grid;
+      grid-template-columns: repeat(4, auto);
+      gap: 2px;
+      padding: 6px;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
     .snaps { position: relative; display: flex; align-items: center; gap: 12px; margin-left: auto; }
     .step { display: flex; align-items: center; gap: 8px; }
-    .step :is(.select, .input) { width: 112px; }
+    .step :is(.select, .input) { width: 88px; padding-left: 8px; }
     .hint {
       position: absolute;
       z-index: 2;
@@ -171,11 +215,14 @@ const LARGEST_STEP = 25;
   `,
 })
 export class LabelToolbar {
+  readonly importSvg = output<void>();
+  readonly merge = output<void>();
   protected readonly editor = inject(Editor);
   protected readonly tools: Entry[] = [
     { name: 'select', label: 'Select and move (V)', glyph: 'M6 4l13 8-6 1.500L10 19Z' },
     { name: 'poly', label: 'Polygon (P)', glyph: 'M4 10l8-6 8 6-3 10H7Z' },
     { name: 'rect', label: 'Rectangle (B)', glyph: 'M4 6h16v12H4Z' },
+    { name: 'ellipse', label: 'Circle or ellipse (C)', glyph: 'M12 6c5 0 9 2.700 9 6s-4 6-9 6-9-2.700-9-6 4-6 9-6Z' },
     { name: 'line', label: 'Line (L)', glyph: 'M4 18L10 7l5 7 5-9' },
     { name: 'text', label: 'Text (T)', glyph: 'M5 8V5h14v3M12 5v14M9 19h6' },
   ];
@@ -191,6 +238,23 @@ export class LabelToolbar {
     { value: false, label: 'Front' },
     { value: true, label: 'Back' },
   ];
+
+  protected readonly shapesAreOpen = signal(false);
+  protected readonly shapes = READY_SHAPES.map((shape) => {
+    const box = rect({ x: 12, y: 12, width: 8 * shape.size, height: 8 * shape.size });
+    return { shape, glyph: toPath(pathOf(shape.make(box) as Shape), true) };
+  });
+
+  protected useShape(shape: ReadyShape): void {
+    this.editor.readyShape.set(shape);
+    this.editor.tool.set('shape');
+    this.shapesAreOpen.set(false);
+  }
+
+  protected leaveShapes(event: FocusEvent): void {
+    const isInside = (event.currentTarget as Element).contains(event.relatedTarget as Node | null);
+    if (!isInside) this.shapesAreOpen.set(false);
+  }
 
   protected choose(list: HTMLSelectElement): void {
     if (list.value === 'add') {

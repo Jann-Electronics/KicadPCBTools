@@ -1,13 +1,17 @@
 """Pad Rounding against a fake KiCad. Needs kipy, but not KiCad."""
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
-from kipy.proto.board.board_types_pb2 import FootprintInstance, Pad, PadStackShape, PadStackType, PadType
+from kipy.proto.board.board_types_pb2 import FootprintInstance, Pad, PadStackShape, PadStackType, PadType, ZoneType
 from kipy.proto.common.commands import editor_commands_pb2
 from kipy.proto.common.types import DocumentSpecifier
 
 from host.errors import UserError
+from pcb.footprints import read_losses
 from pcb.pads import draw_pad, pads_in
 from tools.pad_rounding.manager import Options, PadRoundingManager, Scope
+from tools.pad_rounding.tool import PadRoundingTool
 
 MM = 1_000_000
 RECT, ROUND, OVAL = PadStackShape.PSS_RECTANGLE, PadStackShape.PSS_ROUNDRECT, PadStackShape.PSS_OVAL
@@ -33,6 +37,17 @@ class FakeKiCad:
         self.selected = []
         self.commits = 0
         self.reject = False
+        self.zones = []
+        self.text = ""
+
+    def get_zones(self):
+        return self.zones
+
+    def refill_zones(self, block):
+        pass
+
+    def get_as_string(self):
+        return self.text
 
     def get_shapes(self):
         return []
@@ -158,7 +173,79 @@ class PadRounding(unittest.TestCase):
         self.assertEqual((self.ratios(), self.board.commits), ({"done": 0.1}, 0))
 
 
+class Refill(unittest.TestCase):
+    OPTIONS = {"ratio": 0.25, "max_radius": 0.25, "smd": True, "through": False, "rounded": False}
+
+    def apply(self, zone_type, refill="all", error=None, **options):
+        board = FakeKiCad(pad("a"))
+        board.zones = [SimpleNamespace(type=zone_type)]
+        tool = PadRoundingTool(SimpleNamespace(get_board=lambda: board))
+        with mock.patch("pcb.refill._wait", side_effect=error):
+            result = tool.apply({**self.OPTIONS, **options}, "all", refill, lambda *_a, **_k: True)
+        return result["rounded"], result["refilled"], result["refill_error"]
+
+    def test_only_when_it_is_asked_and_useful(self):
+        self.assertEqual(self.apply(ZoneType.ZT_COPPER), (1, True, ""))
+        self.assertEqual(self.apply(ZoneType.ZT_COPPER, refill="none"), (1, False, ""))
+        self.assertEqual(self.apply(ZoneType.ZT_TEARDROP), (1, False, ""))
+        self.assertEqual(self.apply(ZoneType.ZT_COPPER, smd=False), (0, False, ""))
+
+    def test_a_failure_does_not_hide_that_the_pads_changed(self):
+        self.assertEqual(self.apply(ZoneType.ZT_COPPER, error=TimeoutError("busy")), (1, False, "busy"))
+
+
+class Losses(unittest.TestCase):
+    def test_only_what_is_inside_a_footprint_counts(self):
+        text = """(kicad_pcb
+\t(footprint "a"
+\t\t(uuid "one")
+\t\t(fp_line
+\t\t\t(uuid "line")
+\t\t)
+\t\t(group "inside"
+\t\t\t(uuid "g1")
+\t\t)
+\t)
+\t(footprint "b"
+\t\t(uuid "two")
+\t\t(dimension
+\t\t\t(type aligned)
+\t\t)
+\t\t(fp_poly
+\t\t\t(fill cross_hatch)
+\t\t)
+\t)
+\t(footprint "c"
+\t\t(uuid "three")
+\t\t(fp_poly
+\t\t\t(fill yes)
+\t\t)
+\t)
+\t(dimension
+\t\t(uuid "d1")
+\t)
+\t(group "outside"
+\t\t(uuid "g2")
+\t)
+)"""
+        footprints = [FootprintInstance() for _ in range(3)]
+        for footprint, uid in zip(footprints, ("one", "two", "three")):
+            footprint.id.value = uid
+            footprint.reference_field.text.text.text = uid.upper()
+        self.assertEqual(read_losses(SimpleNamespace(get_as_string=lambda: text), footprints), {
+            "one": {"reference": "ONE", "kinds": ["group"]},
+            "two": {"reference": "TWO", "kinds": ["dimension", "hatch"]}})
+
+
 class Drawing(unittest.TestCase):
+    def test_pads_that_cannot_be_rounded_say_why(self):
+        board = FakeKiCad(
+            pad("ok"), pad("oval", shape=OVAL), pad("cut", shape=PadStackShape.PSS_CHAMFEREDRECT),
+            pad("hole", kind=PadType.PT_NPTH), pad("stacked", stack=PadStackType.PST_FRONT_INNER_BACK))
+        pads = PadRoundingManager(lambda: board).read_drawing()["pads"]
+        self.assertEqual({p["id"]: p["obstacle"] for p in pads},
+                         {"ok": "", "oval": "round", "cut": "shape", "hole": "hole", "stacked": "layers"})
+
     def test_the_offset_turns_with_the_pad(self):
         item = pad("a")
         item.position.x_nm = 10 * MM

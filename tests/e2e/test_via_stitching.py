@@ -10,24 +10,27 @@ from pcb.geometry import mm_to_nm
 from pcb.placement import build_obstacles, via_rules
 from pcb.via_manager import read_board_rules
 from tools.via_stitching.manager import ViaStitchingManager
-from tools.via_stitching.types import StitchingOptions
+from tools.via_stitching.types import FillKind, StitchingOptions
 
 from .isolated_kicad import KiCadTestCase, undo
 
 
-def options(copper=0.6, drill=0.3, grid=5.0, net="GND", refill=True, cross=False) -> StitchingOptions:
+def options(copper=0.6, drill=0.3, grid=5.0, net="GND", refill=True) -> StitchingOptions:
     o = StitchingOptions()
     o.via.copper_diameter_mm = copper
     o.via.drill_diameter_mm = drill
     o.grid_mm = grid
     o.net_name = net
-    o.refill_zones = refill
-    o.cross_inner_zones = cross
+    o.refill = "all" if refill else "none"
     return o
 
 
 class _Session(KiCadTestCase):
     SCRIPT = "stitching"
+
+    def zones_of(self, net: str) -> frozenset[str]:
+        return frozenset(z.id.value for z in self.kicad.get_board().get_zones()
+                         if z.proto.copper_settings.net.name == net)
 
     def manager(self, **kwargs) -> ViaStitchingManager:
         m = ViaStitchingManager(self.kicad.get_board)
@@ -79,16 +82,27 @@ class Features(_Session):
         self.assert_drc_clean("features")
 
 
+    def test_4_a_row_along_the_edge_is_drc_clean(self):
+        manager = self.manager(grid=2.0)
+        manager.options.fill = FillKind.EDGE
+        result = manager.apply(replaced_group=manager.list_groups()[0].group_id)
+        # 320 mm around the board.
+        self.assertGreater(result.placed, 130, result)
+        self.assert_drc_clean("features")
+
+
 class Planes(_Session):
     BOARD = "planes"
 
     def test_1_foreign_inner_plane_blocks_by_default(self):
         result = self.manager().apply()
         self.assertEqual(result.placed, 0, result)
-        self.assertGreater(result.skipped_inner_zones, 100)
+        self.assertGreater(sum(result.blocked.values()), 100)
 
     def test_2_allowed_foreign_plane_is_refilled_around_the_vias(self):
-        result = self.manager(cross=True).apply()
+        manager = self.manager()
+        manager.options.cross_zones = self.zones_of("VCC")
+        result = manager.apply()
         self.assertGreater(result.placed, 100, result)
         self.assertTrue(result.refilled, result.refill_error)
         board = self.kicad.get_board()
@@ -104,11 +118,40 @@ class Power(_Session):
     BOARD = "power"
 
     def test_1_vias_stay_out_of_a_power_zone_on_an_outer_layer(self):
-        self.assertGreater(self.manager(grid=1.0, cross=True).apply().placed, 1000)
+        self.assertGreater(self.manager(grid=1.0).apply().placed, 1000)
         for via in self.kicad.get_board().get_vias():
             x, y = via.position.x / 1e6, via.position.y / 1e6
             self.assertFalse(119.5 < x < 170.5 and 114.5 < y < 145.5, (x, y))
         self.assert_drc_clean("power")
+
+    def test_2_a_group_is_replaced_in_one_step(self):
+        manager = self.manager(grid=2.0)
+        old = manager.list_groups()[0]
+        before = {(v.position.x, v.position.y) for v in self.kicad.get_board().get_vias()}
+        manager.options.via.copper_diameter_mm = 0.8
+        result = manager.apply(replaced_group=old.group_id)
+        self.assertGreater(result.placed, 100)
+        self.assertTrue(result.refilled)
+        groups = manager.list_groups()
+        self.assertEqual([(g.group_id, g.via_count, g.copper_diameter) for g in groups],
+                         [(result.group_id, result.placed, mm_to_nm(0.8))])
+        self.assertEqual(len(self.kicad.get_board().get_vias()), result.placed)
+        self.assert_drc_clean("power")
+        for _ in range(3):  # The refill, the group and the vias.
+            undo(self.kicad)
+        self.assertEqual({(v.position.x, v.position.y) for v in self.kicad.get_board().get_vias()}, before)
+        self.assertEqual([g.group_id for g in manager.list_groups()], [old.group_id])
+
+
+class InnerPlanes(_Session):
+    BOARD = "inner"
+
+    def test_ground_is_stitched_under_zones_of_another_net_if_allowed(self):
+        manager = self.manager()
+        self.assertEqual(manager.apply().placed, 0)
+        manager.options.cross_zones = self.zones_of("VCC")
+        self.assertGreater(manager.apply().placed, 100)
+        self.assert_drc_clean("inner")
 
 
 class TwoLayersAndGroups(_Session):
@@ -124,7 +167,7 @@ class TwoLayersAndGroups(_Session):
     def test_2_vias_only_where_two_layers_meet(self):
         result = self.manager(copper=0.7, drill=0.35).apply()
         self.assertGreater(result.placed, 0)
-        self.assertGreater(result.skipped_single_layer, 0)
+        self.assertGreater(result.reasons["oneLayer"], 0)
         vias = self.kicad.get_board().get_vias()
         self.assertTrue(all(v.position.x < mm_to_nm(150) for v in vias))
         self.assert_drc_clean("two_layers")

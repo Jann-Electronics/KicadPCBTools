@@ -139,6 +139,8 @@ export function labelFor(row: Row, side: Side, { font, title, widest, cap, title
   const outward = side === 'after' ? 1 : -1;
   const pitch = pitchOf(row);
   const upright = widest > pitch - 0.8;
+  // A vertical row is turned by 90 at the end: from the other way, its names end up level.
+  const angle = !upright ? 0 : row.vertical ? 270 : 90;
   const height = Math.ceil(((upright ? widest : cap) + (upright ? 1.2 : 1.8)) * 2) / 2;
   const first = row.pins[0].offset;
   const last = row.pins.at(-1)!.offset;
@@ -154,7 +156,7 @@ export function labelFor(row: Row, side: Side, { font, title, widest, cap, title
       rect({ x: round((pin.offset + row.pins[i].offset) / 2), y: middle, width: SEPARATOR, height: height - 0.7, fill: 'cut' }),
     ),
     ...row.pins.map((pin) =>
-      text({ x: pin.offset, y: middle, text: pin.name, font, size: pinTextSize(row), angle: upright ? 90 : 0, look: 'cut' }),
+      text({ x: pin.offset, y: middle, text: pin.name, font, size: pinTextSize(row), angle, look: 'cut' }),
     ),
   ];
   if (title) {

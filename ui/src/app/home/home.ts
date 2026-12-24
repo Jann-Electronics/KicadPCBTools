@@ -1,11 +1,14 @@
 import { NgComponentOutlet } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { Board, onBoard } from '../core/board';
 import { Bridge } from '../core/bridge';
-import { Theme, ThemeMode } from '../core/theme';
+import { ImportPanel } from '../core/import-panel';
+import { Refill } from '../core/refill';
 import { TOOLS } from '../core/tools';
+import { Warnings } from '../core/warnings';
+import { ImportProject } from './import-project';
 
 interface Details {
   size: [number, number] | null;
@@ -15,17 +18,21 @@ interface Details {
 
 @Component({
   selector: 'app-home',
-  imports: [NgComponentOutlet, RouterLink],
+  imports: [ImportProject, NgComponentOutlet, RouterLink],
   templateUrl: './home.html',
   styleUrl: './home.css',
 })
 export class Home {
   protected readonly tools = TOOLS;
   protected readonly board = inject(Board);
-  protected readonly theme = inject(Theme);
+  protected readonly warnings = inject(Warnings);
+  protected readonly refill = inject(Refill);
   protected readonly details = signal('');
+  protected readonly importing = inject(ImportPanel);
 
   constructor() {
+    // Left open, its button would be disabled in the tools.
+    inject(DestroyRef).onDestroy(() => this.importing.close());
     const bridge = inject(Bridge);
     onBoard(() => {
       this.details.set('');
@@ -38,9 +45,5 @@ export class Home {
         () => undefined,
       );
     });
-  }
-
-  protected setTheme(event: Event): void {
-    this.theme.choose((event.target as HTMLSelectElement).value as ThemeMode);
   }
 }

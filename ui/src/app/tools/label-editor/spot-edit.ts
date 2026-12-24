@@ -2,8 +2,8 @@ import { computed, inject, Injectable } from '@angular/core';
 
 import { Point } from '../../core/geometry';
 import {
-  asPoly, canRemovePoint, Corner, cornerAngle, cornerLimit, CornerShape, isClosed, Outline, pointsOf, round, sideLength, sideTilt, SMALLEST_MM,
-  spanning, withCornerAngle, withCornerSize, withSide, withTilt,
+  asPoly, canRemovePoint, Corner, cornerAngle, cornerLimit, CornerShape, curveOf, isByCurve, isClosed, isOutline, Outline, pointsOf, round, sideLength, sideTilt, SMALLEST_MM,
+  spanning, withCornerAngle, withCornerSize, withCurve, withSide, withTilt,
 } from './design';
 import { Editor } from './editor';
 
@@ -19,7 +19,7 @@ export class SpotEdit {
   readonly target = computed((): Outline | null => {
     const item = this.editor.single();
     const spot = this.editor.spot();
-    return item && spot && item.kind !== 'text' && spot.index < pointsOf(item).length ? item : null;
+    return item && spot && isOutline(item) && spot.index < pointsOf(item).length ? item : null;
   });
   readonly item = computed(() => this.target()!);
   readonly spot = computed(() => this.editor.spot()!);
@@ -34,7 +34,8 @@ export class SpotEdit {
 
   readonly corner = computed(() => {
     const item = this.item();
-    return item.kind === 'line' ? null : item.corners[this.spot().index];
+    // An arc and a cut corner do not share a point.
+    return item.kind === 'line' || isByCurve(item, this.spot().index) ? null : item.corners[this.spot().index];
   });
   readonly limit = computed(() => {
     const corner = this.corner();
@@ -57,6 +58,7 @@ export class SpotEdit {
   });
   readonly length = computed(() => sideLength(...this.ends()));
   readonly tilt = computed(() => sideTilt(...this.ends()));
+  readonly curve = computed(() => curveOf(this.item(), this.spot().index));
   readonly at = computed(() => {
     const spot = this.spot();
     return spot.kind === 'side' ? spot.at : 0;
@@ -123,6 +125,12 @@ export class SpotEdit {
 
   setTilt(angle: number): void {
     this.reshape(withTilt(this.points(), this.spot().index, angle));
+  }
+
+  /** 0 makes it straight, and a negative one curves it the other way. */
+  setCurve(curve: number): void {
+    const item = this.item();
+    this.editor.replace([item.id], () => withCurve(item, this.spot().index, curve));
   }
 
   setAt(at: number): void {

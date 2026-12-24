@@ -1,32 +1,67 @@
 <app-tool-page [toolId]="session.toolId" [loader]="session.loader">
-  <app-segmented
-    views
-    label="View"
-    [options]="session.views"
-    [value]="session.view()"
-    (valueChange)="session.view.set($event); session.job.dismiss()"
-  />
-
-  @if (session.view() === 'place') {
-    <app-split>
-      <app-via-options
-        options
-        placement="Wall"
-        [session]="session"
-        (input)="session.job.dismiss()"
-        (change)="session.job.dismiss()"
-      >
-        <app-number-field label="Pitch along track" [(value)]="pitch" [error]="pitchError()" />
+  <app-split>
+    <div options (input)="session.job.dismiss()" (change)="session.job.dismiss()">
+      <app-via-groups [session]="session" />
+      @if (session.editing()) {
+        <div class="route">
+          @if (session.plan().missing; as missing) {
+            <p class="warn">{{ missing }} {{ missing === 1 ? 'track' : 'tracks' }} of this group {{ missing === 1 ? 'is' : 'are' }} no longer on the board.</p>
+          }
+          <p class="hint">
+            {{ tracks().length ? 'The vias follow the tracks of the group.' : 'The vias follow the tracks selected in KiCad.' }}
+          </p>
+          @if (added().length; as count) {
+            <p class="hint">{{ count }} new {{ count === 1 ? 'track' : 'tracks' }} of the route {{ count === 1 ? 'is' : 'are' }} included.</p>
+            <button class="btn small" type="button" (click)="leaveOut()">Leave {{ count === 1 ? 'it' : 'them' }} out</button>
+          }
+          @if (tracks().length) {
+            <button class="btn small" type="button" [disabled]="!session.selection()?.length" (click)="useSelected()">
+              Use the tracks selected in KiCad
+            </button>
+          }
+        </div>
+      }
+      @if (!tracks().length) {
+        <p class="hint picking">
+          Select the tracks in KiCad or click them in the preview: it is the same selection. There, a drag selects
+          several. Shift adds to the selection, and Ctrl adds or takes away. Drag with the middle or right button to move
+          the view.
+        </p>
+      }
+      <app-via-options placement="Wall" [session]="session">
+        <app-number-field label="Pitch" [(value)]="pitch" [error]="pitchError()" />
+        <app-frequency-hint [value]="pitch()" />
         <app-number-field label="Gap, track to via" [(value)]="offset" [error]="offsetError()" />
         <app-segmented label="Side" [options]="sides" [(value)]="side" />
-        <p note class="hint">Left and right follow the direction of the route, marked with an arrow.</p>
+        @if (side() !== 'both') {
+          <p note class="hint">Left and right follow the direction of the route, marked with an arrow.</p>
+        }
       </app-via-options>
+      @if (session.plan().loose; as loose) {
+        <p class="hint loose">
+          {{ loose.count }} {{ loose.count === 1 ? 'via has' : 'vias have' }} no copper of {{ session.net() }} to join yet. {{ loose.advice }}
+        </p>
+      }
+      <app-via-advanced [session]="session" [changes]="crossZones().length ? 1 : 0" [notice]="notice()">
+        @if (session.plan().inTheWay; as zones) {
+          @if (zones.length) {
+            <app-zone-list
+              heading="Other nets in the way"
+              hint="They block the vias. Mark the ones the vias can cross."
+              [session]="session"
+              [zones]="zones"
+              [(listed)]="crossZones"
+            />
+          }
+        }
+        <span clearanceHint>The gap to the shielded track does not change.</span>
+      </app-via-advanced>
+    </div>
 
-      <app-via-preview preview [session]="session" />
-    </app-split>
-  } @else {
-    <app-via-groups [session]="session" />
-  }
+    <app-via-preview preview [session]="session" [blocking]="blocking()" [picker]="picker" [picked]="picked()">
+      <app-segmented label="A click selects" [options]="units" [(value)]="unit" />
+    </app-via-preview>
+  </app-split>
 
   <app-via-actions actions [session]="session" [hint]="hint()" (place)="place()" />
 </app-tool-page>

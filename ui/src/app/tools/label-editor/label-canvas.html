@@ -4,7 +4,7 @@
   class="canvas"
   tabindex="0"
   role="application"
-  aria-label="Label drawing. Choose a tool, then click or press Enter to place it."
+  aria-label="Drawing. Choose a tool, then click or press Enter to place it."
   [class.drawing]="editor.tool() !== 'select'"
   [class.panning]="panning()"
   [attr.viewBox]="zoom().viewBox()"
@@ -18,16 +18,6 @@
   (contextmenu)="$event.preventDefault()"
 >
   <g appBoardDrawing [board]="board()" [back]="design.back" [hidden]="hidden()" />
-  @for (label of labels(); track label.id) {
-    <rect
-      class="placed"
-      [attr.x]="label.x"
-      [attr.y]="label.y"
-      [attr.width]="label.width"
-      [attr.height]="label.height"
-      [attr.data-label]="label.id"
-    />
-  }
   <g [attr.transform]="'translate(' + design.origin[0] + ' ' + design.origin[1] + ')'">
     @if (grid().step; as step) {
       <defs>
@@ -49,24 +39,37 @@
         />
       }
     }
-    @if (shapes().length || design.reference) {
+    @if (editor.selected().length || design.reference) {
       <path class="origin" [attr.d]="'M' + -8 * mm + ' 0H' + 8 * mm + 'M0 ' + -8 * mm + 'V' + 8 * mm" />
     }
 
-    <g class="art" appLabelArt [steps]="editor.steps()" [metricOf]="metricOf" [bounds]="bounds()" />
-
-    @for (shape of shapes(); track shape.id) {
+    @for (piece of live(); track piece.key) {
+      <g class="art" appLabelArt [attr.transform]="piece.transform" [steps]="piece.steps" [metricOf]="metricOf" [bounds]="piece.bounds" [cut]="piece.cut" [board]="piece.inside" />
+    }
+    @if (clash()) {
       <path
-        class="shape"
-        [class.selected]="shape.selected"
-        [class.crowded]="shape.crowded"
-        [class.line]="shape.isLine || shape.isHollow"
-        [attr.d]="shape.d"
-        [attr.data-item]="shape.id"
+        class="mark clash"
+        [attr.transform]="'translate(' + -design.origin[0] + ' ' + -design.origin[1] + ')'"
+        [attr.d]="clash()"
       />
-      @if (shape.selected || shape.crowded) {
-        <path class="mark" [class.selected]="shape.selected" [class.crowded]="shape.crowded" [attr.d]="shape.d" />
-      }
+    }
+
+    @for (piece of shapes(); track piece.key) {
+      <g class="piece" [class.entered]="piece.isEntered">
+        @for (shape of piece.shapes; track shape.id) {
+          <path
+            class="shape"
+            [class.selected]="shape.selected"
+            [class.crowded]="shape.crowded"
+            [class.line]="shape.isLine || shape.isHollow"
+            [attr.d]="shape.d"
+            [attr.data-item]="shape.id"
+          />
+          @if (shape.selected || shape.crowded) {
+            <path class="mark" [class.selected]="shape.selected" [class.crowded]="shape.crowded" [attr.d]="shape.d" />
+          }
+        }
+      </g>
     }
 
     @for (box of groupBoxes(); track $index) {
@@ -91,6 +94,11 @@
     @if (chosen()?.side; as side) {
       <path class="chosen-side" [attr.d]="side" />
     }
+    @if (curver(); as at) {
+      <circle class="handle round" [attr.cx]="at[0]" [attr.cy]="at[1]" [attr.r]="8 * mm" data-handle="curve">
+        <title>Drag to curve this side</title>
+      </circle>
+    }
     @if (turner(); as turner) {
       <path class="turn-stem" [attr.d]="'M' + turner.from[0] + ' ' + turner.from[1] + 'L' + turner.at[0] + ' ' + turner.at[1]" />
       <circle class="handle turn" [attr.cx]="turner.at[0]" [attr.cy]="turner.at[1]" [attr.r]="7 * mm" data-handle="turn">
@@ -99,7 +107,9 @@
     }
     @if (handles(); as handles) {
       @for (side of handles.middles; track side.index) {
-        <circle class="handle" [attr.cx]="side.at[0]" [attr.cy]="side.at[1]" [attr.r]="3.5 * mm" [attr.data-handle]="'m' + side.index" />
+        @if (!curver() || editor.spot()?.index !== side.index) {
+          <circle class="handle" [attr.cx]="side.at[0]" [attr.cy]="side.at[1]" [attr.r]="3.5 * mm" [attr.data-handle]="'m' + side.index" />
+        }
       }
       @for (point of handles.points; track $index) {
         <rect

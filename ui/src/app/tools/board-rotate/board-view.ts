@@ -4,7 +4,7 @@ import { Point } from '../../core/geometry';
 import { toDrawing, ZoomView } from '../../core/zoom-view';
 import { elementSize } from '../../shared/element-size';
 import { ZoomControls } from '../../shared/zoom-controls';
-import { frame, pick, Target, turnPoint } from './anchor';
+import { frame, objectUnder, pick, pickKind, Picking, Target, turnPoint } from './anchor';
 import { State } from './board-state';
 import { Side } from './turn';
 
@@ -18,7 +18,7 @@ const CLICK_PX = 3;
   imports: [ZoomControls],
   templateUrl: './board-view.html',
   styleUrl: './board-view.css',
-  host: { '[class.picking]': 'picking()', '(document:keydown.escape)': 'picking.set(false)' },
+  host: { '[class.picking]': 'picking()', '(document:keydown.escape)': "picking.set('')" },
 })
 export class BoardView {
   readonly board = input.required<State>();
@@ -28,12 +28,20 @@ export class BoardView {
   readonly targets = input.required<Target[]>();
   /** null if the board goes back to home: that turn does not use the chosen point. */
   readonly anchor = input.required<Target | null>();
-  readonly picking = model.required<boolean>();
+  readonly picking = model.required<Picking>();
   readonly sideChosen = output<Side>();
   readonly anchorChosen = output<Target>();
 
   private readonly size = elementSize();
   private readonly hover = signal<Target | null>(null);
+  /** The pad or component that a click would choose. */
+  private readonly over = signal<Target | null>(null);
+  /** Its rectangle on the board. */
+  protected readonly outlined = computed(() => {
+    const { components, pads } = this.board();
+    const target = this.picking() ? this.hover() : this.over();
+    return target?.component ? [...pads, ...components].find(({ id }) => id === target.id) : undefined;
+  });
   /** Where the marker was pressed, while it is not known if it is a click or a drag. */
   private pressed: Point | null = null;
 
@@ -91,28 +99,50 @@ export class BoardView {
     (event.currentTarget as SVGElement).ownerSVGElement!.setPointerCapture(event.pointerId);
     this.pressed = [event.clientX, event.clientY];
     this.hover.set(this.anchor());
-    this.picking.set(true);
+    this.over.set(null);
+    this.picking.set('any');
   }
 
   protected move(event: PointerEvent): void {
-    if (!this.picking()) return this.zoom().pan(event);
+    if (!this.picking()) {
+      this.over.set(event.buttons ? null : this.objectAt(toDrawing(event)));
+      return this.zoom().pan(event);
+    }
     if (this.pressed && Math.hypot(event.clientX - this.pressed[0], event.clientY - this.pressed[1]) <= CLICK_PX) return;
     this.pressed = null;
     this.aim(event);
   }
 
-  protected release(): void {
-    this.zoom().endPan();
+  protected release(event: PointerEvent): void {
+    if (this.zoom().endPan(event) && !event.button) {
+      const object = this.objectAt(toDrawing(event));
+      if (object) this.anchorChosen.emit(object);
+    }
     const target = this.hover();
     // A click on the marker picks it up, and the next one drops it.
     if (this.picking() && target && !this.pressed) {
       this.anchorChosen.emit(target);
-      this.picking.set(false);
+      this.picking.set('');
     }
     this.pressed = null;
   }
 
+  protected leave(): void {
+    this.over.set(null);
+  }
+
+  /** Also while the board is shown turned. Back to home, the point is not used. */
+  private objectAt(at: Point): Target | null {
+    const anchor = this.anchor();
+    return (anchor && objectUnder(turnPoint(at, anchor.point, -this.delta()), this.board(), this.targets())) ?? null;
+  }
+
   private aim(event: PointerEvent): void {
-    this.hover.set(pick(toDrawing(event), this.targets(), REACH_PX * this.scale()));
+    const [kind, at, reach] = [this.picking(), toDrawing(event), REACH_PX * this.scale()];
+    this.hover.set(
+      kind === 'component' || kind === 'pad'
+        ? pickKind(kind, at, this.board(), this.targets(), reach)
+        : pick(at, this.targets(), reach, this.board().pads),
+    );
   }
 }

@@ -42,3 +42,5 @@ class RoundingResult:
     points_after: int = 0
     # The written outline cannot be recognized as rounded when reloaded.
     not_recognizable: bool = False
+    refilled: bool = False
+    refill_error: str = ""

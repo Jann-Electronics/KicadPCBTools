@@ -78,6 +78,16 @@ describe('labelFor', () => {
     expect(texts(items).map((t) => t.angle)).toEqual([90, 90, 0]);
   });
 
+  it('keeps level the names that do not fit between the pins of a vertical row', () => {
+    const vertical = { ...CAN, pads: [pad('1', 0, 0), pad('2', 0, 5)], silkBounds: null };
+    for (const back of [false, true]) {
+      for (const side of ['after', 'before'] as const) {
+        const items = labelFor(rowOf(vertical, back, side)!, side, { ...lettering, widest: 6 });
+        expect(texts(items).map((t) => t.angle)).toEqual([0, 0, 90]);
+      }
+    }
+  });
+
   it('leaves out the separators when the pins are too close', () => {
     const pads = [pad('1', 0, 0), pad('2', 1, 0)];
     const items = labelFor(rowOf({ ...CAN, pads, silkBounds: null }, false, 'after')!, 'after', { ...lettering, cap: 0.6 });

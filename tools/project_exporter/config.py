@@ -1,18 +1,15 @@
-"""The exporter configuration, next to the project.
-
-The BOM and Pick and Place columns and options stay in their usual files.
-"""
+"""The list of outputs, kept in the project. The BOM and the Pick and Place have their own sections."""
 import os
 import re
 
-from host.project_file import read_file, write_file
+from host.project_file import read_section
 
 from .managers.bom_manager import BOMManager
 from .managers.pnp_manager import PickAndPlaceManager
 from .models.configs import OUTPUT_FORMATS
 from .outputs import BOM, DEFAULT_BASE, PNP, check_config, default_config
 
-FILENAME = "project_export.json"
+SECTION = "project-exporter"
 VERSION = 1
 PROJECT_FOLDER = "${KIPRJMOD}"
 
@@ -21,15 +18,14 @@ Managers = dict[str, BOMManager | PickAndPlaceManager]
 
 def read_config(folder: str, managers: Managers, copper: list[str], schematic: bool = True) -> dict:
     """The one saved in 'folder' or, if none, the default with the folder BOM and Pick and Place already had."""
-    return read_file(folder, FILENAME, _check) or _adopt(default_config(copper, schematic), managers)
+    return read_section(folder, SECTION, check_section) or _adopt(default_config(copper, schematic), managers)
 
 
-def write_config(folder: str, config: dict) -> str:
-    write_file(folder, FILENAME, {"version": VERSION, **config})
-    return os.path.join(folder, FILENAME)
+def section_of(config: dict) -> dict:
+    return {"version": VERSION, **config}
 
 
-def _check(data) -> dict:
+def check_section(data) -> dict:
     if isinstance(data, dict) and data.get("version") != VERSION:
         raise ValueError(f"version {data.get('version')} is not supported.")
     return check_config(data)

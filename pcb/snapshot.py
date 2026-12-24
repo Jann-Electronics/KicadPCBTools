@@ -23,6 +23,8 @@ class ZoneData:
     clearance: int
     thermal_gap: int
     selected: bool = False
+    name: str = ""
+    is_teardrop: bool = False
 
     @property
     def first_layer(self) -> int:
@@ -40,7 +42,11 @@ class PadData:
     hole_radius: int  # 0 for pads without a hole.
     clearance: int
     net: str = ""
-    layers: list[int] = field(default_factory=list)  # Copper layers; only to draw it.
+    layers: list[int] = field(default_factory=list)  # Copper layers.
+    id: str = ""
+    owner: str = ""  # The id of its footprint.
+    number: str = ""
+    kind: str = ""  # As the custom rules name it.
 
 
 @dataclass
@@ -54,6 +60,7 @@ class TrackData:
     id: str = ""
     selected: bool = False
     layer: int = 0  # Only to draw it.
+    locked: bool = False
 
 
 @dataclass
@@ -64,6 +71,7 @@ class ViaData:
     drill: int
     net: str
     clearance: int
+    locked: bool = False
 
 
 @dataclass
@@ -78,6 +86,7 @@ class BoardSnapshot:
     rules: DesignRules
     net_names: list[str] = field(default_factory=list)
     net_clearance: dict[str, int] = field(default_factory=dict)  # Net class clearance per net.
+    pair_gap: dict[str, int] = field(default_factory=dict)  # Net class gap for differential pairs, per net.
     zones: list[ZoneData] = field(default_factory=list)  # Copper pours only, no rule areas.
     pads: list[PadData] = field(default_factory=list)
     tracks: list[TrackData] = field(default_factory=list)
@@ -85,7 +94,12 @@ class BoardSnapshot:
     via_keepouts: list[BaseGeometry] = field(default_factory=list)
     edges: list[BaseGeometry] = field(default_factory=list)  # Edge.Cuts lines.
     copper_graphics: list[BaseGeometry] = field(default_factory=list)
+    graphic_layers: list[int] = field(default_factory=list)  # The layer of each one.
+    track_keepouts: list[tuple[BaseGeometry, list[int]]] = field(default_factory=list)  # With their layers.
     groups: list[GroupData] = field(default_factory=list)
+    copper_layers: list[int] = field(default_factory=list)  # Front to back.
+    net_classes: dict[str, list[str]] = field(default_factory=dict)  # Of each net.
+    references: dict[str, str] = field(default_factory=dict)  # Of each footprint, by id.
 
     @property
     def selected_tracks(self) -> list[TrackData]:

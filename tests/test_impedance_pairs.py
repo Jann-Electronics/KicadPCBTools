@@ -33,7 +33,7 @@ class Pairs(unittest.TestCase):
     def open_to(self, paths, centre, fixed=()):
         """The segments as they end up, with the ones that join them, and the ones that could not be moved."""
         couplings = self.couple(paths)
-        moves = spread(paths, couplings, {i: centre for i in couplings}, {(net, nm(p)) for net, p in fixed})
+        moves = spread(paths, couplings, {i: centre for i in couplings}, {(net, nm(p)) for net, p in fixed}, {})
         after = [Path(p.net, *(moves.points[i][0], moves.points[i][2]), p.width, moves.points[i][1]) if i in moves.points else p
                  for i, p in enumerate(paths)]
         return after + [Path(paths[i].net, a, b, WIDTH) for i, a, b in moves.joints], moves.stuck
@@ -121,6 +121,21 @@ class Pairs(unittest.TestCase):
         self.assertEqual(stuck, {0, 1})
         self.assertEqual(after[:2], before[:2])
         self.assertEqual(after[2].start[1], -50_000)
+
+    def test_what_touches_the_middle_is_not_left_behind(self):
+        pair = [*route("D+", (0, 0), (10, 0)), *route("D-", (0, 0.4), (10, 0.4))]
+        branch = [*pair, *route("D+", (5, 0), (5, -3))]
+        # It still touches at 0.05 mm, half the shift of the centre distance, but not at 0.15.
+        self.assertEqual([self.open_to(branch, centre)[1] for centre in (500_000, 700_000)], [set(), {0, 1}])
+        self.assertEqual(self.open_to(pair, 700_000, fixed=[("D+", (5, 0))])[1], {0, 1})
+        self.assertEqual(self.open_to(pair, 700_000, fixed=[("D-", (5, 0)), ("D+", (5, -2)), ("D+", (0.05, 0))])[1], set())
+
+    def test_what_touches_the_middle_of_a_round_corner(self):
+        def turn(net, radius):
+            return route(net, (-5, -radius), (0, -radius), (on_circle(radius, -45), (radius, 0)), (radius, 5))
+        paths = [*turn("D+", 2), *turn("D-", 2.4)]
+        self.assertIn(1, self.open_to(paths, 700_000, fixed=[("D+", on_circle(2, -30))])[1])
+        self.assertEqual(self.open_to(paths, 700_000, fixed=[("D+", on_circle(2, 150))])[1], set())
 
     def test_the_same_distance_moves_nothing(self):
         before = [*route("D+", (0, 0), (5, 0)), *route("D-", (0, 0.4), (5, 0.4))]

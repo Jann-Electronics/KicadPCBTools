@@ -88,4 +88,9 @@ j2 = footprint("J2", 38, 20)
 stacked = pad(j2, "1", 0, (2, 2), through=True)
 stacked.Padstack().SetMode(pcbnew.PADSTACK.MODE_FRONT_INNER_BACK)
 
+zone = pcbnew.ZONE(board)
+zone.SetLayer(pcbnew.F_Cu)
+zone.AddPolygon(pcbnew.VECTOR_VECTOR2I([mm(1, 1), mm(49, 1), mm(49, 29), mm(1, 29)]))
+board.Add(zone)
+
 pcbnew.SaveBoard(os.path.join(sys.argv[1], "pads.kicad_pcb"), board)

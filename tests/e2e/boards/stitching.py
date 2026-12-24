@@ -124,6 +124,13 @@ def build(folder):
         zone(2, "VCC", ["B.Cu"], 120, 115, 170, 145, priority=1),
     ], inner=True)
 
+    # GND only shows on the inner layers: another net takes both outer ones.
+    write_board(folder, "inner", [
+        EDGE_RECT.format(U()),
+        zone(1, "GND", ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]),
+        zone(2, "VCC", ["F.Cu", "B.Cu"], priority=1),
+    ], inner=True)
+
     # GND on B.Cu covers only the left half; stricter via minimums than KiCad's defaults.
     write_board(folder, "two_layers", [
         EDGE_RECT.format(U()),

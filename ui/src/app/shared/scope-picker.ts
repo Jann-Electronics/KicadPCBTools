@@ -21,7 +21,11 @@ import { ComponentScope } from '../core/component-scope';
         <input type="radio" name="scope" [checked]="scope().value() === 'all'" (change)="scope().choose('all')" />
         <span class="num">All {{ noun().toLowerCase() }} on the board ({{ total() }})</span>
       </label>
-      <p class="hint">{{ noun() }} you select in KiCad get a white outline here.</p>
+      <p class="hint">
+        Select them in KiCad or click them in the preview: it is the same selection, with a white outline. There,
+        a drag selects several. Shift adds to the selection, and Ctrl adds or takes away. Drag with the middle or right
+        button to move the view.
+      </p>
       <ng-content />
     </fieldset>
   `,

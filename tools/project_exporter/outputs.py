@@ -31,12 +31,12 @@ KINDS: dict[str, Kind] = {
     "gerbers": Kind("cam", "${PROJECTNAME}-gerbers", {
         "layers": [], "zip": True, "drills": True, "origin": "drill", "protelNames": True, "x2": False,
         "netAttributes": False, "apertureMacros": False, "subtractMask": True, "drillFormat": "excellon",
-        "drillUnits": "mm", "ovalHoles": "route", "separateHoles": False, "drillMap": False,
+        "drillUnits": "mm", "ovalHoles": "route", "separateHoles": False, "drillMap": False, "refill": True,
     }, {
         "origin": ("drill", "absolute"), "drillFormat": ("excellon", "gerber"), "drillUnits": ("mm", "in"),
         "ovalHoles": ("route", "alternate"),
     }, "board"),
-    "odb": Kind("cam", "${PROJECTNAME}-odb", {"units": "mm"}, {"units": ("mm", "in")}, "board"),
+    "odb": Kind("cam", "${PROJECTNAME}-odb", {"units": "mm", "refill": True}, {"units": ("mm", "in")}, "board"),
     "ipc2581": Kind("cam", "${PROJECTNAME}-ipc2581", {"units": "mm", "version": "C"},
                     {"units": ("mm", "in"), "version": ("B", "C")}, "board"),
     "dxf": Kind("cam", "${PROJECTNAME}-outline", {"layers": ["Edge.Cuts"], "units": "mm"},
@@ -48,7 +48,7 @@ KINDS: dict[str, Kind] = {
     }, {"format": ("step", "glb", "pdf", "stl")}, "board"),
     "netlist": Kind("reports", "${PROJECTNAME}", {"format": "kicad"}, {"format": ("kicad", "spice", "ipc-d-356")},
                     "schematic"),
-    "drc": Kind("reports", "${PROJECTNAME}-drc", {"format": "report", "warnings": True, "parity": True},
+    "drc": Kind("reports", "${PROJECTNAME}-drc", {"format": "report", "warnings": True, "parity": True, "refill": True},
                 {"format": ("report", "json")}, "board"),
     "erc": Kind("reports", "${PROJECTNAME}-erc", {"format": "report", "warnings": True},
                 {"format": ("report", "json")}, "schematic"),

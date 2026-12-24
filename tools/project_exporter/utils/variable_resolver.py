@@ -6,6 +6,8 @@ import datetime
 import re
 from typing import TYPE_CHECKING
 
+from tools.project_exporter.utils.text import replace_invalid
+
 if TYPE_CHECKING:
     from tools.project_exporter.managers.project_manager import ProjectManager
 
@@ -28,14 +30,15 @@ def resolve_variables(template: str, manager: "ProjectManager | None") -> str:
 
 
 def variable_values(manager: "ProjectManager | None") -> dict[str, str]:
+    """For paths: a slash in a revision must not make another folder."""
     now = datetime.datetime.now()
     return {
         "KIPRJMOD": manager.get_project_path() if manager else "",
         "PROJECTNAME": manager.get_project_name() if manager else "",
         "FILENAME": manager.get_filename() if manager else "",
-        "TITLE": manager.get_title() if manager else "",
-        "COMPANY": manager.get_company() if manager else "",
-        "REVISION": manager.get_revision() if manager else "",
+        "TITLE": replace_invalid(manager.get_title()) if manager else "",
+        "COMPANY": replace_invalid(manager.get_company()) if manager else "",
+        "REVISION": replace_invalid(manager.get_revision()) if manager else "",
         "DATE": now.strftime("%Y-%m-%d"),
         "TIME": now.strftime("%H-%M-%S"),
     }

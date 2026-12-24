@@ -2,7 +2,8 @@
 
 .base { display: grid; grid-template-columns: auto minmax(120px, 240px) auto; align-items: center; gap: 8px; }
 
-.layout { display: grid; grid-template-columns: var(--list) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.page { display: flex; flex-direction: column; min-height: 0; }
+.layout { flex: 1; display: grid; grid-template-columns: var(--list) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
 .layout.narrow { grid-template-columns: minmax(0, 1fr); }
 
 .list { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }

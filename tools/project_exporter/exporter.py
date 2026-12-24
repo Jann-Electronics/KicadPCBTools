@@ -1,5 +1,6 @@
 """Runs the chosen outputs and puts the files in place."""
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -17,16 +18,19 @@ from .utils.output_path import build_output_file, join_folder
 from .utils.variable_resolver import resolve_variables
 
 Table = Callable[[], str]
+GERBER_FILE = r"(?:[-.].*)?\.(?:gbr|gbrjob|drl|g[tb][lopsa]|g\d+|gm\d+|gko)$"
 
 
 class Exporter:
-    """'tables' builds the outputs that do not go through kicad-cli: the BOM and the Pick and Place, by type."""
+    """'tables' builds the outputs that do not go through kicad-cli: the BOM and the Pick and Place, by type. 'notes' are their warnings."""
 
-    def __init__(self, project: ProjectManager, source: Source, tables: dict[str, Table], progress: Callable[[str], bool]):
+    def __init__(self, project: ProjectManager, source: Source, tables: dict[str, Table], progress: Callable[[str], bool],
+                 notes: dict[str, list[str]] | None = None):
         self._project = project
         self._source = source
         self._tables = tables
         self._progress = progress
+        self._notes = notes or {}
         self._step = ""
         self._lock = threading.Lock()
 
@@ -58,6 +62,7 @@ class Exporter:
                 if self._is_cancelled():
                     raise Cancelled
                 result["files"] = [self._tables[output["kind"]]()]
+                result["notes"] = self._notes.get(output["kind"], [])
                 return result
             with tempfile.TemporaryDirectory(prefix="pcb-tools-", ignore_cleanup_errors=True) as temp:
                 made = jobs.make(self._with_paths(output), os.path.splitext(os.path.basename(target))[0], temp)
@@ -65,6 +70,8 @@ class Exporter:
                 result["notes"] = made.notes
                 for path, name in made.files:
                     result["files"].append(_place(path, os.path.join(folder, name)))
+                if _is_loose(output):
+                    result["notes"] += self._leftovers(folder, result["files"])
         except Cancelled:
             result["error"] = "Cancelled."
         except UserError as e:
@@ -72,6 +79,16 @@ class Exporter:
         except OSError as e:
             result["error"] = f"The files could not be written: {e.strerror or e}"
         return result
+
+    def _leftovers(self, folder: str, written: list[str]) -> list[str]:
+        """They are not deleted: they may belong to someone else."""
+        board = re.escape(os.path.splitext(self._project.get_filename())[0])
+        own = {os.path.basename(path).lower() for path in written}
+        old = [name for name in sorted(os.listdir(folder))
+               if re.match(board + GERBER_FILE, name, re.IGNORECASE) and name.lower() not in own]
+        if not old:
+            return []
+        return [f"The folder also has fabrication files that are not from this export. Do not send them: {', '.join(old)}."]
 
     def _with_paths(self, output: dict) -> dict:
         """Option paths may be relative to the project and contain variables."""
@@ -86,10 +103,13 @@ class Exporter:
     def _check_targets(outputs: list[dict], targets: dict[str, str], names: dict[str, str]) -> None:
         seen: dict[str, str] = {}
         for output in outputs:
-            path = os.path.normcase(targets[output["id"]])
+            loose = _is_loose(output)
+            target = os.path.dirname(targets[output["id"]]) if loose else targets[output["id"]]
+            path = os.path.normcase(target)
             if path in seen:
-                raise ExportError(f"{names[seen[path]]} and {names[output['id']]} would write the same file: "
-                                  f"{targets[output['id']]}. Change the name of one of them.")
+                what, change = ("the same files in", "folder") if loose else ("the same file:", "name")
+                raise ExportError(f"{names[seen[path]]} and {names[output['id']]} would write {what} "
+                                  f"{target}. Change the {change} of one of them.")
             seen[path] = output["id"]
 
     def _show(self, results: dict, running: dict) -> None:
@@ -102,6 +122,11 @@ class Exporter:
     def _is_cancelled(self) -> bool:
         with self._lock:
             return not self._progress(self._step)
+
+
+def _is_loose(output: dict) -> bool:
+    """Gerbers without ZIP: KiCad names the files after the board, not after the output."""
+    return output["kind"] == "gerbers" and not output["options"]["zip"]
 
 
 def _place(source: str, target: str) -> str:

@@ -1,7 +1,11 @@
 import { Type } from '@angular/core';
 
+import type { Bridge } from './bridge';
+import type { Finding } from './warnings';
+
 import { BoardRotateArt } from '../tools/board-rotate/board-rotate-art';
 import { DetachSilkscreenArt } from '../tools/detach-silkscreen/detach-silkscreen-art';
+import { DifferentialPairsArt } from '../tools/differential-pairs/differential-pairs-art';
 import { ProjectExporterArt } from '../tools/project-exporter/project-exporter-art';
 import { ImpedanceProfilesArt } from '../tools/impedance-profiles/impedance-profiles-art';
 import { LabelEditorArt } from '../tools/label-editor/label-editor-art';
@@ -20,6 +24,8 @@ export interface Tool {
   /** Home page drawing: a 700 x 150 <svg> with the important part in the center. */
   art: Type<unknown>;
   load: () => Promise<Type<unknown>>;
+  /** Looks for what it made before and the board no longer agrees with. */
+  review?: () => Promise<(bridge: Bridge) => Promise<Finding[]>>;
 }
 
 /** To add a tool: its folder in tools/ and an entry here. */
@@ -31,6 +37,7 @@ export const TOOLS: Tool[] = [
     glyph: 'M9.5 7a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M19.5 7a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M9.5 17a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M19.5 17a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0',
     art: ViaStitchingArt,
     load: () => import('../tools/via-stitching/via-stitching').then((m) => m.ViaStitching),
+    review: () => import('../shared/via-review').then((m) => m.reviewVias('via-stitching')),
   },
   {
     id: 'route-shielding',
@@ -39,6 +46,15 @@ export const TOOLS: Tool[] = [
     glyph: 'M3 15h6l6-6h6M8 7.5a1.75 1.75 0 1 1-3.5 0a1.75 1.75 0 1 1 3.5 0M13.5 4.5a1.75 1.75 0 1 1-3.5 0a1.75 1.75 0 1 1 3.5 0M14 19.5a1.75 1.75 0 1 1-3.5 0a1.75 1.75 0 1 1 3.5 0M19.5 16.5a1.75 1.75 0 1 1-3.5 0a1.75 1.75 0 1 1 3.5 0',
     art: RouteShieldingArt,
     load: () => import('../tools/route-shielding/route-shielding').then((m) => m.RouteShielding),
+    review: () => import('../shared/via-review').then((m) => m.reviewVias('route-shielding')),
+  },
+  {
+    id: 'differential-pairs',
+    name: 'Differential Pairs',
+    description: 'Draw both tracks of a pair at once.',
+    glyph: 'M3 5h4l4 4h2l4-4h4M3 19h4l4-4h2l4 4h4',
+    art: DifferentialPairsArt,
+    load: () => import('../tools/differential-pairs/differential-pairs').then((m) => m.DifferentialPairs),
   },
   {
     id: 'board-rotate',
@@ -71,6 +87,7 @@ export const TOOLS: Tool[] = [
     glyph: 'M3 19h18M3 14h18M5.500 14l1-5h3l1 5M13.500 14l1-5h3l1 5',
     art: ImpedanceProfilesArt,
     load: () => import('../tools/impedance-profiles/impedance-profiles').then((m) => m.ImpedanceProfiles),
+    review: () => import('../tools/impedance-profiles/review').then((m) => m.review),
   },
   {
     id: 'toggle-references',
@@ -82,11 +99,12 @@ export const TOOLS: Tool[] = [
   },
   {
     id: 'label-editor',
-    name: 'Label Editor',
-    description: 'Draw silkscreen labels with exact sizes and cut-out text.',
+    name: 'Silkscreen Art',
+    description: 'Draw labels and other silkscreen art with exact sizes, or import a logo from an SVG.',
     glyph: 'M3 7a1 1 0 0 1 1-1h11l6 6-6 6H4a1 1 0 0 1-1-1ZM7 10v4M11 10v4M7 12h4M16 12h.010',
     art: LabelEditorArt,
     load: () => import('../tools/label-editor/label-editor').then((m) => m.LabelEditor),
+    review: () => import('../tools/label-editor/review').then((m) => m.review),
   },
   {
     id: 'detach-silkscreen',
@@ -103,6 +121,7 @@ export const TOOLS: Tool[] = [
     glyph: 'M13 20H4V4h16v8M4 9h16M9.500 9v11M18.500 15v6M15.500 18l3 3l3-3',
     art: ProjectExporterArt,
     load: () => import('../tools/project-exporter/project-exporter').then((m) => m.ProjectExporter),
+    review: () => import('../tools/project-exporter/review').then((m) => m.review),
   },
 ];
 

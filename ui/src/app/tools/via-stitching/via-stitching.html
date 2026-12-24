@@ -1,33 +1,48 @@
 <app-tool-page [toolId]="session.toolId" [loader]="session.loader">
-  <app-segmented
-    views
-    label="View"
-    [options]="session.views"
-    [value]="session.view()"
-    (valueChange)="session.view.set($event); session.job.dismiss()"
-  />
-
-  @if (session.view() === 'place') {
-    <app-split>
-      <app-via-options
-        options
-        placement="Fill"
-        [session]="session"
-        (input)="session.job.dismiss()"
-        (change)="session.job.dismiss()"
-      >
-        <app-number-field label="Grid" [step]="0.1" [(value)]="grid" [error]="gridError()" />
-        <app-segmented label="Pattern" [options]="patterns" [(value)]="pattern" />
-        <p note class="hint">
-          Select zones in KiCad to fill only those. With no selection, every zone of {{ session.net() || 'the net' }} is filled.
-        </p>
+  <app-split>
+    <div options (input)="session.job.dismiss()" (change)="session.job.dismiss()">
+      <app-via-groups [session]="session" />
+      <app-via-options placement="Fill" [session]="session">
+        <app-segmented label="Where the vias go" [options]="fills" [(value)]="fill" />
+        <app-number-field [label]="fill() === 'edge' ? 'Spacing' : 'Grid'" [step]="0.1" [(value)]="grid" [error]="gridError()" />
+        <app-frequency-hint [value]="grid()" />
+        @if (fill() === 'edge') {
+          <app-number-field label="Distance to edge" [(value)]="edgeGap" [error]="edgeGapError()" />
+        }
       </app-via-options>
 
-      <app-via-preview preview [session]="session" />
-    </app-split>
-  } @else {
-    <app-via-groups [session]="session" />
-  }
+      <app-via-advanced #advanced [session]="session" [changes]="changes()" [notice]="notice()">
+        @if (session.plan().targets; as zones) {
+          @if (zones.length) {
+            <app-zone-list
+              heading="Zones to stitch"
+              [inverted]="true"
+              [session]="session"
+              [zones]="zones"
+              [(listed)]="skipZones"
+              [(forced)]="singleZones"
+            />
+          }
+        }
+        @if (session.plan().inTheWay; as zones) {
+          @if (zones.length) {
+            <app-zone-list
+              heading="Other nets in the way"
+              hint="They block the vias. Mark the ones the vias can cross."
+              [session]="session"
+              [zones]="zones"
+              [(listed)]="crossZones"
+            />
+          }
+        }
+        @if (fill() === 'area') {
+          <app-segmented more label="Pattern" [options]="patterns" [(value)]="pattern" />
+        }
+      </app-via-advanced>
+    </div>
+
+    <app-via-preview preview [session]="session" [blocking]="blocking()" [pickable]="advanced.open()" (zoneClick)="toggleZone($event)" />
+  </app-split>
 
   <app-via-actions actions [session]="session" [hint]="session.net() ? '' : 'Choose the net to fill.'" (place)="place()" />
 </app-tool-page>

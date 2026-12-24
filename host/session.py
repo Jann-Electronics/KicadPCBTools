@@ -1,12 +1,14 @@
 """KiCad connection and window services used by the tools."""
 import json
 import os
+import threading
 from typing import Callable, Protocol
 
 from kipy import KiCad
 from kipy.errors import ApiError, ConnectionError
 
 from .errors import UserError
+from .project_file import write_json
 
 IDENTIFIER = "com.jannelectronics.pcb-tools"
 # Reading or updating a large board takes longer than the default 2 s.
@@ -19,9 +21,8 @@ THEMES = {0: "light", 1: "dark"}
 
 class Dialogs(Protocol):
     def folder(self, start: str) -> str: ...
-    def open_json(self, start: str) -> str: ...
-    def save_json(self, start: str, name: str) -> str: ...
     def open_file(self, start: str, kind: str) -> str: ...
+    def keep_on_top(self, on: bool) -> None: ...
 
 
 class NoDialogs:
@@ -30,7 +31,10 @@ class NoDialogs:
     def folder(self, start: str) -> str:
         raise UserError("File dialogs need the plugin's window.")
 
-    open_json = save_json = open_file = folder
+    open_file = folder
+
+    def keep_on_top(self, on: bool) -> None:
+        pass
 
 
 class Host:
@@ -61,30 +65,41 @@ class Host:
 class Settings:
     """Window preferences, in the folder KiCad gives each plugin."""
 
-    DEFAULTS = {"theme": "kicad", "width": 1180, "height": 800, "panel": 350, "labelGrid": 0.5, "labelGrids": [],
-                "vias": {}}
+    DEFAULTS = {"theme": "kicad", "width": 1180, "height": 800, "panel": 350, "onTop": True, "labelGrid": 0.5, "labelGrids": [],
+                "vias": {}, "viaAdvanced": [], "zoneRounding": {}, "groupSilkscreen": False, "labelDrafts": {}, "ignored": {},
+                "refill": "all", "refillNotice": False,
+                "labelCut": {"pads": True, "silk": True, "loose": True, "edge": True, "clearance": 0.2}}
 
     def __init__(self, host: Host):
         self._values = dict(self.DEFAULTS)
         self._path = ""
+        self._lock = threading.Lock()  # The queues of the bridge can save at the same time.
         try:
             self._path = os.path.join(host.kicad.get_plugin_settings_path(IDENTIFIER), "settings.json")
             with open(self._path, encoding="utf-8") as file:
                 saved = json.load(file)
             self._values.update({k: v for k, v in saved.items() if type(v) is type(self.DEFAULTS.get(k))})
+            # Before, each tool had its own: who turned one off does not get them refilled without asking.
+            if "refill" not in saved and any(isinstance(v, dict) and v.get("refill") is False for v in (self["zoneRounding"], *self["vias"].values())):
+                self._values.update(refill="none", refillNotice=True)
         except (ApiError, ConnectionError, OSError, ValueError, AttributeError):
             pass  # Without saved settings the defaults are used.
+
+    @property
+    def folder(self) -> str:
+        """Where the plugin keeps its files, or '' if KiCad does not say. It may not exist yet."""
+        return os.path.dirname(self._path)
 
     def __getitem__(self, key: str):
         return self._values[key]
 
     def update(self, **values) -> None:
-        self._values.update(values)
-        if not self._path:
-            return
-        try:
-            os.makedirs(os.path.dirname(self._path), exist_ok=True)
-            with open(self._path, "w", encoding="utf-8") as file:
-                json.dump(self._values, file, indent=2)
-        except OSError:
-            pass  # Losing a preference does not justify interrupting the work.
+        with self._lock:
+            self._values.update(values)
+            if not self._path:
+                return
+            try:
+                os.makedirs(os.path.dirname(self._path), exist_ok=True)
+                write_json(self._path, self._values)
+            except OSError:
+                pass  # Losing a preference does not justify interrupting the work.

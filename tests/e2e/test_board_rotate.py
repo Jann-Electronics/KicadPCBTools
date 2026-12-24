@@ -6,8 +6,8 @@ import re
 from kipy.geometry import Vector2
 from kipy.proto.board.board_commands_pb2 import BoardOriginType
 
+from host.project_file import FILENAME
 from host.session import Host
-from tools.board_rotate.home import FILENAME
 from tools.board_rotate.tool import BoardRotateTool
 
 from .isolated_kicad import KiCadTestCase, drc, undo

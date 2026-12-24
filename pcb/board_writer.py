@@ -1,13 +1,7 @@
 """Changes the open board over KiCad's IPC API. Each change is one commit, so one Ctrl+Z."""
-import time
-
-from google.protobuf.empty_pb2 import Empty
 from kipy.board_types import Group, Via
-from kipy.errors import ApiError
 from kipy.geometry import Vector2
 from kipy.proto.board import board_types_pb2
-from kipy.proto.common.commands import Ping
-from kipy.proto.common.envelope_pb2 import ApiStatusCode
 from kipy.proto.common.types import base_types_pb2
 
 from .commits import commit
@@ -39,7 +33,8 @@ class BoardWriter:
         any_item.Unpack(message)
         return message.id.value
 
-    def place_vias(self, positions: list[XY], net, diameter: int, drill: int) -> list[str]:
+    def place_vias(self, positions: list[XY], net, diameter: int, drill: int, replaced: list[str] = ()) -> list[str]:
+        """'replaced' are items to delete in the same commit."""
         vias = []
         for x, y in positions:
             via = Via()
@@ -49,6 +44,8 @@ class BoardWriter:
             via.drill_diameter = drill
             vias.append(via.proto)
         with commit(self.board, self.label):
+            if replaced:
+                self.board.remove_items_by_id([_kiid(i) for i in replaced])
             return self._create(vias)
 
     def group_items(self, name: str, item_ids: list[str]) -> str:
@@ -58,11 +55,18 @@ class BoardWriter:
         same commit, because they are not on the board yet and the group then has
         no layers.
         """
-        group = Group()
-        group.proto.name = name
-        group.proto.items.extend(_kiid(i) for i in item_ids)
+        return self.create_groups([(name, item_ids)])[0]
+
+    def create_groups(self, groups: list[tuple[str, list[str]]]) -> list[str]:
+        """Like group_items, with several groups in the same commit."""
+        messages = []
+        for name, item_ids in groups:
+            group = Group()
+            group.proto.name = name
+            group.proto.items.extend(_kiid(i) for i in item_ids)
+            messages.append(group.proto)
         with commit(self.board, f"{self.label}: group"):
-            return self._create([group.proto])[0]
+            return self._create(messages)
 
     def delete_items(self, item_ids: list[str]) -> None:
         ids = [_kiid(i) for i in item_ids]
@@ -76,23 +80,3 @@ class BoardWriter:
         items = self.board.get_items_by_id([_kiid(i) for i in item_ids])
         if items:
             self.board.add_to_selection(items)
-
-    def refill_zones(self, max_seconds: float = 600.0, poll_seconds: float = 0.25) -> None:
-        """Refills every zone, as the B key does, and waits for KiCad to finish.
-
-        KiCad answers AS_BUSY while it fills, and the fill cannot be cancelled.
-        """
-        self.board.refill_zones(block=False)
-        deadline = time.monotonic() + max_seconds
-        while time.monotonic() < deadline:
-            time.sleep(poll_seconds)
-            try:
-                self.board.client.send(Ping(), Empty)
-                return
-            except IOError:
-                continue  # Transport timeout while KiCad is filling.
-            except ApiError as e:
-                if e.code == ApiStatusCode.AS_BUSY:
-                    continue
-                raise
-        raise TimeoutError("KiCad took too long to refill the zones.")

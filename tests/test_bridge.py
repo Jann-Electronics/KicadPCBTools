@@ -7,7 +7,7 @@ from kipy.errors import ApiError, ConnectionError
 from kipy.proto.common.envelope_pb2 import ApiStatusCode
 
 from host.bridge import Bridge
-from host.tool import Tool, command, poll
+from host.tool import Tool, command, local, poll
 from tools import TOOLS
 
 
@@ -40,6 +40,10 @@ class FakeTool(Tool):
     @poll
     def peek(self) -> str:
         return "seen"
+
+    @local
+    def measure(self) -> str:
+        return "measured"
 
     def hidden(self) -> None:
         raise AssertionError("must not be reachable from the window")
@@ -90,9 +94,10 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(answers, [{"value": "stopped"}])
         self.assertIsNone(self.bridge.progress("job"))
 
-    def test_polls_do_not_wait_for_a_job(self):
+    def test_polls_and_what_needs_no_kicad_do_not_wait_for_a_job(self):
         thread, _ = self.start_work()
         self.assertEqual(self.bridge.call("fake", "peek"), {"value": "seen"})
+        self.assertEqual(self.bridge.call("fake", "measure"), {"value": "measured"})
         self.bridge.cancel("job")
         thread.join(5)
 

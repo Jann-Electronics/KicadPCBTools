@@ -15,6 +15,7 @@ export interface Bom extends Table {
   /** The first option is no grouping. */
   groupings: string[];
   grouping: number;
+  notes: string[];
 }
 
 export interface PnpOptions {
@@ -39,7 +40,7 @@ export const ID = 'project-exporter';
 
 /** The content of the BOM and the Pick and Place. Python calculates it on every change. */
 export class Tables {
-  readonly bom = signal<Bom>({ headers: [], rows: [], fields: [], groupings: [], grouping: 0 });
+  readonly bom = signal<Bom>({ headers: [], rows: [], fields: [], groupings: [], grouping: 0, notes: [] });
   readonly pnp = signal<Pnp>({
     headers: [],
     rows: [],
@@ -63,6 +64,7 @@ export class Tables {
   constructor(
     private readonly bridge: Bridge,
     private readonly fail: (error: unknown) => void,
+    private readonly changed: () => void,
   ) {}
 
   adopt(state: { bom: Bom; pnp: Pnp }): void {
@@ -70,12 +72,13 @@ export class Tables {
     this.pnp.set(state.pnp);
   }
 
-  adoptOne(state: Bom | Pnp): void {
+  private adoptOne(state: Bom | Pnp): void {
     if ('fields' in state) this.bom.set(state);
     else this.pnp.set(state);
   }
 
   change(command: string, args: object, done?: () => void): void {
+    this.changed();
     this.changes = this.changes.then(async () => {
       try {
         this.adoptOne(await this.bridge.call<Bom | Pnp>(ID, command, args));

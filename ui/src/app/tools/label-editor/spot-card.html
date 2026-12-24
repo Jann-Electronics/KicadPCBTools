@@ -68,6 +68,7 @@
     <app-typed-field label="Length" [step]="editor.step()" [min]="smallest" [value]="edit.length()" (typed)="edit.setLength($event)" />
   }
   <app-typed-field label="Angle" unit="°" [step]="5" [min]="-360" [max]="360" [value]="edit.tilt()" (typed)="edit.setTilt($event)" />
+  <app-typed-field label="Curve" [step]="0.1" [value]="edit.curve()" (typed)="edit.setCurve($event)" />
   @if (edit.length() > 2 * smallest) {
     <app-typed-field label="New point at" [step]="editor.step()" [min]="0" [value]="edit.at()" (typed)="edit.setAt($event)" />
     <div class="actions">

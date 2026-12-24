@@ -7,8 +7,10 @@
   (wheel)="zoom().wheel($event)"
   (pointerdown)="press($event)"
   (pointermove)="move($event)"
-  (pointerup)="release()"
-  (pointercancel)="zoom().endPan(); picking.set(false)"
+  (pointerup)="release($event)"
+  (pointercancel)="zoom().endPan(); picking.set('')"
+  (pointerleave)="leave()"
+  [class.over]="outlined()"
 >
   @if (turned()) {
     <path class="now" [attr.d]="board().outline" />
@@ -31,6 +33,16 @@
         />
       }
       <path class="edge" [attr.d]="board.outline" />
+      @if (outlined(); as item) {
+        <rect
+          class="outlined"
+          [attr.x]="item.x - item.width / 2"
+          [attr.y]="item.y - item.height / 2"
+          [attr.width]="item.width"
+          [attr.height]="item.height"
+          [attr.transform]="item.angle ? 'rotate(' + item.angle + ' ' + item.x + ' ' + item.y + ')' : null"
+        />
+      }
       @for (item of board.sides; track $index) {
         @let d = 'M' + item.from[0] + ' ' + item.from[1] + 'L' + item.to[0] + ' ' + item.to[1];
         <g
@@ -51,7 +63,7 @@
       }
     </g>
   }
-  @if (picking()) {
+  @if (picking() === 'any' || picking() === 'component') {
     @for (part of board().components; track part.id) {
       <path class="middle" [attr.d]="'M' + (part.x - 4 * mm) + ' ' + part.y + 'h' + 8 * mm + 'M' + part.x + ' ' + (part.y - 4 * mm) + 'v' + 8 * mm" />
     }

@@ -2,6 +2,7 @@
 import unittest
 
 from tools.toggle_references.manager import Action, Scope, ToggleReferencesManager
+from tools.toggle_references.tool import ToggleReferencesTool
 
 from host.app_tool import AppTool
 from host.session import Host
@@ -39,6 +40,29 @@ class AgainstRealKiCad(KiCadTestCase):
         self.assertEqual((result.processed, result.hidden), (2, 2))
         self.assertEqual({r for r, on in self.visible().items() if not on}, {"R1", "C1"})
         self.assertEqual(len(self.kicad.get_board().get_selection()), 2)
+        undo(self.kicad)
+
+    def test_components_are_selected_from_the_window(self):
+        tool = ToggleReferencesTool(Host(connect=lambda timeout_ms: self.kicad))
+        ids = {p["reference"]: p["id"] for p in tool.drawing()["parts"]}
+        self.select("R1", "C1")
+        tool.select([ids["R2"]])
+        self.assertEqual(tool.selection(), [ids["R2"]])
+        tool.apply("hide", "selection", [])
+        self.assertEqual({r for r, on in self.visible().items() if not on}, {"R2"})
+        undo(self.kicad)
+
+    def test_types_can_be_left_out(self):
+        self.assertEqual({p["type"] for p in self.manager.read_drawing()["parts"]}, {"R", "FID", "H", "C", "J", "Z"})
+        self.assertEqual(self.manager.apply_action(Action.HIDE, Scope.ALL, ["R", "C"]).hidden, 4)
+        self.assertEqual({r for r, on in self.visible().items() if on}, {"R1", "R2", "R3", "R10", "C1", "C2"})
+        undo(self.kicad)
+
+    def test_references_are_drawn_even_when_hidden(self):
+        before = [p["strokes"] for p in self.manager.read_drawing()["parts"]]
+        self.assertTrue(all(before))
+        self.manager.apply_action(Action.HIDE, Scope.ALL)
+        self.assertCountEqual([p["strokes"] for p in self.manager.read_drawing()["parts"]], before)
         undo(self.kicad)
 
     def test_nothing_to_change_writes_nothing(self):

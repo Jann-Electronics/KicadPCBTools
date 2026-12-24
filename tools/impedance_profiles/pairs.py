@@ -64,11 +64,11 @@ class Coupling:
     partners: list[int]
 
 
-def couple(paths: list[Path], max_gap) -> dict[int, Coupling]:
-    """Segments of a layer that run next to those of the other net of the pair. 'max_gap' takes the width."""
+def couple(paths: list[Path], max_gap, alone=frozenset()) -> dict[int, Coupling]:
+    """Segments of a layer that run next to those of the other net of the pair, without those in 'alone'. 'max_gap' takes the width."""
     nets = defaultdict(list)
     for index, path in enumerate(paths):
-        if path.start != path.end:
+        if path.start != path.end and index not in alone:
             nets[path.net].append(index)
     edges = defaultdict(dict)
     for net, own in nets.items():
@@ -147,10 +147,11 @@ class Moves:
     stuck: set[int]
 
 
-def spread(paths: list[Path], couplings: dict[int, Coupling], centres: dict[int, float], fixed: set[tuple[str, XY]]) -> Moves:
+def spread(paths: list[Path], couplings: dict[int, Coupling], centres: dict[int, float], fixed: set[tuple[str, XY]],
+           widths: dict[int, int]) -> Moves:
     """Brings each pair to the centre distance in 'centres', moving both tracks the same.
 
-    'fixed' are the points of a net that do not move, such as pads and vias.
+    'fixed' are the points of a net that do not move, such as pads and vias. 'widths' are the new ones.
     """
     shifts, stuck = {}, set()
     for a, centre in centres.items():
@@ -159,16 +160,48 @@ def spread(paths: list[Path], couplings: dict[int, Coupling], centres: dict[int,
             stuck.add(a)
         elif abs(centre - coupling.distance) / 2 >= STILL_NM:
             shifts[a] = -coupling.side * (centre - coupling.distance) / 2
+    anchors = defaultdict(set)
+    for net, point in fixed:
+        anchors[net].add(point)
+    for path in paths:
+        anchors[path.net].update((path.start, path.end))
+    failed = {a for a, shift in shifts.items()
+              if _drops_any(paths[a], shift, widths.get(a, paths[a].width), anchors[paths[a].net])}
     while True:
-        points, joints, failed = _join(paths, shifts, fixed)
-        if not failed:
-            return Moves(points, joints, stuck)
         # If one does not fit, its partner does not move either.
         while failed:
             a = failed.pop()
             if shifts.pop(a, None) is not None:
                 stuck.add(a)
                 failed.update(couplings[a].partners)
+        points, joints, failed = _join(paths, shifts, fixed)
+        if not failed:
+            return Moves(points, joints, stuck)
+
+
+def _drops_any(path: Path, shift: float, width: int, anchors: set[XY]) -> bool:
+    """Whether a via or a branch that touches the middle of the segment would be left off it. The ends get a joint."""
+    for point in anchors:
+        if min(math.dist(point, path.start), math.dist(point, path.end)) <= path.width:
+            continue
+        beside = _beside_point(path, point)
+        if beside is not None and abs(beside) <= path.width / 2 and abs(beside - shift) > width / 2:
+            return True
+    return False
+
+
+def _beside_point(path: Path, point: XY) -> float | None:
+    """How far a point is from the segment, with the sign of the shifts, or None if it is past its ends."""
+    if path.circle:
+        cx, cy, radius = path.circle
+        start, sweep = arc_sweep(cx, cy, path.start, path.mid, path.end)
+        turned = math.atan2(point[1] - cy, point[0] - cx) - start
+        if (turned if sweep > 0 else -turned) % math.tau > abs(sweep):
+            return None
+        return math.dist(point, (cx, cy)) - radius
+    ux, uy = path.direction
+    dx, dy = point[0] - path.start[0], point[1] - path.start[1]
+    return ux * dy - uy * dx if 0 <= ux * dx + uy * dy <= path.length else None
 
 
 def _join(paths: list[Path], shifts: dict[int, float], fixed) -> tuple[dict, list, set[int]]:

@@ -1,43 +1,47 @@
+<header>
+  <h2>Groups</h2>
+  <button class="btn small" type="button" [disabled]="!selected() && !session().editing()" (click)="startNew()">New group</button>
+</header>
 @if (error(); as message) {
   <p class="error" role="alert">{{ message }}</p>
 }
 @if (groups(); as list) {
-  @if (list.length) {
-    <div class="table-wrap">
-      <table class="table">
-        <thead>
-          <tr><th>Group</th><th>Net</th><th class="right">Vias</th><th>Created</th><th></th></tr>
-        </thead>
-        <tbody>
-          @for (group of list; track group.id) {
-            <tr class="clickable" [class.selected]="selected() === group.id" (click)="select(group)">
-              <td>
-                <button class="name" type="button" [attr.aria-pressed]="selected() === group.id">{{ group.name }}</button>
-              </td>
-              <td>{{ group.net }}</td>
-              <td class="right">{{ group.vias }}</td>
-              <td>{{ date(group) }}</td>
-              <td class="right actions" (click)="$event.stopPropagation()">
-                @if (confirming() === group.id) {
-                  <button class="btn small" type="button" (click)="confirming.set('')">Keep</button>
-                  <button class="btn small danger" type="button" [disabled]="busy()" (click)="remove(group)">
-                    Delete {{ group.vias }} vias
-                  </button>
-                } @else {
-                  <button class="btn small" type="button" (click)="confirming.set(group.id)">Delete</button>
-                }
-              </td>
-            </tr>
+  <ul>
+    @for (group of list; track group.id) {
+      <li [class.selected]="selected() === group.id">
+        <button
+          class="name"
+          type="button"
+          [title]="group.name"
+          [attr.aria-pressed]="selected() === group.id"
+          (click)="toggle(group)"
+        >
+          <strong>{{ group.net || 'No vias' }}</strong>
+          <span>{{ group.vias }} vias{{ spacing(group) }}</span>
+          <small>{{ date(group) || group.name }}</small>
+          @if (problems()[group.id]; as problem) {
+            <small class="warn">{{ problem }}</small>
           }
-        </tbody>
-      </table>
-    </div>
-  } @else {
-    <div class="empty">
-      <h2>No groups on this board</h2>
-      <p class="hint">Place vias and they will be grouped here.</p>
-    </div>
-  }
+        </button>
+        @if (confirming() === group.id) {
+          <button class="btn small" type="button" (click)="confirming.set('')">Keep</button>
+          <button class="btn small danger" type="button" [disabled]="busy()" (click)="remove(group)">Delete vias</button>
+        } @else {
+          @if (group.options && group.vias) {
+            <button
+              class="btn small"
+              type="button"
+              [disabled]="busy() || session().editing()?.id === group.id"
+              (click)="edit(group)"
+            >Edit</button>
+          }
+          <button class="btn small" type="button" (click)="confirming.set(group.id)">Delete</button>
+        }
+      </li>
+    } @empty {
+      <li class="hint">Placed vias are grouped here.</li>
+    }
+  </ul>
 } @else if (!error()) {
-  <p class="empty hint" role="status">Reading the groups...</p>
+  <p class="hint" role="status">Reading the groups...</p>
 }

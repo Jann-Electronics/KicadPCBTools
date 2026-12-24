@@ -6,6 +6,7 @@ from kipy.proto.common.commands.editor_commands_pb2 import GetSelection, Selecti
 from kipy.proto.common.types import KIID, KiCadObjectType
 
 from .geometry import nm_to_mm
+from .items import new_command
 
 ROUND = (PadStackShape.PSS_CIRCLE, PadStackShape.PSS_OVAL)
 
@@ -21,8 +22,7 @@ def pads_in(items) -> list[Pad]:
 
 def read_selection(board) -> tuple[list[KIID], set[str]]:
     """Selected footprints and pads, and the ids of every pad they cover."""
-    command = GetSelection()
-    command.header.document.CopyFrom(board.document)
+    command = new_command(board, GetSelection)
     command.types.extend([KiCadObjectType.KOT_PCB_FOOTPRINT, KiCadObjectType.KOT_PCB_PAD])
     items = board.client.send(command, SelectionResponse).items
     pads = pads_in(items)

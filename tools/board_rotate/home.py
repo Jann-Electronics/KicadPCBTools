@@ -1,9 +1,9 @@
 """How much the board is rotated, and the saved views.
 
 The angle is not saved: it comes from comparing each component with its orientation in the home
-position. So it stays correct after a Ctrl+Z or after closing without saving.
+position. The places settle it when many were turned by hand. So it stays correct after a Ctrl+Z or after closing without saving.
 Rotating around several points equals a single rotation around another one: that one is saved.
-The file is the same as the one of the SlimeKi Board Rotate plugin.
+The data is the same as in the file of the SlimeKi Board Rotate plugin.
 """
 from collections import defaultdict
 from cmath import exp
@@ -11,12 +11,12 @@ from dataclasses import asdict, dataclass, field
 from math import dist, radians
 from statistics import median
 
-from host.project_file import check_fields, is_number, read_file, write_file
+from host.project_file import check_fields, is_number, read_section, write_sections
 from pcb.geometry import mm_to_nm, nm_to_mm
 
 from .rotation import Rotation, normalize
 
-FILENAME = "slimeki-rotate.json"
+SECTION = "board-rotate"
 FIXED = "fixed"
 SAME_ANGLE = 0.005
 SAME_PLACE_NM = 1000
@@ -49,16 +49,17 @@ def same_angle(a: float, b: float) -> bool:
 
 
 def read_saved(folder: str) -> Saved:
-    found = read_file(folder, FILENAME, _check)
+    found = read_section(folder, SECTION, _check)
     return found[0] if found else Saved()
 
 
 def write_saved(folder: str, saved: Saved) -> None:
-    write_file(folder, FILENAME, asdict(saved))
+    write_sections(folder, {SECTION: asdict(saved)})
 
 
-def read_angle(footprints, home: dict[str, float]) -> Reading:
-    """The rotation shared by most components: those rotated by hand do not confuse it."""
+def read_angle(footprints, saved: Saved) -> Reading:
+    """The rotation shared by most components, unless some of them have not moved since a known one."""
+    home = saved.home
     votes = defaultdict(list)
     for fp in footprints:
         if fp.id.value in home:
@@ -68,9 +69,35 @@ def read_angle(footprints, home: dict[str, float]) -> Reading:
         return Reading(0.0, 0, 0)
     # -180 and 180 are the same rotation.
     votes[180.0] += votes.pop(-180.0, [])
+    known = sum(len(v) for v in votes.values())
+    placed = _angle_by_place(footprints, saved)
+    if placed is not None:
+        return Reading(placed, known, known)
     best = max(votes.values(), key=len)
     angle = round(median(abs(t) if abs(abs(t) - 180) < SAME_ANGLE else t for t in best), 4)
-    return Reading(angle, len(best), sum(len(v) for v in votes.values()))
+    return Reading(angle, len(best), known)
+
+
+def _angle_by_place(footprints, saved: Saved) -> float | None:
+    """The saved rotation that explains where the components are, or None if none does."""
+    known = [fp for fp in footprints if fp.id.value in saved.home and fp.id.value in saved.home_xy]
+    best, angle = (0, 0), None
+    for turn in [{"angle": 0.0, "pivot": [0.0, 0.0]}, *reversed(saved.turns)]:
+        in_place = _in_place(known, saved, turn["angle"], turn["pivot"])
+        untouched = sum(
+            same_angle(fp.orientation.value_degrees - saved.home[fp.id.value], turn["angle"]) for fp in in_place)
+        # Alone, a place proves little: a component on the turning point does not leave it.
+        if (untouched or len(in_place) * 2 > len(known)) and (untouched, len(in_place)) > best:
+            best, angle = (untouched, len(in_place)), turn["angle"]
+    return angle
+
+
+def _in_place(footprints, saved: Saved, angle: float, pivot) -> list:
+    turned = rotation(angle, pivot)
+    return [
+        fp for fp in footprints if fp.id.value in saved.home_xy
+        and dist(turned.point(*map(mm_to_nm, saved.home_xy[fp.id.value])), (fp.position.x_nm, fp.position.y_nm)) < SAME_PLACE_NM
+    ]
 
 
 def home_of(footprints, angle: float) -> dict[str, float]:
@@ -84,8 +111,8 @@ def places_of(footprints, angle: float, pivot) -> dict[str, list[float]]:
     return {fp.id.value: [nm_to_mm(v) for v in to_home.point(fp.position.x_nm, fp.position.y_nm)] for fp in footprints}
 
 
-def rotation(angle: float, pivot) -> Rotation:
-    return Rotation(angle, tuple(mm_to_nm(v) for v in pivot))
+def rotation(angle: float, pivot, quarters: int = 0) -> Rotation:
+    return Rotation(angle, tuple(mm_to_nm(v) for v in pivot), quarters)
 
 
 def find_pivot(footprints, saved: Saved, angle: float) -> list[float] | None:
@@ -93,15 +120,7 @@ def find_pivot(footprints, saved: Saved, angle: float) -> list[float] | None:
     options = [t["pivot"] for t in reversed(saved.turns) if same_angle(t["angle"], angle)]
     if len(options) < 2:
         return options[0] if options else saved.pivot_xy
-
-    def in_place(pivot) -> int:
-        turned = rotation(angle, pivot)
-        return sum(
-            dist(turned.point(*map(mm_to_nm, saved.home_xy[fp.id.value])), (fp.position.x_nm, fp.position.y_nm)) < SAME_PLACE_NM
-            for fp in footprints if fp.id.value in saved.home_xy
-        )
-
-    return max(options, key=in_place)
+    return max(options, key=lambda pivot: len(_in_place(footprints, saved, angle, pivot)))
 
 
 def joined_pivot(angle: float, pivot, target: float, around) -> list[float]:

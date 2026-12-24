@@ -13,11 +13,12 @@ from host.app_tool import AppTool
 from host.bridge import Bridge
 from host.session import Host
 from tools import TOOLS
+from tools.project_import import ImportTool
 
 PORT = 4311
 
 app = Bottle()
-bridge = Bridge(Host(), [AppTool, *TOOLS])
+bridge = Bridge(Host(), [AppTool, ImportTool, *TOOLS])
 
 
 @app.post("/bridge/<method:re:call|progress|cancel>")

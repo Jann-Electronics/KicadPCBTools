@@ -3,6 +3,7 @@ from host.tool import Tool
 
 from .board_rotate.tool import BoardRotateTool
 from .detach_silkscreen.tool import DetachSilkscreenTool
+from .differential_pairs.tool import DifferentialPairsTool
 from .impedance_profiles.tool import ImpedanceProfilesTool
 from .label_editor.tool import LabelEditorTool
 from .pad_rounding.tool import PadRoundingTool
@@ -15,6 +16,7 @@ from .zone_corner_rounding.tool import ZoneCornerRoundingTool
 TOOLS: list[type[Tool]] = [
     ViaStitchingTool,
     RouteShieldingTool,
+    DifferentialPairsTool,
     BoardRotateTool,
     ZoneCornerRoundingTool,
     PadRoundingTool,

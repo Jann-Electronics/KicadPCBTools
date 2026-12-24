@@ -22,7 +22,7 @@ STEPS = [
     {"kind": "text", "add": False, "x": 0, "y": 0, "angle": 0, **LETTERING},
 ]
 
-CUT = {"pads": True, "silk": True, "loose": False, "edge": False, "clearance": 0.3}
+CUT = {"pads": True, "silk": True, "loose": False, "drawings": False, "edge": False, "clearance": 0.3}
 
 
 def drawing(steps, items, origin, back=False, replace="", cut=NO_CUT):
@@ -235,6 +235,27 @@ class LabelEditor(KiCadTestCase):
         undo(self.kicad)
         self.assertEqual(outdated(), [])
         undo(self.kicad)
+
+    def test_a_background_gives_way_to_a_text(self):
+        before = drc(self.board, "way_before")
+        text = drawing(STEPS, ITEMS, [20, 24])
+        behind = drawing([{"kind": "area", "add": True, "points": [[0, 0], [20, 0], [20, 5], [0, 5]]}], ITEMS, [10, 21.5],
+                         cut={**NO_CUT, "drawings": True})
+        # Together, then one after the other.
+        ids = self.tool.manager.save([behind, text], [])["ids"]
+        self.assertEqual(self.tool.drawing()["overlaps"], [])
+        self.assertEqual(drc(self.board, "way") - before, {})
+        self.assertEqual(self.tool.outdated([{**behind, "replace": ids[0]}]), [])
+        self.tool.manager.save([{**text, "origin": [21, 24], "replace": ids[1]}], [])
+        self.tool.drawing()
+        self.assertEqual(self.tool.outdated([{**behind, "replace": ids[0]}]), [ids[0]])
+        self.tool.manager.save([{**behind, "replace": ids[0]}], [])
+        self.assertEqual(self.tool.drawing()["overlaps"], [])
+        [clear] = [o for o in self.tool.drawing()["labelSilk"]["front"] if o["id"] == ids[1] and o["box"][2] - o["box"][0] > 5]
+        self.assertEqual(clear["d"].count("M"), 1)
+        for _ in range(3):
+            undo(self.kicad)
+        self.assertEqual([self.part(uid) for uid in ids], [None, None])
 
     def test_two_drawings_that_overlap_are_a_warning_of_the_drc_and_a_group_is_not(self):
         before = drc(self.board, "apart_before")

@@ -109,11 +109,15 @@
             <input type="checkbox" [checked]="cut.loose" (change)="editor.setCut({ loose: $any($event.target).checked })" />
             <span>Silkscreen drawn on the board</span>
           </label>
+          <label class="check" title="Mark it in the one that gives way. If both have it, it is the one being edited.">
+            <input type="checkbox" [checked]="cut.drawings" (change)="editor.setCut({ drawings: $any($event.target).checked })" />
+            <span>Other drawings made here</span>
+          </label>
           <label class="check">
             <input type="checkbox" [checked]="cut.edge" (change)="editor.setCut({ edge: $any($event.target).checked })" />
             <span>Edge of the board</span>
           </label>
-          @if (cut.pads || cut.silk || cut.loose || cut.edge) {
+          @if (hasCuts(cut)) {
             <app-number-field label="Space around" [min]="0.05" [max]="5" [value]="cut.clearance" (valueChange)="setSpace($event)" />
           }
           @if (isCut()) {

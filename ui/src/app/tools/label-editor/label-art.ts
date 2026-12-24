@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 
 import { toPath } from '../../core/geometry';
-import { Step } from './artwork';
+import { CutPath, Step } from './artwork';
 import { Box, MetricOf } from './design';
 
 export interface Cut {
   /** Apart, because they can overlap. */
-  paths: string[];
+  paths: CutPath[];
   transform: string;
   clearance: number;
 }
@@ -96,8 +96,13 @@ let nextId = 0;
             stroke="#000"
             stroke-linejoin="round"
           >
-            @for (d of cut.paths; track $index) {
-              <svg:path [attr.d]="d" />
+            @for (path of cut.paths; track $index) {
+              <svg:path
+                [attr.d]="path.d"
+                [attr.transform]="path.transform"
+                [attr.fill]="path.line ? 'none' : null"
+                [attr.stroke-width]="path.line ? path.line + 2 * cut.clearance : null"
+              />
             }
           </svg:g>
         }

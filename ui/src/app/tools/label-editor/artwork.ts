@@ -1,4 +1,4 @@
-import { Point } from '../../core/geometry';
+import { Point, toPath } from '../../core/geometry';
 import { Hatch, hatchOf, Item, MetricOf, pathOf, ringsOf, textBox } from './design';
 
 /**
@@ -15,6 +15,26 @@ export type Step = { add: boolean; item: string } & (
 
 /** Of several rings, what is inside an even number of them is a hole. */
 type Area = { points: Point[] } | { rings: Point[][] };
+
+/** Something a drawing is cut around. With 'line' only its stroke counts, of that width. */
+export interface CutPath {
+  d: string;
+  transform?: string;
+  line?: number;
+}
+
+/** About what these steps print, to cut another drawing around it before KiCad has it. */
+export function inkOf(steps: readonly Step[], metricOf: MetricOf, [x, y]: Point): CutPath[] {
+  const transform = `translate(${x} ${y})`;
+  return steps.filter(({ add }) => add).map((step): CutPath => {
+    if (step.kind === 'line') return { d: toPath(step.points), transform, line: step.width };
+    if (step.kind === 'text') {
+      return { d: metricOf({ ...step, id: step.item }).path, transform: `${transform} translate(${step.x} ${step.y}) rotate(${-step.angle})` };
+    }
+    const d = ('rings' in step ? step.rings : [step.points]).map((ring) => toPath(ring, true)).join('');
+    return step.kind === 'border' ? { d, transform, line: step.width } : { d, transform };
+  });
+}
 
 export function stepsOf(items: readonly Item[], metricOf: MetricOf): Step[] {
   return items.flatMap((item): Step[] => {

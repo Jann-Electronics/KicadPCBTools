@@ -5,7 +5,7 @@ import { distance, distanceToPath, Point, toPath } from '../../core/geometry';
 import { toDrawing, ZoomView } from '../../core/zoom-view';
 import { elementSize } from '../../shared/element-size';
 import { ZoomControls } from '../../shared/zoom-controls';
-import { stepsOf } from './artwork';
+import { CutPath, inkOf, stepsOf } from './artwork';
 import { BoardDrawing } from './board-drawing';
 import { ContextMenu, MenuEntry } from '../../shared/context-menu';
 import {
@@ -16,7 +16,7 @@ import {
 } from './design';
 import { Editor, Spot, ToolName } from './editor';
 import { Cut, Inside, LabelArt } from './label-art';
-import { toStored } from './pieces';
+import { Piece, toStored } from './pieces';
 import { align, Snap, snap } from './snap';
 import { SpotCard } from './spot-card';
 import { SpotEdit } from './spot-edit';
@@ -196,20 +196,25 @@ export class LabelCanvas {
   /** What is drawn here because KiCad does not have it like this yet, or because it is selected. */
   protected readonly live = computed(() => {
     const [keys, shown] = [this.editor.selectedKeys(), this.sync.shown()];
-    return this.onThisSide()
-      .filter(({ key }) => keys.has(key) || !shown.has(key))
-      .map((piece) => {
-        const { items, origin, back, cut } = toStored(piece, this.metricOf);
-        const bounds = boundsOfAll(items, this.metricOf)!;
-        return {
-          key: piece.key,
-          transform: `translate(${piece.zero[0]} ${piece.zero[1]})`,
-          steps: stepsOf(items, this.metricOf),
-          bounds,
-          cut: this.cutAround(bounds, origin, back, cut),
-          inside: this.insideOf(origin, back, cut),
-        };
-      });
+    const isLive = ({ key }: Piece) => keys.has(key) || !shown.has(key);
+    const still = new Set(this.onThisSide().filter((piece) => !isLive(piece)).map(({ key }) => shown.get(key)!));
+    const drawn = this.onThisSide().filter(isLive).map((piece) => {
+      const { items, origin, back, cut } = toStored(piece, this.metricOf);
+      return { piece, origin, back, cut, steps: stepsOf(items, this.metricOf), bounds: boundsOfAll(items, this.metricOf)! };
+    });
+    return drawn.map(({ piece, origin, back, cut, steps, bounds }, i) => {
+      // The same order as in Python: collisions.py.
+      const first = cut.drawings ? drawn.filter((other, j) => j !== i && (!other.cut.drawings || j < i)) : [];
+      const beside = first.flatMap((other) => inkOf(other.steps, this.metricOf, other.origin));
+      return {
+        key: piece.key,
+        transform: `translate(${piece.zero[0]} ${piece.zero[1]})`,
+        steps,
+        bounds,
+        cut: this.cutAround(bounds, origin, back, cut, still, beside),
+        inside: this.insideOf(origin, back, cut),
+      };
+    });
   });
   /** The drawings of the board that are already drawn here, or that are no longer there. */
   protected readonly hidden = computed((): ReadonlySet<string> => {
@@ -413,13 +418,16 @@ export class LabelCanvas {
   });
 
   /** What a piece is cut around. Only what is near: there can be thousands of pads. */
-  private cutAround(bounds: Box, [x, y]: Point, back: boolean, { pads, silk, loose, clearance }: Around): Cut | null {
+  private cutAround(
+    bounds: Box, [x, y]: Point, back: boolean, { pads, silk, loose, drawings, clearance }: Around, still: ReadonlySet<string>, beside: readonly CutPath[],
+  ): Cut | null {
     const box: Box = [bounds[0] + x - clearance, bounds[1] + y - clearance, bounds[2] + x + clearance, bounds[3] + y + clearance];
     const side = back ? 'back' : 'front';
-    const { exposed, componentSilk, looseSilk } = this.board();
-    const around = [...(pads ? exposed[side] : []), ...(silk ? componentSilk[side] : []), ...(loose ? looseSilk[side] : [])];
+    const { exposed, componentSilk, looseSilk, labelSilk } = this.board();
+    const around = [...(pads ? exposed[side] : []), ...(silk ? componentSilk[side] : []), ...(loose ? looseSilk[side] : []), ...(drawings ? labelSilk[side].filter(({ id }) => still.has(id)) : [])];
     const near = around.filter((opening) => overlap(box, opening.box));
-    return near.length ? { paths: near.map(({ d }) => d), transform: `translate(${-x} ${-y})`, clearance } : null;
+    const paths = [...near.map(({ d }) => ({ d })), ...beside];
+    return paths.length ? { paths, transform: `translate(${-x} ${-y})`, clearance } : null;
   }
 
   /** Where it is printed, if it is cut at the edge of the board. */

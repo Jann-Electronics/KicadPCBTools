@@ -7,7 +7,7 @@ import { rect, text } from './design';
 import { LabelEditor } from './label-editor';
 import { review } from './review';
 
-const DRAWING = { items: [rect({ width: 5 })], origin: [3, 4], back: false, cut: { pads: true, silk: false, loose: false, edge: false, clearance: 0.3 }, label: null };
+const DRAWING = { items: [rect({ width: 5 })], origin: [3, 4], back: false, cut: { pads: true, silk: false, loose: false, drawings: false, edge: false, clearance: 0.3 }, label: null };
 const DRAFT = { drawings: [DRAWING], removed: [] };
 const FREE = { pads: [], bare: false, cut: false, empty: false, fine: false, silk: [], label: [], loose: false, outside: false, openEdge: false, mark: '' };
 
@@ -29,8 +29,8 @@ describe('LabelEditor', () => {
     Element.prototype.scrollIntoView = () => undefined;
     answers = {
       board: { file: 'a.kicad_pcb', project: 'a', kicad: '10' },
-      open: { folder: 'a', fonts: [], templates: [], shared: [], grid: { step: 0.5, own: [] }, cut: { pads: true, silk: true, loose: false, edge: false, clearance: 0.2 }, path: 'a/a.kicad_pcb', draft: DRAFT },
-      drawing: { parts: [], loose: { front: [], back: [] }, exposed: { front: [{ d: 'M3 4h1v1Z', box: [3, 4, 4, 5] }, { d: 'M90 90h1v1Z', box: [90, 90, 91, 91] }], back: [] }, componentSilk: { front: [{ d: 'M5 4h1v1Z', box: [5, 4, 6, 5] }], back: [] }, looseSilk: { front: [{ d: 'M5.5 4h1v1Z', box: [5.5, 4, 6.5, 5] }], back: [] }, overlaps: [], outline: '', area: 'M0 0H10V10H0Z', bounds: [0, 0, 10, 10] },
+      open: { folder: 'a', fonts: [], templates: [], shared: [], grid: { step: 0.5, own: [] }, cut: { pads: true, silk: true, loose: false, drawings: false, edge: false, clearance: 0.2 }, path: 'a/a.kicad_pcb', draft: DRAFT },
+      drawing: { parts: [], loose: { front: [], back: [] }, exposed: { front: [{ d: 'M3 4h1v1Z', box: [3, 4, 4, 5] }, { d: 'M90 90h1v1Z', box: [90, 90, 91, 91] }], back: [] }, componentSilk: { front: [{ d: 'M5 4h1v1Z', box: [5, 4, 6, 5] }], back: [] }, looseSilk: { front: [{ d: 'M5.5 4h1v1Z', box: [5.5, 4, 6.5, 5] }], back: [] }, labelSilk: { front: [], back: [] }, overlaps: [], outline: '', area: 'M0 0H10V10H0Z', bounds: [0, 0, 10, 10] },
       selection: [], measure: [], check: { ...FREE, pads: ['J1'], mark: 'M0 0Z' }, write: { ids: ['x'], refused: {} },
       outdated: [],
       keep_template: [{ id: 's', name: 'Two pins', items: DRAWING.items }],
@@ -105,9 +105,27 @@ describe('LabelEditor', () => {
     await vi.waitFor(() => expect(page.querySelector('.outside')).toBeTruthy());
     toggle('Edge of the board');
     await vi.waitFor(() => expect(page.querySelector('.outside')).toBeNull());
-    const cut = { pads: false, silk: true, loose: false, edge: false, clearance: 0.3 };
+    const cut = { pads: false, silk: true, loose: false, drawings: false, edge: false, clearance: 0.3 };
     expect(sent('set_cut').at(-1)).toEqual({ cut });
     await vi.waitFor(() => expect(sent('check').at(-1).drawings[0].cut).toEqual(cut));
+  });
+
+  it('cuts it around the other drawings if asked, and only one of two gives way', async () => {
+    answers['drawing'] = { ...answers['drawing'], parts: [LABEL], labelSilk: { front: [{ id: 'x', d: 'M3 4h5v1Z', box: [3, 4, 8, 5] }], back: [] } };
+    await vi.waitFor(() => expect(button('Restore it')).toBeTruthy());
+    button('Restore it').click();
+    const cuts = () => [...page.querySelectorAll('app-label-canvas mask')].map((mask) => [...mask.querySelectorAll('g[stroke-linejoin=round] path')].map((path) => path.getAttribute('d')));
+    const pads = 'M3 4h1v1Z';
+    await vi.waitFor(() => expect(cuts()).toEqual([[pads]]));
+    const box = () => [...page.querySelectorAll('label')].find((l) => l.textContent!.includes('Other drawings made here'))!;
+    box().click();
+    await vi.waitFor(() => expect(cuts()).toEqual([[pads, 'M3 4h5v1Z']]));
+    await vi.waitFor(() => expect(sent('check').at(-1).drawings[0].cut.drawings).toBe(true));
+    // With both selected, each one is cut around what the other will be, and not around what is on the board.
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true }));
+    await vi.waitFor(() => expect(cuts().length).toBe(2));
+    expect(cuts().flat()).not.toContain('M3 4h5v1Z');
+    expect(cuts().map((paths) => paths.length).sort()).toEqual([1, 2]);
   });
 
   it('selects a drawing from the list, here and in KiCad, and changes it right there', async () => {

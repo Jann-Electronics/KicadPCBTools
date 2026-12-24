@@ -68,7 +68,7 @@ class Settings:
     DEFAULTS = {"theme": "kicad", "width": 1180, "height": 800, "panel": 350, "onTop": True, "labelGrid": 0.5, "labelGrids": [],
                 "vias": {}, "viaAdvanced": [], "zoneRounding": {}, "groupSilkscreen": False, "labelDrafts": {}, "ignored": {},
                 "refill": "all", "refillNotice": False,
-                "labelCut": {"pads": True, "silk": True, "loose": True, "edge": True, "clearance": 0.2}}
+                "labelCut": {"pads": True, "silk": True, "loose": True, "drawings": False, "edge": True, "clearance": 0.2}}
 
     def __init__(self, host: Host):
         self._values = dict(self.DEFAULTS)

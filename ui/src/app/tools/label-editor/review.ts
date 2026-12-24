@@ -1,7 +1,7 @@
 import { Bridge } from '../../core/bridge';
 import { Finding } from '../../core/warnings';
 import { stepsOf } from './artwork';
-import { follow, resolve, Text } from './design';
+import { follow, isCut, resolve, Text } from './design';
 import { Part } from './drawing';
 import { Letters } from './letters';
 
@@ -18,7 +18,7 @@ export async function review(bridge: Bridge): Promise<Finding[]> {
   const { labels, overlaps } = await bridge.call<Placed>(ID, 'placed');
   const letters = new Letters(bridge);
   const { metricOf } = letters;
-  const cut = labels.filter(({ label }) => label.cut.pads || label.cut.silk || label.cut.loose || label.cut.edge);
+  const cut = labels.filter(({ label }) => isCut(label.cut));
   await letters.load(cut.flatMap(({ label }) => label.items.filter((item): item is Text => item.kind === 'text')));
   const drawings = cut.map(({ id, label }) => {
     const { items, origin } = follow(label.items, label.anchor, label);

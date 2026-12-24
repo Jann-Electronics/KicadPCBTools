@@ -29,7 +29,7 @@ export interface Clip {
 const FAVORITE_FONTS = ['Rajdhani', 'Bahnschrift', 'Arial'];
 const RETRY_MS = 1000;
 const EMPTY: Scene = { back: false, origin: [0, 0], reference: '', items: [], other: [], about: {} };
-const NEW_CUT: Around = { pads: true, silk: true, loose: true, edge: true, clearance: 0.2 };
+const NEW_CUT: Around = { pads: true, silk: true, loose: true, drawings: false, edge: true, clearance: 0.2 };
 
 /** Editor state, shared by the canvas and the panel. */
 @Injectable()

@@ -22,8 +22,9 @@ FIT = {"text": str, "margin": float}
 POSE = {"x": float, "y": float, "angle": float, "back": bool}
 CURVED = ("poly", "line")
 # What the label is cut around, with the space left there in mm, and whether it is cut at the edge of the board.
-CUT = {"pads": bool, "silk": bool, "loose": bool, "edge": bool, "clearance": float}
-NO_CUT = {"pads": False, "silk": False, "loose": False, "edge": False, "clearance": 0.2}
+# 'drawings' are the other labels.
+CUT = {"pads": bool, "silk": bool, "loose": bool, "drawings": bool, "edge": bool, "clearance": float}
+NO_CUT = {"pads": False, "silk": False, "loose": False, "drawings": False, "edge": False, "clearance": 0.2}
 OPTIONAL = {"fit", "group", "turned", "bulges", "inverted", "hatch"}
 CHOICES = {"fill": ("solid", "hatch", "outline", "cut"), "look": ("boxed", "cut", "plain")}
 
@@ -80,13 +81,19 @@ def _is_point(point) -> bool:
 
 
 def check_cut(cut) -> dict:
-    checked = check_fields(cut, CUT, "a cut", {"loose", "edge"})
-    for key in ("loose", "edge"):
+    # Those made before each option was there.
+    before = {"loose": True, "drawings": False, "edge": True}
+    checked = check_fields(cut, CUT, "a cut", set(before))
+    for key, value in before.items():
         if checked[key] is None:
-            checked[key] = True
+            checked[key] = value
     if checked["clearance"] < 0:
         raise ValueError("the space of a cut cannot be negative.")
     return checked
+
+
+def is_cut(cut: dict) -> bool:
+    return any(cut[key] for key, kind in CUT.items() if kind is bool)
 
 
 def check_draft(data) -> dict | None:

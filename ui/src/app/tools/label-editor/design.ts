@@ -845,9 +845,15 @@ export interface Around {
   silk: boolean;
   /** Silkscreen drawn on the board, outside the components. */
   loose: boolean;
+  /** The other drawings made with this tool. */
+  drawings: boolean;
   /** Is what is outside the board left out? */
   edge: boolean;
   clearance: number;
+}
+
+export function isCut({ pads, silk, loose, drawings, edge }: Around): boolean {
+  return pads || silk || loose || drawings || edge;
 }
 
 /** Where a label ended up on the board, seen from its side. */

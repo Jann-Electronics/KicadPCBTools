@@ -15,7 +15,7 @@ from pcb.silkscreen import BACK, FRONT, draw_items, graphics_in, read_loose, sid
 from . import exposed, label, lettering
 from .artwork import compose, has_fine_art
 from .collisions import Obstacles
-from .design import check_cut, check_items
+from .design import check_cut, check_items, is_cut
 from .fonts import installed_fonts
 
 
@@ -48,6 +48,10 @@ class LabelManager:
             "exposed": {side: exposed.draw(obstacles.openings[back]) for side, back in SIDES},
             "componentSilk": {side: exposed.draw(obstacles.component_silk(back)) for side, back in SIDES},
             "looseSilk": {side: exposed.draw(obstacles.loose_silk(back)) for side, back in SIDES},
+            "labelSilk": {
+                side: [{**drawn, "id": o.reference} for o, drawn in zip(found, exposed.draw(found))]
+                for side, found in ((side, obstacles.label_silk(back)) for side, back in SIDES)
+            },
             "overlaps": [pair for *pair, _ in obstacles.overlaps()],
             "outline": svg_path(edges),
             "area": "" if obstacles.area is None else lettering.svg_path(exposed.seen(obstacles.area, False)),
@@ -75,11 +79,11 @@ class LabelManager:
         if self._obstacles is None:
             self.read_drawing()
         found = []
-        for drawing, art in zip(drawings, self._compose(self._get_board(), drawings)):
-            origin, back = drawing["origin"], drawing["back"]
-            art, was_cut = self._obstacles.cut(art, origin, back, check_cut(drawing["cut"]))
+        arts = self._compose(self._get_board(), drawings)
+        cut = self._obstacles.cut_all(arts, drawings, [check_cut(d["cut"]) for d in drawings], own)
+        for drawing, (art, was_cut) in zip(drawings, cut):
             found.append({
-                **self._obstacles.check(art, origin, back, own),
+                **self._obstacles.check(art, drawing["origin"], drawing["back"], own),
                 "cut": was_cut, "empty": not art, "fine": has_fine_art(drawing["steps"]),
             })
         return _join(found)
@@ -119,23 +123,22 @@ class LabelManager:
         board = self._get_board()
         cuts = [check_cut(d["cut"]) for d in drawings]
         arts = self._compose(board, drawings)
-        if any(cut[key] for cut in cuts for key in ("pads", "silk", "loose", "edge")):
+        if any(map(is_cut, cuts)):
             footprints, *_, obstacles = self._read(board)
+            printed = [art for art, _ in obstacles.cut_all(arts, drawings, cuts, [*remove, *(d["replace"] for d in drawings)])]
         else:
-            footprints, obstacles = read_footprints(board), None
+            footprints, printed = read_footprints(board), arts
         known = {fp.id.value: fp for fp in footprints}
         ids, refused = [None] * len(drawings), {}
         created, updated = {}, {}
-        for i, (drawing, art, cut) in enumerate(zip(drawings, arts, cuts)):
+        for i, (drawing, art, cut, left) in enumerate(zip(drawings, arts, cuts, printed)):
             if not art:
                 refused[i] = "There is nothing to print. What you cut out needs a filled shape behind it."
                 continue
-            if obstacles:
-                art, _ = obstacles.cut(art, drawing["origin"], drawing["back"], cut)
-            if not art:
+            if not left:
                 refused[i] = "Nothing is left of the drawing after cutting it. Move it, or turn off one of the cuts."
                 continue
-            footprint = label.build(art, check_items(drawing["items"]), drawing["origin"], drawing["back"], cut)
+            footprint = label.build(left, check_items(drawing["items"]), drawing["origin"], drawing["back"], cut)
             current = known.get(drawing["replace"])
             if current is None:
                 created[i] = footprint
